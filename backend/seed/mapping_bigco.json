@@ -1,0 +1,182 @@
+[
+  {
+    "name": "Apple",
+    "careers_url": "https://jobs.apple.com/en-us/search",
+    "ats": "apple",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 166,
+    "notes": "POST jobs.apple.com/api/v1/search, country filter postLocation-<ISO3>; full JD from SSR detail pages, capped at 40 details/run (166 of 210 region hits got mapped; no Beijing roles on the global board)."
+  },
+  {
+    "name": "Amazon",
+    "careers_url": "https://www.amazon.jobs/en/search",
+    "ats": "amazon",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 280,
+    "notes": "GET amazon.jobs/en/search.json, server-side normalized_country_code filter; descriptions inline. 511 rows fetched, 280 map to the 8 regions (rest are non-target cities inside target countries); intern filter via is_intern/university_job flags."
+  },
+  {
+    "name": "Google",
+    "careers_url": "https://www.google.com/about/careers/applications/jobs/results/",
+    "ats": "google",
+    "slug": null,
+    "company_type": "大厂研究院",
+    "company_size": "1000人或以上",
+    "live_count": 295,
+    "notes": "Not blocked: SSR results HTML parsed from AF_initDataCallback JSON, ~location per region, client-side normalize_city keeps target rows; needs a browser UA. 新加坡 101 / 日本 100 / 澳大利亚 39 / 韩国 23 / 北京 14 / 马来西亚 12 / 香港 4 / 新西兰 2."
+  },
+  {
+    "name": "Samsung Electronics",
+    "careers_url": "https://sec.wd3.myworkdayjobs.com/Samsung_Careers",
+    "ats": "workday",
+    "slug": "sec|wd3|Samsung_Careers",
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Workday board; locations facet narrows server-side to Suwon/Singapore/KL/Kuching (only 4 of the 8 regions exist on it; Korea HQ is on a separate Korean system). Live run: 40 postings (新加坡 23, 马来西亚 16, 韩国 1) in 67 requests; Workday 429-throttles bursts, so expect ~3 min with the module's pacing."
+  },
+  {
+    "name": "Sony",
+    "careers_url": "https://sonyglobal.wd1.myworkdayjobs.com/SonyGlobalCareers",
+    "ats": "workday",
+    "slug": "sonyglobal|wd1|SonyGlobalCareers;sonyglobal|wd1|SonyJapanCareers",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Global board: 40 postings (新加坡 28, 北京 12) in 71 requests. Japan roles on sibling board slug sonyglobal|wd1|SonyJapanCareers (40 more, all 日本, incl. AI research). sony.com/careers itself is Akamai-403 from this network; register the Workday URLs. 同时抓全球和日本两个 Workday 招聘板。"
+  },
+  {
+    "name": "Toyota",
+    "careers_url": "https://www.toyota.co.nz/careers/",
+    "ats": "toyota",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 19,
+    "notes": "Toyota's boards are regionally fragmented: careers.toyota.com US-only, toyota.com.au behind Cloudflare, Japan domains don't resolve. Only public board in target regions is Toyota NZ (Qjumpers HTML, 19 roles, all 新西兰; normalize_city names only Auckland/Wellington/Christchurch so just 3 map). No posted dates."
+  },
+  {
+    "name": "Rakuten",
+    "careers_url": "https://rakuten.wd1.myworkdayjobs.com/en-US/RakutenInc",
+    "ats": "workday",
+    "slug": "rakuten|wd1|RakutenInc",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Board is Japan-centric; 40 postings (all 日本) in 66 requests. careers.rakuten.com is dead; the public front-end japan-job-en.rakuten.careers points at this Workday board — register the Workday URL."
+  },
+  {
+    "name": "Kakao",
+    "careers_url": "https://careers.kakao.com/jobs",
+    "ats": "kakao",
+    "slug": null,
+    "company_type": "AI 应用",
+    "company_size": "1000人或以上",
+    "live_count": 8,
+    "notes": "GET careers.kakao.com/public/api/job-list?page=N&part=TECHNOLOGY — full JD inline, 1 request. Korea-only board (no location filter; region restriction is client-side); intern types dropped client-side, mixed 신입/경력 postings kept."
+  },
+  {
+    "name": "Coupang",
+    "careers_url": "https://www.coupang.jobs/en/jobs/",
+    "ats": "greenhouse",
+    "slug": "coupang",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 414,
+    "notes": "coupang.jobs fronts job-boards.greenhouse.io/coupang; whole board is one request (662 postings, 414 in regions: 韩国 366, 日本 28, 新加坡 17, 北京 3). Register against the greenhouse URL; intern filtering downstream."
+  },
+  {
+    "name": "LG AI Research",
+    "careers_url": "https://www.lgresearch.ai/careers",
+    "ats": "greenhouse",
+    "slug": "lgairesearch",
+    "company_type": "大厂研究院",
+    "company_size": "100-499人",
+    "live_count": 30,
+    "notes": "job-boards.greenhouse.io/lgairesearch, one request, 33 postings of which 30 in 韩国 (Seoul Magok). Board mixes in intern/residency titles — filter downstream for strict experienced-only."
+  },
+  {
+    "name": "Shopee",
+    "careers_url": "https://careers.shopee.sg",
+    "ats": "sea",
+    "slug": "shopee",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 680,
+    "notes": "Shares Sea's ATS at ats.workatsea.com with career.sea.com; slug shopee/sea picks the sub-board, None fetches both (combined live run: 680 postings — 马来西亚 358, 新加坡 314, 日本 6, 韩国 2 — in 3 requests). No posted dates or salary; dept tree not public so no server-side family narrowing; intern titles filtered client-side."
+  },
+  {
+    "name": "Sea",
+    "careers_url": "https://career.sea.com",
+    "ats": "sea",
+    "slug": "sea",
+    "company_type": "大厂研究院",
+    "company_size": "1000人或以上",
+    "live_count": 680,
+    "notes": "Sea Limited incl. Sea AI Lab: career.sea.com proxies the same ats.workatsea.com API as Shopee (slug sea). SAIL research roles currently intern-only on this board; AI Researcher roles sit on the Shopee board, so fetch(None) covers both."
+  },
+  {
+    "name": "Grab",
+    "careers_url": "https://careers.smartrecruiters.com/grab",
+    "ats": "smartrecruiters",
+    "slug": "grab",
+    "company_type": "AI 应用",
+    "company_size": "1000人或以上",
+    "live_count": 214,
+    "notes": "grab.careers proxies this SmartRecruiters board. 214 postings (马来西亚 111, 新加坡 95, 北京 8) but ~226 requests (one detail per posting, ~3.5 min) and 6 intern-titled rows pass through — filter downstream."
+  },
+  {
+    "name": "Singtel",
+    "careers_url": "https://groupcareers.singtel.com",
+    "ats": "singtel",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 331,
+    "notes": "Group board (Singtel/NCS/Optus). The site's own JSON needs session context; public source is the jobs RSS sitemap (groupcareers.singtel.com/sitemap.xml), 1 request, 331 postings (新加坡 213, 澳大利亚 63 — mostly Optus retail — 马来西亚 55). No posted dates; careers.singtel.com is NXDOMAIN."
+  },
+  {
+    "name": "J.P. Morgan",
+    "careers_url": "https://www.jpmorganchase.com/careers",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Runs Oracle Recruiting Cloud (jpmc.fa.oraclecloud.com, site CX_1001); the whole pod returns an 'unplanned outage' 302 for every path from this network (proxy and direct) while other Oracle CX pods work — an IP/geo block. A standard ORC collector is straightforward once reachable from the deployment network."
+  },
+  {
+    "name": "Morgan Stanley",
+    "careers_url": "https://morganstanley.eightfold.ai/careers",
+    "ats": "morganstanley",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 11,
+    "notes": "Eightfold PCSX API (same family as Microsoft's): 香港 5, 日本 5, 新加坡 1 in 20 requests; business-area filters technology/research/sales and trading + full-time. Mainland-China roles live on a separate careers.morganstanley.com.cn board."
+  },
+  {
+    "name": "Citadel",
+    "careers_url": "https://www.citadel.com/careers/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "金融量化",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "citadel.com and citadelsecurities.com serve a Cloudflare interactive challenge on every path (including robots.txt); no greenhouse/lever/ashby/workday board exists for them. Would need a headless-browser 'generic' path or manual watch."
+  },
+  {
+    "name": "Jane Street",
+    "careers_url": "https://www.janestreet.com/join-jane-street/open-roles/",
+    "ats": "janestreet",
+    "slug": null,
+    "company_type": "金融量化",
+    "company_size": "1000人或以上",
+    "live_count": 34,
+    "notes": "GET janestreet.com/jobs/main.json lists every role with full descriptions (1 request); availability=='Full-Time: Experienced' keeps 34 (香港 24, 新加坡 10). No posted dates; salary only on US roles."
+  }
+]

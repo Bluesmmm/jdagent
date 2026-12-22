@@ -1,0 +1,82 @@
+{
+ "code": 0,
+ "codeType": 0,
+ "data": {
+  "customFieldsAggregations": [],
+  "systemFieldsAggregations": {
+   "locationAggregation": {
+    "locationList": [
+     {
+      "cityId": 110108,
+      "id": "北京市",
+      "label": "北京市",
+      "locationRows": [
+       {
+        "cityId": 110108,
+        "id": 610836
+       }
+      ]
+     },
+     {
+      "cityId": 310101,
+      "id": "上海市",
+      "label": "上海市",
+      "locationRows": [
+       {
+        "cityId": 310101,
+        "id": 610837
+       }
+      ]
+     },
+     {
+      "cityId": 440305,
+      "id": "深圳市",
+      "label": "深圳市",
+      "locationRows": [
+       {
+        "cityId": 440305,
+        "id": 610838
+       }
+      ]
+     },
+     {
+      "cityId": 510100,
+      "id": "成都市",
+      "label": "成都市",
+      "locationRows": [
+       {
+        "cityId": 510100,
+        "id": 614718
+       }
+      ]
+     },
+     {
+      "id": "美国",
+      "label": "美国",
+      "locationRows": [
+       {
+        "id": 608852
+       }
+      ]
+     },
+     {
+      "id": "新加坡",
+      "label": "新加坡",
+      "locationRows": [
+       {
+        "id": 630593
+       }
+      ]
+     }
+    ]
+   },
+   "commitmentAggregation": {
+    "commitmentList": [
+     "全职"
+    ]
+   }
+  }
+ },
+ "msg": "成功",
+ "success": true
+}

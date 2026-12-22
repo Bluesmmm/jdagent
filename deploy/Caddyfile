@@ -1,0 +1,45 @@
+# The board on the public internet: https://example.com. Caddy runs on the host (systemd), gets and renews the
+# certificates itself, and passes requests to the board on 127.0.0.1:8080. deploy.sh installs this file as
+# /etc/caddy/Caddyfile. The SSH tunnel (127.0.0.1:8080) keeps working as before.
+# --- relay: begin (deploy/hk-relay/caddy_relay.py, docs/hong-kong-relay.md) ---
+{
+	servers {
+		# Visitors from mainland China come through the Hong Kong relay, which starts each connection with a
+		# PROXY protocol header carrying the visitor's address. Only the addresses under `allow` are believed;
+		# anyone else's header is dropped and the connection's own address is used.
+		listener_wrappers {
+			proxy_protocol {
+				timeout 5s
+				allow 192.0.2.20/32
+				fallback_policy ignore
+			}
+			tls
+		}
+		# No HTTP/3: it runs over UDP, which the relay doesn't carry, so browsers coming through it would
+		# first try a way that can't work.
+		protocols h1 h2
+	}
+}
+# --- relay: end ---
+
+example.com {
+	# The chat reply and the login screencast stream; everything else is compressed.
+	@compressible not path /api/chat/send /api/browser/*
+	encode @compressible zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "same-origin"
+		-Server
+	}
+
+	reverse_proxy 127.0.0.1:8080 {
+		# Write streamed replies through as they come.
+		flush_interval -1
+	}
+}
+
+www.example.com {
+	redir https://example.com{uri} permanent
+}

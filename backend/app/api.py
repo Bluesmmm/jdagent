@@ -1,0 +1,1354 @@
+"""HTTP layer: serves the board (prototype_web_demo/) with live data and a small JSON API.
+
+Run: uvicorn app.api:app --host 127.0.0.1 --port 8080
+The server only listens on localhost; the public reaches it through Caddy (https://example.com). Everything except
+the login page and the ways of signing in needs a signed-in session (auth.py, signin.py).
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Literal
+from urllib.parse import quote, urlparse
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import admin as admin_page
+from . import bloggers
+from . import db
+from . import feedback
+from . import following
+from . import logins
+from . import signin
+from .agent import SITES, get_state, set_state, sources_overview
+from .agent_run import start_in_background, why_not_now
+from .x_source import start_x_in_background
+from .auth import (COOKIE, NO_PASSWORD, SESSION_DAYS, AuthError, Throttle, check_login, clean_nickname, create_user,
+                   delete_account, display_name, end_session, free_username, has_password, new_session, session_user,
+                   set_nickname, set_password, verify_password)
+from .db import log_event
+from .mailer import MailError, mail_ready
+from .browser import (BrowserError, LiveSession, abrowser_call, browser_call, context_cookies, context_params,
+                      devtools_url, settable)
+from .board import board_data, board_jobs, site_wishes
+from .userprefs import get_profile, onboarded, set_own_sources, set_sources, user_settings as _settings
+from . import askme, interview as interview_flow
+from .background import scoring_progress, start_user_scoring
+from .files import MAX_BYTES, FileError
+from .reader import read_upload
+from .config import BACKEND_DIR, load_settings
+from .feishu import FeishuError
+from .feishu_sync import feishu_from_settings, push_jobs
+from .llm import GLMClient, LLMError, for_user
+from .importer import extract_fields, import_items
+from .normalize import ago
+from .places import locate
+from .pipeline import (add_manual, load_resumes, mark_for_rescoring, pending_count, refresh_filters, score_pending,
+                       scoring_users, upsert_company)
+from .prefs import clean_input, new_names
+
+FRONTEND_DIR = Path(os.environ.get("FRONTEND_DIR", BACKEND_DIR.parent / "prototype_web_demo"))
+PUBLIC_PATHS = {"/login", "/api/auth/login", "/api/auth/signup", "/api/auth/methods", "/api/auth/address",
+                "/api/auth/email/code",
+                "/api/auth/email/verify", "/api/auth/github/start", "/api/auth/github/callback", "/api/auth/finish",
+                "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"}
+# Only admins: what spends the board's keys on everyone's behalf or changes what everyone gets.
+ADMIN_PREFIXES = ("/api/x/", "/api/feishu/", "/api/accounts", "/api/jobs/import", "/api/admin/")
+throttle = Throttle()
+signups = Throttle(max_fails=5, window=3600)  # new accounts per address per hour
+mail_codes = Throttle(max_fails=10, window=3600)  # 验证码 mails per address per hour
+GITHUB_STATE = "gh_state"
+
+app = FastAPI(title="专属求职助手", docs_url="/api/docs", openapi_url="/api/openapi.json")
+
+
+@app.middleware("http")
+async def revalidate_static(request, call_next):
+    """Browsers must re-check the board's files on every load, so a deploy is never hidden behind a stale cache."""
+    response = await call_next(request)
+    response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
+
+def _user_for(token: str | None) -> dict | None:
+    if not token:
+        return None
+    conn = sqlite3.connect(load_settings().db_path)
+    conn.row_factory = sqlite3.Row
+    try:
+        return session_user(conn, token)
+    except sqlite3.Error:  # no tables yet: nobody is signed in
+        return None
+    finally:
+        conn.close()
+
+
+def _same_origin(headers) -> bool:
+    origin = headers.get("origin")
+    return not origin or urlparse(origin).netloc == headers.get("host")
+
+
+@app.middleware("http")
+async def require_login(request: Request, call_next):
+    """The board is private. Without a session, pages go to the login page and API calls get 401. Changes must
+    come from the board's own pages. Everyone changes their own things; only admins change the board's."""
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request.headers):
+        return JSONResponse({"detail": "请求来源不对"}, status_code=403)
+    if request.url.path in PUBLIC_PATHS:
+        return await call_next(request)
+    user = await run_in_threadpool(_user_for, request.cookies.get(COOKIE))
+    if user is None:
+        if request.url.path.startswith("/api/") or request.url.path == "/data.js":
+            return JSONResponse({"detail": "请先登录"}, status_code=401)
+        return RedirectResponse("/login", status_code=303)
+    if request.url.path.startswith(ADMIN_PREFIXES) and user["role"] != "admin":
+        return JSONResponse({"detail": "只有管理员能用"}, status_code=403)
+    request.state.user = user
+    return await call_next(request)
+
+
+def get_conn() -> Iterator:
+    conn = db.connect(load_settings().db_path)
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def _job_id(ref: str) -> int:
+    m = re.fullmatch(r"(?:job-)?(\d+)", ref)
+    if not m:
+        raise HTTPException(404, "没有这个岗位")
+    return int(m.group(1))
+
+
+# ---------- sign-in ----------
+@app.get("/login")
+def login_page(request: Request) -> Response:
+    if _user_for(request.cookies.get(COOKIE)):
+        return RedirectResponse("/", status_code=303)
+    return FileResponse(FRONTEND_DIR / "login.html", headers={"Cache-Control": "no-cache"})
+
+
+class Credentials(BaseModel):
+    username: str = Field(min_length=1, max_length=40)
+    password: str = Field(min_length=1, max_length=200)
+
+
+class SignupIn(Credentials):
+    nickname: str = Field(min_length=1, max_length=40)
+
+
+def _address(request: Request) -> str:
+    return request.client.host if request.client else "?"
+
+
+def _session_cookie(resp: Response, conn, user_id: int, request: Request) -> Response:
+    resp.set_cookie(COOKIE, new_session(conn, user_id), max_age=SESSION_DAYS * 86400, path="/", httponly=True,
+                    samesite="lax", secure=request.url.scheme == "https")
+    return resp
+
+
+def _signed_in(conn, user_id: int, request: Request, how: str = "账号密码") -> JSONResponse:
+    log_event(conn, user_id, "login", how)
+    return _session_cookie(JSONResponse({"ok": True}), conn, user_id, request)
+
+
+@app.post("/api/auth/login")
+def auth_login(body: Credentials, request: Request, conn=Depends(get_conn)) -> JSONResponse:
+    key = body.username.strip().lower()
+    wait = throttle.wait_seconds(key)
+    if wait:
+        raise HTTPException(429, f"错的次数太多了，{max(1, -(-wait // 60))} 分钟后再试")
+    user = check_login(conn, body.username, body.password)
+    if not user:
+        throttle.failed(key)
+        raise HTTPException(401, "账号或密码不对")
+    throttle.clear(key)
+    if user["status"] != "active":
+        raise HTTPException(403, "账号还在等管理员通过")
+    return _signed_in(conn, user["id"], request)
+
+
+@app.post("/api/auth/signup")
+def auth_signup(body: SignupIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """创建账号 on the login page, with a 昵称: the account can sign in once an admin lets it in."""
+    address = _address(request)
+    if signups.wait_seconds(address):
+        raise HTTPException(429, "创建得太频繁了，过一会儿再试")
+    try:
+        uid = create_user(conn, body.username, body.password, pending=True, nickname=body.nickname)
+    except AuthError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    signups.failed(address)
+    log_event(conn, uid, "signup", "账号密码")
+    return {"ok": True, "pending": True}
+
+
+@app.get("/api/auth/address")
+def auth_address(request: Request) -> dict:
+    """The address the board sees for this request: what the per-address limits (sign-ups, 验证码 mails) count. For
+    checking the Hong Kong relay (deploy/hk-relay/relay_probe.py): through it, this must be the visitor's own address,
+    never the relay's and never one the visitor wrote into a header."""
+    return {"address": _address(request)}
+
+
+@app.get("/api/auth/methods")
+def auth_methods() -> dict:
+    """Which ways of signing in the login page offers: 邮箱 and GitHub once they are set up on the server."""
+    settings = load_settings()
+    return {"email": mail_ready(settings), "github": signin.github_ready(settings), "password": True}
+
+
+class EmailIn(BaseModel):
+    email: str = Field(min_length=3, max_length=200)
+
+
+class EmailCodeIn(EmailIn):
+    code: str = Field(min_length=4, max_length=12)
+
+
+def _email(raw: str) -> str:
+    try:
+        return signin.normalize_email(raw)
+    except signin.SignInError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+def _mail_code(conn, request: Request, email: str) -> dict:
+    settings = load_settings()
+    if not mail_ready(settings):
+        raise HTTPException(503, "邮箱登录还没开通")
+    address = _address(request)
+    if mail_codes.wait_seconds(address):
+        raise HTTPException(429, "验证码发得太多了，过一会儿再试")
+    try:
+        signin.send_code(conn, settings, email)
+    except signin.TooSoon as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except MailError as exc:
+        raise HTTPException(502, "验证码没发出去，稍后再试") from exc
+    mail_codes.failed(address)
+    return {"ok": True, "resendIn": signin.RESEND_SECONDS}
+
+
+def _check_mail_code(conn, email: str, code: str) -> None:
+    key = f"email:{email}"
+    wait = throttle.wait_seconds(key)
+    if wait:
+        raise HTTPException(429, f"错的次数太多了，{max(1, -(-wait // 60))} 分钟后再试")
+    if not signin.check_code(conn, email, code):
+        throttle.failed(key)
+        raise HTTPException(401, "验证码不对，或者已经过期了")
+    throttle.clear(key)
+
+
+@app.post("/api/auth/email/code")
+def email_code(body: EmailIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """邮箱登录, step one: a six-digit code goes to the address (one a minute at most)."""
+    return _mail_code(conn, request, _email(body.email))
+
+
+@app.post("/api/auth/email/verify")
+def email_verify(body: EmailCodeIn, request: Request, conn=Depends(get_conn)) -> Response:
+    """Step two: the right code signs you in; an address no account has yet gets a ticket to pick a 昵称 with."""
+    email = _email(body.email)
+    _check_mail_code(conn, email, body.code)
+    row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
+    if row:
+        if row["status"] != "active":
+            raise HTTPException(403, "账号还在等管理员通过")
+        return _signed_in(conn, row["id"], request, "邮箱")
+    name = email.split("@")[0]
+    return JSONResponse({"needNickname": True, "name": name[:20],
+                         "ticket": signin.make_ticket(conn, "email", email=email, name=name)})
+
+
+def _public_base(request: Request) -> str:
+    return load_settings().public_url or str(request.base_url).rstrip("/")
+
+
+def _to_login(reason: str) -> RedirectResponse:
+    resp = RedirectResponse(f"/login?from=github&result={reason}", status_code=303)
+    resp.delete_cookie(GITHUB_STATE, path="/api/auth/github")
+    return resp
+
+
+@app.get("/api/auth/github/start")
+def github_start(request: Request, link: int = 0) -> Response:
+    """GitHub 登录 (or, signed in with link=1, binding your GitHub account): off to GitHub's own page to agree."""
+    settings = load_settings()
+    if not signin.github_ready(settings):
+        return _to_login("off")
+    if link and not _user_for(request.cookies.get(COOKIE)):
+        return _to_login("signed-out")
+    state = secrets.token_urlsafe(24)
+    url = signin.github_authorize_url(settings, state, _public_base(request) + "/api/auth/github/callback")
+    resp = RedirectResponse(url, status_code=303)
+    resp.set_cookie(GITHUB_STATE, f"{state}:{'link' if link else 'in'}", max_age=600, path="/api/auth/github",
+                    httponly=True, samesite="lax", secure=request.url.scheme == "https")
+    return resp
+
+
+@app.get("/api/auth/github/callback")
+def github_callback(request: Request, code: str = "", state: str = "", conn=Depends(get_conn)) -> Response:
+    expected, _, mode = (request.cookies.get(GITHUB_STATE) or "").partition(":")
+    if not code or not state or not expected or not hmac.compare_digest(state, expected):
+        return _to_login("expired")
+    settings = load_settings()
+    try:
+        who = signin.github_identity(settings, code, _public_base(request) + "/api/auth/github/callback")
+    except signin.SignInError:
+        return _to_login("failed")
+    if mode == "link":
+        me = _user_for(request.cookies.get(COOKIE))
+        if not me:
+            return _to_login("signed-out")
+        taken = conn.execute("SELECT id FROM users WHERE github_id = ? AND id != ?", (who["id"], me["id"])).fetchone()
+        resp = RedirectResponse("/?bound=" + ("github-taken" if taken else "github"), status_code=303)
+        if not taken:
+            conn.execute("UPDATE users SET github_id = ?, github_login = ? WHERE id = ?", (who["id"], who["login"], me["id"]))
+            conn.commit()
+            log_event(conn, me["id"], "bind", "GitHub")
+        resp.delete_cookie(GITHUB_STATE, path="/api/auth/github")
+        return resp
+    row = conn.execute("SELECT * FROM users WHERE github_id = ?", (who["id"],)).fetchone()
+    if row:
+        if row["status"] != "active":
+            return _to_login("pending")
+        if row["github_login"] != who["login"]:
+            conn.execute("UPDATE users SET github_login = ? WHERE id = ?", (who["login"], row["id"]))
+            conn.commit()
+        log_event(conn, row["id"], "login", "GitHub")
+        resp = _session_cookie(RedirectResponse("/", status_code=303), conn, row["id"], request)
+        resp.delete_cookie(GITHUB_STATE, path="/api/auth/github")
+        return resp
+    name = who["name"] or who["login"]
+    ticket = signin.make_ticket(conn, "github", github_id=who["id"], github_login=who["login"], name=name,
+                                email=who["email"])
+    # The ticket rides in the fragment, which browsers never send to a server.
+    resp = RedirectResponse(f"/login#ticket={ticket}&name={quote(name[:20])}", status_code=303)
+    resp.delete_cookie(GITHUB_STATE, path="/api/auth/github")
+    return resp
+
+
+class FinishIn(BaseModel):
+    ticket: str = Field(min_length=10, max_length=100)
+    nickname: str = Field(min_length=1, max_length=40)
+
+
+@app.post("/api/auth/finish")
+def auth_finish(body: FinishIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """The 昵称 step of a first 邮箱 or GitHub sign-in: the account is made and waits for an admin."""
+    try:
+        nickname = clean_nickname(body.nickname)
+    except AuthError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    address = _address(request)
+    if signups.wait_seconds(address):
+        raise HTTPException(429, "创建得太频繁了，过一会儿再试")
+    ticket = signin.take_ticket(conn, body.ticket)
+    if not ticket or ticket["link_user_id"]:
+        raise HTTPException(410, "这一步过期了，重新登录一次")
+    email = ticket["email"] if ticket["kind"] == "email" or not conn.execute(
+        "SELECT 1 FROM users WHERE email = ?", (ticket["email"],)).fetchone() else None
+    base = ticket["github_login"] if ticket["kind"] == "github" else (ticket["email"] or "").split("@")[0]
+    try:
+        uid = create_user(conn, free_username(conn, base), None, pending=True, nickname=nickname, email=email,
+                          github_id=ticket["github_id"], github_login=ticket["github_login"])
+    except AuthError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    signups.failed(address)
+    log_event(conn, uid, "signup", "邮箱" if ticket["kind"] == "email" else "GitHub")
+    return {"ok": True, "pending": True}
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, conn=Depends(get_conn)) -> JSONResponse:
+    end_session(conn, request.cookies.get(COOKIE))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict:
+    user = request.state.user
+    return {"username": user["username"], "nickname": display_name(user), "admin": user["role"] == "admin"}
+
+
+class PasswordIn(BaseModel):
+    old: str = Field(default="", max_length=200)
+    new: str = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/auth/password")
+def auth_password(body: PasswordIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """修改密码; an account made with 邮箱 or GitHub sets its first one without an old one."""
+    user = request.state.user
+    row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
+    if not row or (row["password_hash"] != NO_PASSWORD and not verify_password(body.old, row["password_hash"])):
+        raise HTTPException(403, "原密码不对")
+    try:
+        set_password(conn, user["id"], body.new, keep_token=request.cookies.get(COOKIE))
+    except AuthError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"ok": True}
+
+
+# ---------- accounts (admins) ----------
+def _admin_only(request: Request) -> None:
+    if request.state.user["role"] != "admin":
+        raise HTTPException(403, "只有管理员能用")
+
+
+@app.get("/api/accounts")
+def list_accounts(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    _admin_only(request)
+    me = request.state.user["id"]
+    return [{"id": r["id"], "username": r["username"], "admin": r["role"] == "admin", "pending": r["status"] == "pending",
+             "createdAgo": ago(r["created_at"])[0], "lastLoginAgo": ago(r["last_login_at"])[0] if r["last_login_at"] else "",
+             "self": r["id"] == me}
+            for r in conn.execute("SELECT * FROM users ORDER BY status = 'pending' DESC, id")]
+
+
+def _name_of(conn, user_id: int) -> str:
+    row = conn.execute("SELECT username, nickname FROM users WHERE id = ?", (user_id,)).fetchone()
+    return (row["nickname"] or row["username"]) if row else ""
+
+
+@app.post("/api/accounts/{user_id}/approve")
+def approve_account(user_id: int, request: Request, conn=Depends(get_conn)) -> dict:
+    if not conn.execute("UPDATE users SET status = 'active' WHERE id = ? AND status = 'pending'", (user_id,)).rowcount:
+        raise HTTPException(404, "没有这个待通过的账号")
+    conn.commit()
+    log_event(conn, request.state.user["id"], "approve", _name_of(conn, user_id))
+    return {"ok": True}
+
+
+@app.post("/api/accounts/{user_id}/remove")
+def remove_account(user_id: int, request: Request, conn=Depends(get_conn)) -> dict:
+    if user_id == request.state.user["id"]:
+        raise HTTPException(409, "不能移除自己")
+    name = _name_of(conn, user_id)
+    if not delete_account(conn, user_id):
+        raise HTTPException(404, "没有这个账号")
+    log_event(conn, request.state.user["id"], "remove", name)
+    return {"ok": True}
+
+
+class RoleIn(BaseModel):
+    admin: bool
+
+
+@app.post("/api/accounts/{user_id}/role")
+def set_role(user_id: int, body: RoleIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """设为管理员 / 改回成员. Nobody changes their own role, so the board always keeps an admin."""
+    if user_id == request.state.user["id"]:
+        raise HTTPException(409, "不能改自己的身份")
+    if not conn.execute("UPDATE users SET role = ? WHERE id = ? AND status = 'active'",
+                        ("admin" if body.admin else "member", user_id)).rowcount:
+        raise HTTPException(404, "没有这个账号")
+    conn.commit()
+    log_event(conn, request.state.user["id"], "role", f"{_name_of(conn, user_id)} → {'管理员' if body.admin else '成员'}")
+    return {"ok": True}
+
+
+# ---------- you ----------
+def _account(conn, user: dict) -> dict:
+    """What 设置 → 账号 shows about you, and the dots on 设置 and 平台."""
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
+    admin = user["role"] == "admin"
+    return {"username": user["username"], "nickname": display_name(dict(row)), "admin": admin,
+            "email": row["email"] or "", "github": row["github_login"] or "", "hasPassword": row["password_hash"] != NO_PASSWORD,
+            "pendingAccounts": conn.execute("SELECT COUNT(*) AS n FROM users WHERE status = 'pending'").fetchone()["n"] if admin else 0,
+            "newFeedback": feedback.new_count(conn) if admin else 0,
+            "feedbackReplies": feedback.unseen_replies(conn, user["id"])}
+
+
+class MeIn(BaseModel):
+    nickname: str = Field(min_length=1, max_length=40)
+
+
+@app.put("/api/me")
+def put_me(body: MeIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """改昵称."""
+    try:
+        nickname = set_nickname(conn, request.state.user["id"], body.nickname)
+    except AuthError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    log_event(conn, request.state.user["id"], "nickname", nickname)
+    return {"ok": True, "nickname": nickname}
+
+
+@app.post("/api/me/email/code")
+def bind_email_code(body: EmailIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """绑定邮箱, step one: a code to the new address."""
+    email = _email(body.email)
+    if conn.execute("SELECT 1 FROM users WHERE email = ? AND id != ?", (email, request.state.user["id"])).fetchone():
+        raise HTTPException(409, "这个邮箱已经绑在别的账号上了")
+    return _mail_code(conn, request, email)
+
+
+@app.post("/api/me/email/verify")
+def bind_email_verify(body: EmailCodeIn, request: Request, conn=Depends(get_conn)) -> dict:
+    email = _email(body.email)
+    _check_mail_code(conn, email, body.code)
+    uid = request.state.user["id"]
+    if conn.execute("SELECT 1 FROM users WHERE email = ? AND id != ?", (email, uid)).fetchone():
+        raise HTTPException(409, "这个邮箱已经绑在别的账号上了")
+    conn.execute("UPDATE users SET email = ? WHERE id = ?", (email, uid))
+    conn.commit()
+    log_event(conn, uid, "bind", "邮箱")
+    return {"ok": True, "email": email}
+
+
+@app.get("/api/me")
+def me(request: Request, conn=Depends(get_conn)) -> dict:
+    user = request.state.user
+    uid = user["id"]
+    profile = get_profile(conn, uid)
+    iv = profile.pop("interview")
+    running = iv if iv and not iv.get("confirmed") else None
+    return {"username": user["username"], "nickname": display_name(user), "admin": user["role"] == "admin",
+            "onboarded": onboarded(conn, user),
+            "profile": profile, "settings": _settings(conn, uid), "scoring": scoring_progress(conn, uid),
+            "following": following.followed(conn, uid), "bloggers": bloggers.followed(conn, uid),
+            "interview": {"conversationId": running["conversation_id"], "step": running["step"],
+                          "total": len(interview_flow.STEPS)} if running else None}
+
+
+# ---------- the chat (Ask Me) and the interview ----------
+_in_flight: set[int] = set()  # conversations with a reply being written
+_in_flight_users: set[int] = set()  # accounts with a reply being written: one at a time, in any conversation
+
+
+@app.get("/api/chat/conversations")
+def chat_conversations(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    return askme.list_conversations(conn, request.state.user["id"])
+
+
+@app.post("/api/chat/conversations")
+def chat_new(request: Request, conn=Depends(get_conn)) -> dict:
+    return {"id": askme.new_conversation(conn, request.state.user["id"])}
+
+
+@app.get("/api/chat/conversations/{cid}")
+def chat_messages(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
+    conv = askme.conversation(conn, request.state.user["id"], cid)
+    if not conv:
+        raise HTTPException(404, "没有这个对话")
+    return {"id": cid, "kind": conv["kind"], "title": conv["title"], "messages": askme.messages(conn, cid)}
+
+
+@app.post("/api/chat/upload")
+async def chat_upload(request: Request, name: str) -> dict:
+    """A file for the chat, sent as the raw request body. Personal details are masked before its text is read by a
+    model or kept; the file itself is not stored. Answers with how many details were masked, by kind."""
+    user = request.state.user
+    size = int(request.headers.get("content-length") or 0)
+    if size > MAX_BYTES:
+        raise HTTPException(413, "文件超过 10 MB 了")
+    settings = load_settings()
+    conn = db.connect(settings.db_path)
+    try:
+        if user["role"] != "admin" and askme.files_today(conn, user["id"]) >= askme.MEMBER_DAILY_FILES:
+            raise HTTPException(429, "今天传的文件太多了，明天再来")
+    finally:
+        conn.close()
+    data = await request.body()
+
+    def read_and_keep() -> dict:
+        conn = db.connect(settings.db_path)
+        try:
+            result = read_upload(name, data, settings=settings, conn=conn, user_id=user["id"])
+            saved = askme.save_file(conn, user["id"], name, result.kind, len(data), result.text)
+            masked = sum(result.masked.values())
+            log_event(conn, user["id"], "upload", f"{result.kind.upper()} · 打码 {masked} 处")
+            return {**saved, "masked": masked, "maskedKinds": result.masked}
+        finally:
+            conn.close()
+
+    try:
+        return await run_in_threadpool(read_and_keep)
+    except FileError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class SendIn(BaseModel):
+    conversation_id: int
+    text: str = Field(default="", max_length=4000)
+    file_ids: list[int] = Field(default_factory=list, max_length=3)
+    job_id: str | None = Field(default=None, max_length=20)
+
+
+async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
+    system = askme.chat_system(conn, user, focus_job=job_id)
+    prompt = (text or "（我发了附件，看看）") + askme.files_block(files)
+    session_id, started = askme.session_for(conn, cid)
+    visible = askme.Visible()
+
+    async def on_delta(piece: str) -> None:
+        new = visible.feed(piece)
+        if new:
+            await emit({"type": "delta", "text": new})
+
+    try:
+        reply = await askme.call_bridge(system, prompt, session_id, started, on_delta)
+    except askme.AskMeError:
+        if not started:
+            askme.forget_session(conn, cid)
+        raise
+    shown, kind, data = askme.split_block(reply)
+    extra = {}
+    if kind == "change":
+        proposal = askme.make_proposal(conn, user, data)
+        if proposal:
+            extra["proposal"] = proposal
+    elif kind == "wish":
+        wish = askme.record_wish(conn, user, data)
+        if wish:
+            extra["wish"] = wish
+    elif kind == "feedback":
+        conv = askme.conversation(conn, user["id"], cid) or {}
+        noted = askme.record_feedback(conn, user, data, context=f"Ask Me · {conv.get('title') or ''}".rstrip(" ·"))
+        if noted:
+            extra["feedback"] = noted
+    refs = list(dict.fromkeys(re.findall(r"job-(\d+)", shown)))[:6]
+    if refs:
+        extra["jobRefs"] = [f"job-{r}" for r in refs]
+    await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（没有回答）", extra or None)})
+
+
+@app.post("/api/chat/send")
+async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
+    """Your message, then the agent's reply as it is written: lines of JSON ({"type": "delta" | "message" | "status" |
+    "error" | "done", ...})."""
+    user = request.state.user
+    conn = db.connect(load_settings().db_path)
+    try:
+        conv = askme.conversation(conn, user["id"], body.conversation_id)
+        if not conv:
+            raise HTTPException(404, "没有这个对话")
+        if user["role"] != "admin" and askme.messages_today(conn, user["id"]) >= askme.MEMBER_DAILY_MESSAGES:
+            raise HTTPException(429, "今天聊得太多了，明天再来")
+        files = askme.user_files(conn, user["id"], body.file_ids)
+        if not body.text.strip() and not files:
+            raise HTTPException(422, "说点什么，或者传个文件")
+        if body.conversation_id in _in_flight or user["id"] in _in_flight_users:
+            raise HTTPException(409, "上一条还在回答，等它写完")
+        job_id = int(body.job_id[4:]) if body.job_id and re.fullmatch(r"job-\d+", body.job_id) else None
+    finally:
+        conn.close()
+    _in_flight.add(body.conversation_id)
+    _in_flight_users.add(user["id"])
+    cid = body.conversation_id
+
+    async def events():
+        conn = db.connect(load_settings().db_path)
+        queue: asyncio.Queue = asyncio.Queue()
+
+        async def emit(event: dict) -> None:
+            await queue.put(event)
+
+        async def run() -> None:
+            try:
+                extra = {"files": [{"id": f["id"], "name": f["name"]} for f in files]} if files else None
+                await emit({"type": "message", "message": askme.add_message(conn, cid, "user", body.text.strip(), extra)})
+                if conv["kind"] == "interview":
+                    await interview_flow.turn(conn, user, cid, body.text.strip(), files, emit)
+                else:
+                    if not conv["title"]:
+                        conn.execute("UPDATE conversations SET title = ? WHERE id = ?", ((body.text.strip() or files[0]["name"])[:24], cid))
+                        conn.commit()
+                    await _chat_turn(conn, user, cid, body.text.strip(), files, job_id, emit)
+            except askme.AskMeError as exc:
+                await emit({"type": "error", "message": str(exc)})
+            except Exception as exc:  # noqa: BLE001 - tell the board instead of cutting the stream
+                await emit({"type": "error", "message": f"出了点问题：{type(exc).__name__}"})
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(run())
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+            yield json.dumps({"type": "done"}) + "\n"
+        finally:
+            if not task.done():
+                task.cancel()
+            _in_flight.discard(cid)
+            _in_flight_users.discard(user["id"])
+            conn.close()
+
+    return StreamingResponse(events(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+
+
+@app.post("/api/chat/messages/{mid}/{decision}")
+def chat_decide(mid: int, decision: Literal["apply", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
+    """记住 or 算了 on a change the agent proposed."""
+    user = request.state.user
+    row = conn.execute("""SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
+                          WHERE m.id = ? AND c.user_id = ?""", (mid, user["id"])).fetchone()
+    extra = json.loads(row["extra"]) if row and row["extra"] else {}
+    proposal = extra.get("proposal")
+    if not proposal:
+        raise HTTPException(404, "没有这个改动")
+    if proposal.get("status"):
+        raise HTTPException(409, "已经处理过了")
+    result = {}
+    if decision == "apply":
+        effect = askme.clean_effect(conn, user, proposal["effect"])  # checked again: files or jobs may be gone
+        result = askme.apply_effect(conn, user, effect)
+        if result.get("rescore"):
+            start_user_scoring(load_settings(), user["id"])
+        if result.pop("follow", False):
+            following.start_in_background(load_settings(), user["id"])
+    proposal["status"] = "applied" if decision == "apply" else "dismissed"
+    conn.execute("UPDATE messages SET extra = ? WHERE id = ?", (json.dumps(extra, ensure_ascii=False), mid))
+    conn.commit()
+    return {"ok": True, **result}
+
+
+class InterviewStart(BaseModel):
+    again: bool = False
+
+
+@app.post("/api/interview/start")
+def interview_start(body: InterviewStart, request: Request, conn=Depends(get_conn)) -> dict:
+    cid = interview_flow.start(conn, request.state.user, again=body.again)
+    return {"id": cid, "kind": "interview", "messages": askme.messages(conn, cid)}
+
+
+class InterviewConfirm(BaseModel):
+    picked: list[str] | None = None  # the recommended companies left ticked on the card; None = all of them
+
+
+@app.post("/api/interview/confirm")
+def interview_confirm(request: Request, body: InterviewConfirm | None = None, conn=Depends(get_conn)) -> dict:
+    """就这样: the draft becomes the account's setup. Its companies' careers sites are looked for, its jobs scored, and
+    X bloggers in its field looked for."""
+    user = request.state.user
+    try:
+        filters = interview_flow.confirm(conn, user, picked=body.picked if body else None)
+    except askme.AskMeError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    settings = load_settings()
+    start_user_scoring(settings, user["id"])
+    if following.names(conn, user["id"]):
+        following.start_in_background(settings, user["id"])
+    if settings.x_bearer_token:
+        bloggers.start_suggesting_in_background(settings, user["id"])
+    return {"ok": True, "filters": filters}
+
+
+# ---------- the board ----------
+@app.get("/data.js")
+def data_js(request: Request, conn=Depends(get_conn)) -> Response:
+    settings = load_settings()
+    user = request.state.user
+    data = board_data(conn, user, x_ready=bool(settings.x_bearer_token))
+    data["DEMO_USER"] = _account(conn, user)
+    data["DEMO_SIGNIN"] = {"email": mail_ready(settings), "github": signin.github_ready(settings)}
+    body = "\n".join(f"window.{k} = {json.dumps(v, ensure_ascii=False)};" for k, v in data.items())
+    return Response(body, media_type="application/javascript; charset=utf-8", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/api/jobs")
+def list_jobs(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    uid = request.state.user["id"]
+    return board_jobs(conn, uid, daily_count=_settings(conn, uid).get("dailyCount"))
+
+
+class ActionIn(BaseModel):
+    kind: Literal["bookmark", "hide", "like", "pushed"]
+    on: bool
+
+
+@app.post("/api/jobs/{ref}/actions")
+def set_action(ref: str, body: ActionIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    job_id = _job_id(ref)
+    if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+        raise HTTPException(404, "没有这个岗位")
+    if body.on:
+        conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, ?, ?)",
+                     (uid, job_id, body.kind, db.now_iso()))
+        # Same rules as the board: hiding clears bookmark and like; bookmarking or liking un-hides.
+        if body.kind == "hide":
+            conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind IN ('bookmark', 'like')", (uid, job_id))
+        elif body.kind in ("bookmark", "like"):
+            conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = 'hide'", (uid, job_id))
+    else:
+        conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = ?", (uid, job_id, body.kind))
+    conn.commit()
+    return {"ok": True}
+
+
+class PrefsIn(BaseModel):
+    settings: dict
+
+
+@app.put("/api/preferences")
+def put_preferences(body: PrefsIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """Your preferences. The BOSS直聘 / 脉脉 / LinkedIn switches in them are your own; 官网 and X 直招 are the
+    board's, so only an admin's change to those counts. New directions or company types mean your jobs are scored
+    again; jobs a change brings onto your board that were never scored for you are scored now."""
+    user = request.state.user
+    sources = body.settings.get("sources")
+    if isinstance(sources, dict):
+        set_own_sources(conn, user["id"], sources)
+        if user["role"] == "admin":
+            set_sources(conn, sources)
+    before = _settings(conn, user["id"])
+    merged = {**before, **clean_input(body.settings)}
+    version = db.save_preferences(conn, merged, "看板里保存", user["id"])
+    renamed = new_names(before, merged)
+    if renamed:
+        mark_for_rescoring(conn, user["id"])
+    after = _settings(conn, user["id"])
+    filters = refresh_filters(conn, after, user["id"])
+    rescore = bool(load_resumes(conn, user["id"])) and pending_count(conn, after, user["id"]) > 0
+    if rescore:
+        start_user_scoring(load_settings(), user["id"])
+    return {"version": version, "filters": filters, "rescore": rescore, "renamed": renamed}
+
+
+class JobIn(BaseModel):
+    company: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=300)
+    city: str | None = None
+    url: str | None = None
+    jd: str = Field(default="", max_length=60000)
+
+
+@app.post("/api/jobs")
+def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """添加: either company + title (+ JD), or just a link and the whole page pasted in; the model reads the rest."""
+    if request.state.user["role"] != "admin":
+        added = conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE owner_id = ? AND first_seen_at >= ?",
+                             (request.state.user["id"], db.now_iso()[:10])).fetchone()["n"]
+        if added >= 30:
+            raise HTTPException(429, "今天添加得太多了，明天再来")
+    settings = load_settings()
+    company, title, jd = body.company.strip(), body.title.strip(), body.jd.strip()
+    url = (body.url or "").strip() or None
+    location_raw, salary = body.city, None
+    if not (company and title) and len(jd) < 30:
+        raise HTTPException(422, "填上公司和岗位，或者把岗位页面整页粘进来")
+    if not (company and title and body.city) and len(jd) >= 30:
+        found = None
+        try:
+            found = extract_fields(for_user(GLMClient(settings, conn), request.state.user["id"]), settings.score_model, url, jd)
+        except (LLMError, ValueError, RuntimeError) as exc:
+            if not (company and title):
+                raise HTTPException(502, f"没认出公司和岗位，手动填一下吧（{exc}）") from exc
+        if found:  # what you typed wins over what the model read
+            company, title = company or found["company"], title or found["title"]
+            location_raw = body.city or found["city"] or None
+            salary, jd = found["salary"] or None, found["description"]
+    wanted = {k for k, on in _settings(conn, request.state.user["id"]).get("cities", {}).items() if on}
+    city = locate(location_raw, wanted)[0] if location_raw else None
+    uid = request.state.user["id"]
+    job_id = add_manual(conn, company=company, title=title, city=city or (body.city or None), url=url, description=jd,
+                        location_raw=location_raw, salary_raw=salary, owner_id=uid)
+    try:
+        llm = for_user(GLMClient(settings, conn), uid)
+        summary = score_pending(conn, llm, _settings(conn, uid), settings.score_model, ignore_filters=True, job_ids=[job_id],
+                                user_id=uid)
+    except (LLMError, RuntimeError) as exc:
+        raise HTTPException(502, f"岗位已保存，但打分失败：{exc}") from exc
+    if summary["failed"]:
+        raise HTTPException(502, f"岗位已保存，但打分失败：{summary['failed'][0]['error']}")
+    return board_jobs(conn, uid, job_ids=[job_id])[0]
+
+
+class ImportItem(BaseModel):
+    source: str = Field(default="", max_length=20)
+    url: str | None = Field(default=None, max_length=2000)
+    text: str = Field(default="", max_length=60000)
+    company: str = Field(default="", max_length=200)
+    title: str = Field(default="", max_length=300)
+    city: str = Field(default="", max_length=100)
+    salary: str = Field(default="", max_length=120)
+
+
+class ImportIn(BaseModel):
+    items: list[ImportItem] = Field(min_length=1, max_length=100)
+
+
+@app.post("/api/jobs/import")
+def import_jobs(body: ImportIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """Jobs the browser agent read on BOSS直聘 / 脉脉 / LinkedIn. Stored, de-duplicated and scored like collected jobs,
+    so preferences fold them the same way."""
+    settings = load_settings()
+    try:
+        llm = GLMClient(settings, conn)
+        summary = import_items(conn, llm, [i.model_dump() for i in body.items], model=settings.score_model,
+                               workers=settings.score_workers, user_ids=scoring_users(conn) or [request.state.user["id"]])
+    except (LLMError, RuntimeError) as exc:
+        raise HTTPException(502, f"导入失败：{exc}") from exc
+    uid = request.state.user["id"]
+    ids = summary["job_ids"]
+    kept = [r["job_id"] for r in conn.execute(
+        f"""SELECT job_id FROM user_jobs WHERE user_id = ? AND filter_reason IS NULL
+            AND job_id IN ({','.join('?' * len(ids))})""", [uid, *ids])] if ids else []
+    return {"received": summary["received"], "new": summary["new"], "existing": summary["existing"],
+            "expired": summary["expired"], "failed": summary["failed"],
+            "jobs": board_jobs(conn, uid, job_ids=kept) if kept else []}
+
+
+# ---------- 数据源 and the agent ----------
+@app.get("/api/sources")
+def get_sources(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    """The 数据源 page as you see it: your own logins, and for an admin the board's sources too."""
+    settings = load_settings()
+    user = request.state.user
+    return sources_overview(conn, _settings(conn, user["id"]), x_ready=bool(settings.x_bearer_token), user_id=user["id"],
+                            admin=user["role"] == "admin", keywords=get_profile(conn, user["id"])["keywords"])
+
+
+@app.get("/api/site-wishes")
+def get_site_wishes(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    """Job sites people asked Ask Me for (admins)."""
+    _admin_only(request)
+    return site_wishes(conn)
+
+
+@app.post("/api/x/run")
+def x_run_now(request: Request, conn=Depends(get_conn)) -> dict:
+    """现在搜一次 X: runs in the background; the 数据源 page shows when it's done."""
+    settings = load_settings()
+    if not settings.x_bearer_token:
+        raise HTTPException(409, "还没有配置 X 的密钥")
+    prefs = _settings(conn)
+    if prefs["sources"].get("X 直招") is not True:
+        raise HTTPException(409, "先打开 X 直招")
+    if get_state(conn, "x")["running"]:
+        raise HTTPException(409, "正在搜，等它搜完")
+    set_state(conn, "x", running=1, phase="搜索中")
+    start_x_in_background(settings)
+    log_event(conn, request.state.user["id"], "x-run", "")
+    return {"started": True}
+
+
+def _site(site: str) -> str:
+    if site not in SITES:
+        raise HTTPException(404, "不认识这个网站")
+    return site
+
+
+@app.post("/api/agent/{site}/run")
+def agent_run_now(site: str, request: Request, conn=Depends(get_conn)) -> dict:
+    """现在看一次 with your own login: the agent starts in the background; the 数据源 page shows its progress."""
+    uid = request.state.user["id"]
+    _site(site)
+    if _settings(conn, uid)["sources"].get(SITES[site]["name"]) is not True:
+        raise HTTPException(409, "先打开这个数据源")
+    if not logins.cookies(conn, uid, site):
+        raise HTTPException(409, "先登录这个网站")
+    reason = why_not_now(conn, site, uid)
+    if reason:
+        raise HTTPException(409, reason)
+    set_state(conn, site, user_id=uid, running=1, stop=0, phase="准备", done=0, total=0)
+    start_in_background(load_settings(), site, uid)
+    log_event(conn, uid, "agent-run", SITES[site]["name"])
+    return {"started": True}
+
+
+@app.post("/api/agent/{site}/stop")
+def agent_stop(site: str, request: Request, conn=Depends(get_conn)) -> dict:
+    set_state(conn, _site(site), user_id=request.state.user["id"], stop=1)
+    return {"ok": True}
+
+
+@app.post("/api/agent/{site}/clear")
+def agent_clear(site: str, request: Request, conn=Depends(get_conn)) -> dict:
+    """You dealt with the verification yourself: the agent may go back tomorrow."""
+    set_state(conn, _site(site), user_id=request.state.user["id"], risk=None, risk_url=None)
+    return {"ok": True}
+
+
+@app.post("/api/agent/{site}/loggedin")
+def agent_logged_in(site: str, request: Request, conn=Depends(get_conn)) -> dict:
+    """登录好了, for a site whose login the browser can't see by itself."""
+    set_state(conn, _site(site), user_id=request.state.user["id"], logged_in_at=db.now_iso(), risk=None, risk_url=None)
+    return {"ok": True}
+
+
+@app.post("/api/agent/{site}/logout")
+def agent_logout(site: str, request: Request, conn=Depends(get_conn)) -> dict:
+    """退出登录: your saved login for the site is deleted and its switch turned off."""
+    uid = request.state.user["id"]
+    logins.forget(conn, uid, _site(site))
+    set_state(conn, site, user_id=uid, logged_in_at=None, risk=None, risk_url=None)
+    return {"ok": True}
+
+
+@app.websocket("/api/browser/{site}/live")
+async def browser_live(ws: WebSocket, site: str, mode: str = "login") -> None:
+    """The site's page shown live on the board while you log in with your own account (mode=login) or deal with a
+    verification (mode=check): frames go out as JPEG, your clicks, scrolling and typing come back in. It runs in a
+    browser context of your own holding your saved login; what the site leaves in it is saved for you alone."""
+    user = await run_in_threadpool(_user_for, ws.cookies.get(COOKIE))
+    if site not in SITES or not _same_origin(ws.headers) or not user:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    uid = user["id"]
+    conf = SITES[site]
+    settings = load_settings()
+    conn = db.connect(settings.db_path)
+    state = get_state(conn, site, uid)
+    start = conf["login"] if mode == "login" else (state["risk_url"] or conf["home"])
+    base, context = None, None
+    try:
+        base = devtools_url(settings)
+        # 脉脉's pages go out through the Hong Kong relay (config.site_proxies); other sites straight from here.
+        context = (await abrowser_call(base, "Target.createBrowserContext",
+                                       context_params(settings.site_proxies.get(site))))["browserContextId"]
+        saved = logins.cookies(conn, uid, site)
+        if saved:
+            await abrowser_call(base, "Storage.setCookies", {"cookies": [settable(c) for c in saved], "browserContextId": context})
+        session = await LiveSession.open(base, start, context)
+    except BrowserError as exc:
+        await ws.send_json({"type": "error", "message": str(exc)})
+        await ws.close()
+        if context:
+            await _drop_context(base, context)
+        conn.close()
+        return
+    login_page_rx = re.compile(conf["login_page"], re.I)
+    seen = {"login": False}
+
+    def keep() -> list[dict]:
+        """Save what the site left in the context, if it is about this site at all; returns it."""
+        cookies = context_cookies(base, context)
+        if any(str(c.get("domain", "")).lstrip(".").endswith(conf["domain"]) for c in cookies):
+            logins.save(conn, uid, site, cookies)
+        return cookies
+
+    async def on_event(msg: dict) -> None:
+        if msg["method"] == "Page.screencastFrame":
+            await ws.send_json({"type": "frame", "data": msg["params"]["data"]})
+        elif msg["method"] == "Page.frameNavigated" and not msg["params"]["frame"].get("parentId"):
+            address = msg["params"]["frame"].get("url", "").split("?")[0].split("#")[0]
+            if login_page_rx.search(address):
+                seen["login"] = True
+
+    async def pump() -> None:
+        try:
+            await session.pump(on_event)
+        except Exception:  # noqa: BLE001 - the page went away; tell the board
+            pass
+        try:
+            await ws.send_json({"type": "error", "message": "服务器上的浏览器页面关掉了"})
+        except Exception:  # noqa: BLE001 - the board left first
+            pass
+
+    async def watch_login() -> None:
+        while True:
+            await asyncio.sleep(1.5)
+            names = await session.cookie_names(conf["cookie_url"])
+            address = session.url.split("?")[0].split("#")[0]
+            left_login = seen["login"] and conf["domain"] in address and not login_page_rx.search(address)
+            if any(n in names for n in conf["login_cookies"]) or (not conf["cookies_certain"] and left_login):
+                await run_in_threadpool(keep)
+                set_state(conn, site, user_id=uid, logged_in_at=db.now_iso(), risk=None, risk_url=None)
+                await ws.send_json({"type": "loggedIn"})
+                return
+
+    tasks = [asyncio.create_task(pump())]
+    try:
+        await session.start_screencast()
+        if mode == "login":
+            tasks.append(asyncio.create_task(watch_login()))
+        while True:
+            msg = await ws.receive_json()
+            if isinstance(msg, dict):
+                await session.input(msg)
+    except (WebSocketDisconnect, BrowserError, asyncio.TimeoutError, ValueError, RuntimeError):
+        pass
+    finally:
+        for task in tasks:
+            task.cancel()
+        # Saving what the site left (a verification you passed, or a login the page couldn't tell) and dropping the
+        # context run on a thread of their own, so they happen even if this handler is cancelled as the connection goes.
+        threading.Thread(target=_wrap_up_live, args=(base, context, keep, conn), daemon=True).start()
+        await session.close()
+
+
+def _wrap_up_live(base: str, context: str, keep, conn: sqlite3.Connection) -> None:
+    try:
+        keep()
+    except (BrowserError, logins.LoginError):
+        pass
+    finally:
+        try:
+            browser_call(base, "Target.disposeBrowserContext", {"browserContextId": context})
+        except BrowserError:
+            pass
+        conn.close()
+
+
+async def _drop_context(base: str | None, context: str) -> None:
+    try:
+        await abrowser_call(base, "Target.disposeBrowserContext", {"browserContextId": context})
+    except BrowserError:
+        pass
+
+
+class PushIn(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=200)
+
+
+@app.post("/api/feishu/push")
+def feishu_push(body: PushIn, request: Request, conn=Depends(get_conn)) -> dict:
+    settings = load_settings()
+    with httpx.Client() as http:
+        target = feishu_from_settings(settings, http)
+        if not target:
+            raise HTTPException(503, "飞书还没配置好")
+        base, table = target
+        try:
+            result = push_jobs(conn, base, table, [_job_id(ref) for ref in body.ids], user_id=request.state.user["id"])
+        except FeishuError as exc:
+            raise HTTPException(502, f"写入飞书失败：{exc}") from exc
+    log_event(conn, request.state.user["id"], "feishu", f"{result.get('created', 0)} 个岗位")
+    return result
+
+
+@app.post("/api/company-suggestions/{sid}/{decision}")
+def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
+    """推荐新公司: 关注 (the company is read from then on, and followed) or 不用了. Your own suggestions only; an admin's
+    关注 also adds the company to the Feishu list."""
+    user = request.state.user
+    row = conn.execute("SELECT * FROM company_suggestions WHERE id = ? AND user_id = ?", (sid, user["id"])).fetchone()
+    if not row:
+        raise HTTPException(404, "没有这条推荐")
+    if row["status"] != "new":
+        return {"ok": True, "status": row["status"]}
+    in_feishu = False
+    if decision == "accept":
+        from .collectors import _MODULES
+        from .feishu_sync import INDUSTRY_BY_TYPE, add_companies
+
+        settings = load_settings()
+        with httpx.Client() as http:
+            target = feishu_from_settings(settings, http) if user["role"] == "admin" else None
+            if target:
+                try:
+                    add_companies(*target, [row["name"]], industry=INDUSTRY_BY_TYPE.get(row["company_type"] or "", "互联网"), size="")
+                    in_feishu = True
+                except FeishuError as exc:
+                    raise HTTPException(502, f"写入飞书失败：{exc}") from exc
+        supported = (row["ats"] or "") in _MODULES
+        company_id = upsert_company(conn, {"name": row["name"], "careers_url": row["careers_url"],
+                                           "ats": row["ats"] if supported else "unmapped", "ats_slug": row["ats_slug"],
+                                           "company_type": row["company_type"] if user["role"] == "admin" else None,
+                                           "origin": "list" if in_feishu else "followed"}, merge=True)
+        following.follow(conn, user["id"], [row["name"]])
+        conn.execute("""UPDATE user_companies SET company_id = ?, status = ?, note = ?, checked_at = ?
+                        WHERE user_id = ? AND name = ?""",
+                     (company_id, "reading" if supported else "new", "从推荐里关注的" if supported else None, db.now_iso(),
+                      user["id"], row["name"]))
+        conn.commit()
+        if not supported:
+            following.start_in_background(settings, user["id"])
+        else:  # already read: its jobs join your board now
+            prefs = _settings(conn, user["id"])
+            refresh_filters(conn, prefs, user["id"])
+            if load_resumes(conn, user["id"]) and pending_count(conn, prefs, user["id"]):
+                start_user_scoring(settings, user["id"])
+    conn.execute("UPDATE company_suggestions SET status = ?, decided_at = ? WHERE id = ?",
+                 ("added" if decision == "accept" else "dismissed", db.now_iso(), sid))
+    conn.commit()
+    return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": in_feishu}
+
+
+# ---------- 关注的公司 ----------
+class FollowIn(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+
+
+@app.get("/api/following")
+def get_following(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    return following.followed(conn, request.state.user["id"])
+
+
+@app.post("/api/following")
+def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> list[dict]:
+    """关注一家公司: its careers site is looked for in the background; the 数据源 page shows what was found."""
+    uid = request.state.user["id"]
+    if not following.follow(conn, uid, [body.name]):
+        raise HTTPException(409, "已经关注了，或者关注的公司太多了")
+    following.start_in_background(load_settings(), uid)
+    return following.followed(conn, uid)
+
+
+@app.delete("/api/following/{name}")
+def remove_following(name: str, request: Request, conn=Depends(get_conn)) -> list[dict]:
+    uid = request.state.user["id"]
+    following.unfollow(conn, uid, name)
+    refresh_filters(conn, _settings(conn, uid), uid)  # its careers-site jobs leave your board
+    return following.followed(conn, uid)
+
+
+# ---------- X 博主 ----------
+class BloggerIn(BaseModel):
+    username: str = Field(min_length=1, max_length=120)
+
+
+@app.get("/api/bloggers")
+def get_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    return {"followed": bloggers.followed(conn, uid), "suggestions": bloggers.suggestions(conn, uid)}
+
+
+@app.post("/api/bloggers")
+def add_blogger(body: BloggerIn, request: Request, conn=Depends(get_conn)) -> list[dict]:
+    """关注一个 X 博主 by its account (@name or a link to it); its new posts are read from the next look on."""
+    uid = request.state.user["id"]
+    handle = bloggers.clean_handle(body.username)
+    if not handle:
+        raise HTTPException(422, "X 账号只能有字母、数字和下划线，比如 @ai_jobs")
+    settings = load_settings()
+    if not settings.x_bearer_token:
+        raise HTTPException(503, "X 还没接上，暂时不能关注博主")
+    with httpx.Client(timeout=settings.http_timeout) as http:
+        try:
+            info = bloggers.lookup(http, settings.x_bearer_token, handle)
+        except (bloggers.BloggerError, httpx.HTTPError) as exc:
+            raise HTTPException(502, f"没查到：{exc}") from exc
+    if not info:
+        raise HTTPException(404, f"X 上没有 @{handle} 这个账号")
+    if not bloggers.follow(conn, uid, info) and not any(b["username"] == info["username"] for b in bloggers.followed(conn, uid)):
+        raise HTTPException(409, f"最多关注 {bloggers.MAX_FOLLOWED} 个博主")
+    return bloggers.followed(conn, uid)
+
+
+@app.delete("/api/bloggers/{username}")
+def remove_blogger(username: str, request: Request, conn=Depends(get_conn)) -> list[dict]:
+    uid = request.state.user["id"]
+    bloggers.unfollow(conn, uid, bloggers.clean_handle(username) or "")
+    refresh_filters(conn, _settings(conn, uid), uid)
+    return bloggers.followed(conn, uid)
+
+
+@app.post("/api/blogger-suggestions/{sid}/{decision}")
+def decide_blogger(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
+    """推荐的博主: 关注 or 不用了 (your own suggestions only)."""
+    result = bloggers.decide(conn, request.state.user["id"], sid, decision == "accept")
+    if result is None:
+        raise HTTPException(404, "没有这条推荐")
+    return {"ok": True, **result}
+
+
+# ---------- 意见与建议 ----------
+class FeedbackIn(BaseModel):
+    text: str = Field(min_length=1, max_length=feedback.MAX_TEXT)
+    context: str = Field(default="", max_length=80)
+
+
+@app.post("/api/feedback")
+def post_feedback(body: FeedbackIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    if request.state.user["role"] != "admin":
+        today = conn.execute("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at >= ?",
+                             (uid, db.now_iso()[:10])).fetchone()["n"]
+        if today >= 20:
+            raise HTTPException(429, "今天写得太多了，明天再来")
+    try:
+        return feedback.add(conn, uid, body.text, source="form", context=body.context)
+    except feedback.FeedbackError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.get("/api/feedback")
+def my_feedback(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    """Your notes and the replies to them, newest first. Reading them clears the dot on 设置."""
+    uid = request.state.user["id"]
+    items = feedback.mine(conn, uid)
+    feedback.mark_replies_seen(conn, uid)
+    return items
+
+
+# ---------- 平台 (admins) ----------
+@app.get("/api/admin/overview")
+def admin_overview(request: Request, conn=Depends(get_conn)) -> dict:
+    return admin_page.overview(conn, request.state.user["id"])
+
+
+@app.post("/api/admin/feedback/seen")
+def admin_feedback_seen(conn=Depends(get_conn)) -> dict:
+    """The admin looked at the list: new notes become read, and the dot on 平台 goes."""
+    feedback.mark_read(conn)
+    return {"ok": True}
+
+
+class ReplyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=feedback.MAX_TEXT)
+
+
+@app.post("/api/admin/feedback/{fid}/reply")
+def admin_feedback_reply(fid: int, body: ReplyIn, request: Request, conn=Depends(get_conn)) -> dict:
+    try:
+        return feedback.reply(conn, fid, request.state.user["id"], body.text)
+    except feedback.FeedbackError as exc:
+        raise HTTPException(404 if "没有" in str(exc) else 422, str(exc)) from exc
+
+
+class StatusIn(BaseModel):
+    status: Literal["new", "read", "done"]
+
+
+@app.post("/api/admin/feedback/{fid}/status")
+def admin_feedback_status(fid: int, body: StatusIn, conn=Depends(get_conn)) -> dict:
+    try:
+        return feedback.set_status(conn, fid, body.status)
+    except feedback.FeedbackError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/status")
+def status(conn=Depends(get_conn)) -> dict:
+    runs = [dict(r) | {"summary": json.loads(r["summary"] or "{}")} for r in
+            conn.execute("SELECT * FROM runs ORDER BY id DESC LIMIT 10")]
+    cost = [dict(r) for r in conn.execute(
+        """SELECT substr(created_at, 1, 10) AS day, model, COUNT(*) AS calls, ROUND(SUM(cost_cny), 4) AS cost_cny
+           FROM llm_calls GROUP BY day, model ORDER BY day DESC LIMIT 30""")]
+    counts = dict(conn.execute(
+        """SELECT COUNT(*) AS open_jobs,
+                  (SELECT COUNT(*) FROM user_jobs u JOIN jobs j ON j.id = u.job_id
+                   WHERE j.status = 'open' AND u.user_id = 1 AND u.filter_reason IS NULL) AS visible,
+                  (SELECT COUNT(*) FROM user_jobs u JOIN jobs j ON j.id = u.job_id
+                   WHERE j.status = 'open' AND u.user_id = 1 AND u.scored_hash IS NOT NULL) AS scored
+           FROM jobs WHERE status = 'open'""").fetchone())
+    return {"jobs": counts, "runs": runs, "cost": cost}
+
+
+@app.get("/favicon.ico")
+def favicon() -> FileResponse:
+    """Browsers that ignore the page's <link rel="icon"> ask for this; give them the same picture."""
+    return FileResponse(FRONTEND_DIR / "favicon.svg", media_type="image/svg+xml",
+                        headers={"Cache-Control": "public, max-age=86400"})
+
+
+# The board itself. Registered last so /data.js and /api/* above take precedence.
+app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="board")

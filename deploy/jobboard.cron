@@ -1,0 +1,13 @@
+# Singapore time (the server's timezone). Each line appends to its own log (deploy/jobboard.logrotate keeps them small).
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Every 3 hours: read every company's careers site, delete jobs older than three weeks, score what's new for everyone.
+# flock skips a run while the last one is still going.
+0 */3 * * * root flock -n /run/jobboard-web.lock sh -c 'cd /srv/app && docker compose exec -T web python -m app.daily web' >> /var/log/jobboard-daily.log 2>&1
+# 09:30 and 15:30: X direct-hire posts, and the sites people log in to (BOSS直聘, 脉脉, LinkedIn) with their own logins.
+30 9,15 * * * root flock -n /run/jobboard-x.lock sh -c 'cd /srv/app && docker compose exec -T web python -m app.daily x' >> /var/log/jobboard-x.log 2>&1
+30 9,15 * * * root flock -n /run/jobboard-agent.lock sh -c 'cd /srv/app && docker compose exec -T web python -m app.agent_run' >> /var/log/jobboard-agent.log 2>&1
+# Once a day: companies outside the list (日报「推荐新公司」).
+30 5 * * * root flock -n /run/jobboard-discover.lock sh -c 'cd /srv/app && docker compose exec -T web python -m app.daily discover' >> /var/log/jobboard-daily.log 2>&1
+# Daily backup of the database at 04:50, kept for 14 days.
+50 4 * * * root docker compose -f /srv/app/docker-compose.yml exec -T web python -c "import sqlite3; s=sqlite3.connect('/data/app.db'); d=sqlite3.connect('/data/backup-tmp.db'); s.backup(d); d.close()" && mkdir -p /srv/app-backups && mv /srv/app-data/backup-tmp.db /srv/app-backups/app-$(date +\%F).db && find /srv/app-backups -name 'app-*.db' -mtime +14 -delete

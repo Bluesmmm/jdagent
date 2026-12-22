@@ -1,0 +1,28 @@
+{
+ "filter": {
+  "facetList": {
+   "city": [
+    {
+     "term": "Beijing",
+     "count": 8
+    },
+    {
+     "term": "Penang",
+     "count": 57
+    },
+    {
+     "term": "Seoul",
+     "count": 2
+    },
+    {
+     "term": "Singapore",
+     "count": 33
+    },
+    {
+     "term": "Tokyo",
+     "count": 7
+    }
+   ]
+  }
+ }
+}

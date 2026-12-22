@@ -1,0 +1,172 @@
+[
+  {
+    "name": "NVIDIA",
+    "careers_url": "https://nvidia.wd5.myworkdayjobs.com/en-US/NVIDIAExternalCareerSite",
+    "ats": "workday",
+    "slug": "nvidia|wd5|NVIDIAExternalCareerSite",
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Verified live: 10 日本 / 10 澳大利亚 / 8 新加坡 / 7 韩国 / 3 北京 / 2 香港. Workday throttles hard; MAX_DETAILS=40 per run, several runs accumulate the ~300 target-region jobs."
+  },
+  {
+    "name": "Intel",
+    "careers_url": "https://jobs.intel.com/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "TalentBrew (TMP) career site, server-rendered HTML only; no public unauthenticated JSON endpoint found and the host 403-blocks our IP. Search shows 769 jobs incl. Beijing 6 / Singapore 2 / Malaysia 163 / Japan 3 — needs the generic HTML collector."
+  },
+  {
+    "name": "AMD",
+    "careers_url": "https://careers.amd.com/careers-home/jobs",
+    "ats": "icims",
+    "slug": "careers.amd.com",
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": 115,
+    "notes": "Verified live via new icims collector: 65 马来西亚 / 33 新加坡 / 8 北京 / 7 日本 / 2 韩国 (city facet filter, 15s)."
+  },
+  {
+    "name": "NXP",
+    "careers_url": "https://nxp.myworkdayjobs.com/careers",
+    "ats": "workday",
+    "slug": "nxp||careers",
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Legacy Workday host without wd-mark (empty middle slug segment). Verified live: 26 马来西亚 / 6 韩国 / 6 新加坡 / 1 日本 / 1 北京, capped at MAX_DETAILS=40."
+  },
+  {
+    "name": "Philips",
+    "careers_url": "https://philips.wd3.myworkdayjobs.com/en-US/jobs-and-careers",
+    "ats": "workday",
+    "slug": "philips|wd3|jobs-and-careers",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 40,
+    "notes": "Verified live: 22 日本 / 5 北京 / 4 马来西亚 / 4 韩国 / 4 新加坡 / 1 香港 (733 jobs on the board), capped at MAX_DETAILS=40 per run."
+  },
+  {
+    "name": "Siemens",
+    "careers_url": "https://jobs.siemens.com/careers",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Careers search server-renders 3,858 jobs (Tokyo 65 / Beijing 41 / Singapore 36 / KL 20 / Seoul 15) but serves us an Avature portal shell; the Eightfold API route 404s and no public JSON endpoint was reachable from our IP. Generic HTML collector candidate."
+  },
+  {
+    "name": "Bosch",
+    "careers_url": "https://careers.smartrecruiters.com/BoschGroup",
+    "ats": "smartrecruiters",
+    "slug": "BoschGroup",
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": 353,
+    "notes": "Verified live (378s): 161 马来西亚 / 104 日本 / 44 北京 / 20 澳大利亚 / 9 韩国 / 7 新加坡 / 7 香港 / 1 新西兰. 4,998 postings overall; country filter keeps volume sane."
+  },
+  {
+    "name": "Mercedes-Benz",
+    "careers_url": "https://jobs.mercedes-benz.com/en",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Custom Nuxt SPA over SAP legacy recruiting; no public unauthenticated JSON endpoint found (legacy Taleo links are internal-only)."
+  },
+  {
+    "name": "SAP",
+    "careers_url": "https://jobs.sap.com/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "传统企业",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "SuccessFactors-based SPA behind Cloudflare; API probes 404 and Cloudflare intermittently challenges our IP. No public JSON endpoint verified."
+  },
+  {
+    "name": "Lenovo",
+    "careers_url": "https://careers.lenovo.com/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "芯片硬件",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Site TLS-blocks our network entirely (could not identify platform or fetch); third-party scrapers file it under Avature. Retry from another egress."
+  },
+  {
+    "name": "Canva",
+    "careers_url": "https://www.canva.com/careers/jobs/",
+    "ats": "smartrecruiters",
+    "slug": "canva",
+    "company_type": "AI 应用",
+    "company_size": "1000人或以上",
+    "live_count": 18,
+    "notes": "Verified live: 13 澳大利亚 / 2 新加坡 / 1 日本 / 1 韩国 / 1 新西兰 (41 postings overall; careers page is Cloudflare-fronted but the SmartRecruiters API is open)."
+  },
+  {
+    "name": "Atlassian",
+    "careers_url": "https://jobs.atlassian.com/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "AI 应用",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Custom careers site, TLS-blocked from our network; no Greenhouse/Lever/Ashby/SmartRecruiters board exists (all probed 404). Third-party reports point at iCIMS campus boards only."
+  },
+  {
+    "name": "Heidi",
+    "careers_url": "https://www.heidihealth.com/en-us/careers",
+    "ats": "ashby",
+    "slug": "heidihealth.com.au",
+    "company_type": "AI 应用",
+    "company_size": "100-499人",
+    "live_count": 9,
+    "notes": "Verified live: 5 澳大利亚 / 3 日本 / 1 新加坡 (23 postings overall, board slug is the domain heidihealth.com.au)."
+  },
+  {
+    "name": "Cognition",
+    "careers_url": "https://cognition.ai/careers",
+    "ats": "ashby",
+    "slug": "cognition",
+    "company_type": "AI 应用",
+    "company_size": "100-499人",
+    "live_count": 41,
+    "notes": "Verified live: 15 日本 / 13 新加坡 / 9 澳大利亚 / 4 韩国 (176 postings overall)."
+  },
+  {
+    "name": "Liquid AI",
+    "careers_url": "https://www.liquid.ai/careers",
+    "ats": "ashby",
+    "slug": "liquid-ai",
+    "company_type": "模型公司",
+    "company_size": "21-99人",
+    "live_count": 2,
+    "notes": "Verified live: 2 日本 of 24 postings."
+  },
+  {
+    "name": "Mistral AI",
+    "careers_url": "https://mistral.ai/careers",
+    "ats": "ashby",
+    "slug": "mistral.ai",
+    "company_type": "模型公司",
+    "company_size": "100-499人",
+    "live_count": 24,
+    "notes": "Verified live: 9 韩国 / 8 澳大利亚 / 7 新加坡 of 295 postings. Moved off Lever (old jobs.lever.co/mistral 404s) — board slug is the domain mistral.ai."
+  },
+  {
+    "name": "Binance",
+    "careers_url": "https://www.binance.com/en/careers",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "金融量化",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "Custom SPA behind heavy bot shielding (bapi endpoints 403/route-not-found, page returns empty 202); its SmartRecruiters board is stale (4 postings from 2021). Would need browser rendering."
+  }
+]

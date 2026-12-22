@@ -1,0 +1,127 @@
+from app.prefs import default_settings, post_filter, pre_filter, salary_cny_range, total_score, verdict_for
+
+COMPANY = {"name": "Sea AI Lab", "company_type": "模型公司", "company_size": "100-499人"}
+
+
+def job(**kw):
+    base = {"source": "greenhouse", "city": "新加坡", "title": "Research Engineer", "description": "Post-training", "salary_raw": None}
+    base.update(kw)
+    return base
+
+
+def test_salary_ranges_convert_to_cny_wan():
+    assert salary_cny_range("90–150 万人民币/年（含期权）") == (90, 150)
+    assert salary_cny_range("S$150k–210k/年") == (80, 111)
+    assert salary_cny_range("HK$1.4M–2.1M/年") == (129, 193)
+    assert salary_cny_range("$180,000 - $250,000 USD") == (130, 180)
+    assert salary_cny_range("暂无公开薪资") is None
+    assert salary_cny_range(None) is None
+
+
+def test_pre_filter_keeps_target_city_jobs():
+    assert pre_filter(job(), COMPANY, default_settings()) is None
+
+
+def test_pre_filter_folds_other_cities_and_switched_off_cities():
+    s = default_settings()
+    assert pre_filter(job(city=None), COMPANY, s) == "不在目标城市"
+    s["cities"]["新加坡"] = False
+    assert pre_filter(job(), COMPANY, s) == "不看新加坡"
+
+
+def test_pre_filter_small_teams_sources_company_types():
+    s = default_settings()
+    s["smallTeams"] = "hide"
+    assert pre_filter(job(), {**COMPANY, "company_size": "0-20人"}, s) == "0–20 人团队"
+    s = default_settings()
+    s["sources"]["官网"] = False
+    assert pre_filter(job(), COMPANY, s) == "停用了来源：官网"
+    s = default_settings()
+    s["companyTypes"]["模型公司"] = 0
+    assert pre_filter(job(), COMPANY, s) == "不看这类公司"
+
+
+def test_pre_filter_salary_floor_and_blocked_words():
+    s = default_settings()
+    s["salaryFloor"] = 100
+    assert pre_filter(job(salary_raw="S$150k–210k"), COMPANY, s) is None
+    assert pre_filter(job(salary_raw="S$100k–150k"), COMPANY, s) == "低于薪资下限"
+    assert pre_filter(job(salary_raw=None), COMPANY, s) is None  # unknown pay stays
+    s = default_settings()
+    assert pre_filter(job(description="本岗位为外包派遣"), COMPANY, s) == "屏蔽词：外包派遣"
+
+
+def test_manual_jobs_are_never_filtered():
+    s = default_settings()
+    assert pre_filter(job(source="manual", city=None), COMPANY, s) is None
+
+
+def test_intern_and_campus_roles_are_dropped():
+    s = default_settings()
+    for title in ["Software Engineer Intern", "Research Internship 2027", "2027 Campus - ML Engineer", "Graduate Program, AI",
+                  "大模型算法实习生", "2027 届校招 - 后训练", "機械学習エンジニア（インターン）", "AI 연구 인턴"]:
+        assert pre_filter(job(title=title), COMPANY, s) == "实习或校招岗位", title
+    for title in ["Senior Research Engineer", "International Partnerships Lead", "Internal Tools Engineer", "Staff ML Engineer"]:
+        assert pre_filter(job(title=title), COMPANY, s) is None, title
+    assert pre_filter(job(source="manual", title="Research Intern"), COMPANY, s) is None
+
+
+def test_post_filter_directions_and_visa():
+    s = default_settings()
+    s["directions"]["推理与平台"] = 0
+    assert post_filter({"directions": ["推理与平台"]}, job(), s) == "不看的方向"
+    assert post_filter({"directions": ["推理与平台", "后训练"]}, job(), s) is None
+    s = default_settings()
+    s["needVisa"] = True
+    assert post_filter({"directions": [], "visa": "no"}, job(), s) == "不提供签证"
+    assert post_filter({"directions": [], "visa": "no"}, job(city="北京"), s) is None
+
+
+def test_effective_settings_fills_settings_added_later():
+    from app.prefs import effective_settings
+
+    old = default_settings()
+    del old["minScore"]  # saved before minScore existed
+    old["salaryFloor"] = 60
+    old["somethingRemoved"] = True
+    merged = effective_settings(old)
+    assert merged["minScore"] == 80 and merged["salaryFloor"] == 60 and "somethingRemoved" not in merged
+    assert effective_settings(None) == default_settings()
+    # An account's own lists stay as saved: nobody gets the first account's regions or directions added to theirs.
+    merged = effective_settings({"cities": {"上海": True, "新加坡": True}, "directions": {"中餐主厨": 3}})
+    assert merged["cities"] == {"上海": True, "新加坡": True} and merged["directions"] == {"中餐主厨": 3}
+    assert merged["companyTypes"] == default_settings()["companyTypes"]  # not saved yet: the defaults
+    # The source switches still merge key by key, and a salary unit nobody knows falls back to 万元/年.
+    assert effective_settings({"sources": {"LinkedIn": True}})["sources"]["官网"] is True
+    assert effective_settings({"salaryUnit": "XYZ"})["salaryUnit"] == "CNY-year"
+
+
+def test_post_filter_minimum_score():
+    s = default_settings()
+    assert s["minScore"] == 80
+    assert post_filter({"directions": [], "best_total": 79}, job(), s) == "低于 80 分"
+    assert post_filter({"directions": [], "best_total": 80}, job(), s) is None
+    assert post_filter({"directions": []}, job(), s) is None  # not scored yet
+    s["minScore"] = 0
+    assert post_filter({"directions": [], "best_total": 10}, job(), s) is None
+
+
+def test_post_filter_never_folds_manual_jobs():
+    s = default_settings()
+    s["directions"]["推理与平台"] = 0
+    assert post_filter({"directions": ["推理与平台"], "best_total": 20}, job(source="manual"), s) is None
+
+
+def test_total_score_weights_and_preference_nudges():
+    s = default_settings()
+    dims = {"direction": 90, "skills": 90, "seniority": 90, "companyWlb": 90, "constraints": 90}
+    assert total_score(dims, ["后训练"], "模型公司", "", s) == 94  # 90 + 2 (优先方向) + 2 (优先公司类型)
+    assert total_score(dims, ["推理与平台"], "AI 应用", "", s) == 84  # 90 - 6 (少推方向)
+    assert total_score(dims, [], "AI 应用", "负责客服机器人和 Prompt 模板维护", s) == 74  # two penalty words, -16
+
+
+def test_verdict_thresholds():
+    assert verdict_for(88) == "主投"
+    assert verdict_for(87) == "可试"
+    assert verdict_for(78) == "可试"
+    assert verdict_for(77) == "观望"

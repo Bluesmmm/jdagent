@@ -1,0 +1,123 @@
+import json
+from datetime import date
+
+import httpx
+
+from app import db
+from app.discovery import Discovery, name_key, slug_candidates, todays_regions
+from app.prefs import default_settings
+
+RESULTS = {"search_result": [
+    {"title": "Sakana AI is hiring post-training researchers in Tokyo", "link": "https://news.example/1", "content": "…", "publish_date": "2026-12-10"},
+]}
+ASHBY_SAKANA = {"jobs": [
+    {"id": "a1", "title": "Research Engineer, Post-training", "location": "Tokyo, Japan", "isListed": True, "jobUrl": "https://jobs.ashbyhq.com/sakana/a1", "descriptionPlain": "RL"},
+    {"id": "a2", "title": "Office Manager", "location": "Tokyo, Japan", "isListed": True, "jobUrl": "https://jobs.ashbyhq.com/sakana/a2", "descriptionPlain": "ops"},
+    {"id": "a3", "title": "Research Scientist", "location": "San Francisco", "isListed": True, "jobUrl": "https://jobs.ashbyhq.com/sakana/a3", "descriptionPlain": "x"},
+]}
+
+
+class FakeLLM:
+    def __init__(self):
+        self.purposes = []
+
+    def chat_json(self, *, purpose, model, messages, **kw):
+        self.purposes.append(purpose)
+        if purpose == "discover-search":
+            return {"companies": [
+                {"name": "Sakana AI", "regions": ["日本"], "company_type": "模型公司", "why": "东京的前沿模型实验室",
+                 "evidence_url": "https://news.example/1", "careers_url": "https://jobs.ashbyhq.com/sakana"},
+                {"name": "OpenAI", "regions": ["日本"], "evidence_url": "https://news.example/1"},  # already in your list
+                {"name": "Ghost Co", "regions": ["日本"], "evidence_url": "https://made-up.example"},  # page we never saw
+            ]}
+        return {"companies": [{"name": "Tokyo Imaginary Labs", "regions": ["日本"], "careers_url": ""}]}
+
+
+def handler(request: httpx.Request) -> httpx.Response:
+    url = str(request.url)
+    if url.startswith("https://open.bigmodel.cn/api/paas/v4/web_search"):
+        return httpx.Response(200, json=RESULTS)
+    if url.startswith("https://api.ashbyhq.com/posting-api/job-board/sakana"):
+        return httpx.Response(200, json=ASHBY_SAKANA)
+    return httpx.Response(404, json={})
+
+
+def test_helpers():
+    assert name_key("Sakana AI, Inc.") == "sakanaai"
+    assert name_key("株式会社 JAPAN AI") == name_key("JAPAN AI株式会社")
+    assert slug_candidates("Sakana AI")[:2] == ["sakanaai", "sakana-ai"] and "sakana" in slug_candidates("Sakana AI")
+    regions = ["北京", "香港", "新加坡", "日本", "韩国", "马来西亚", "澳大利亚", "新西兰"]
+    days = [todays_regions(regions, date(2026, 12, d)) for d in range(1, 4)]
+    assert all(len(d) == 3 for d in days) and len({r for d in days for r in d}) == 8  # all regions within 3 days
+
+
+def test_discovery_keeps_only_checked_companies(tmp_path):
+    conn = db.connect(tmp_path / "d.db")
+    conn.execute("INSERT INTO companies (name, origin, ats, active, created_at) VALUES ('OpenAI', 'list', 'ashby', 1, 'x')")
+    conn.commit()
+    llm = FakeLLM()
+    http = httpx.Client(transport=httpx.MockTransport(handler))
+    summary = Discovery(conn, http, llm, "key", "glm-5.4", "glm-5.3-flash").run(default_settings(), today=date(2026, 12, 18))
+    assert summary["saved"] == ["Sakana AI"]
+    row = conn.execute("SELECT * FROM company_suggestions").fetchone()
+    assert row["verified"] == 1 and row["ats"] == "ashby" and row["ats_slug"] == "sakana"
+    assert json.loads(row["regions"]) == ["日本"]
+    assert [e["title"] for e in json.loads(row["evidence"])] == ["Research Engineer, Post-training"]
+    # Each region gets a search in Chinese, and outside mainland China one in English too (北京 and two others
+    # today), logged with their cost.
+    assert summary["regions"][0] == "北京" and len(summary["regions"]) == 3
+    searches = conn.execute("SELECT COUNT(*) AS n, SUM(cost_cny) AS c FROM llm_calls WHERE purpose = 'web_search'").fetchone()
+    assert searches["n"] == 5 and round(searches["c"], 2) == 0.15
+    # Running again doesn't suggest the same company twice.
+    assert Discovery(conn, http, FakeLLM(), "key", "glm-5.4", "glm-5.3-flash").run(default_settings(), today=date(2026, 12, 18))["saved"] == []
+
+
+def test_discovery_skips_boards_with_nothing_relevant(tmp_path):
+    conn = db.connect(tmp_path / "d.db")
+
+    def only_office_jobs(request):
+        if "ashbyhq" in str(request.url):
+            return httpx.Response(200, json={"jobs": [ASHBY_SAKANA["jobs"][1]]})
+        return handler(request)
+
+    http = httpx.Client(transport=httpx.MockTransport(only_office_jobs))
+    summary = Discovery(conn, http, FakeLLM(), "key", "glm-5.4", "glm-5.3-flash").run(default_settings(), today=date(2026, 12, 18))
+    assert summary["saved"] == []
+
+
+def test_discovery_is_for_one_account_and_its_own_field(tmp_path):
+    """A chef in Singapore gets restaurants, searched for with their own words, kept apart from others' suggestions."""
+    conn = db.connect(tmp_path / "d.db")
+    asked = []
+
+    class ChefLLM(FakeLLM):
+        def chat_json(self, *, purpose, model, messages, **kw):
+            asked.append(messages[-1]["content"])
+            return {"companies": [{"name": "Marina Bay Sands", "regions": ["新加坡"], "company_type": "国际酒店集团",
+                                   "why": "大型酒店，中餐厅多", "evidence_url": RESULTS["search_result"][0]["link"]}]}
+
+    chef = default_settings()
+    chef.update(directions={"中餐主厨": 3}, companyTypes={"国际酒店集团": 3}, cities={"新加坡": True})
+    searched = []
+
+    def track(request):
+        if "web_search" in str(request.url):
+            searched.append(json.loads(request.content)["search_query"])
+        return handler(request)
+
+    http = httpx.Client(transport=httpx.MockTransport(track))
+    out = Discovery(conn, http, ChefLLM(), "key", "glm-5.4", "glm-5.3-flash").run(
+        chef, today=date(2026, 12, 18), user_id=7, profile={"keywords": ["Chinese Chef", "中餐厨师"]})
+    assert out["regions"] == ["新加坡"] and out["saved"] == ["Marina Bay Sands"]
+    assert searched == ["新加坡 中餐主厨 招聘", "Singapore Chinese Chef hiring"]
+    assert "中餐主厨" in asked[0] and "AI" not in asked[-1]
+    row = conn.execute("SELECT user_id, company_type FROM company_suggestions").fetchone()
+    assert (row["user_id"], row["company_type"]) == (7, "国际酒店集团")
+    # Someone else may be suggested the same company; the chef isn't, twice.
+    assert Discovery(conn, http, ChefLLM(), "key", "glm-5.4", "glm-5.3-flash").run(
+        chef, today=date(2026, 12, 18), user_id=7, profile={"keywords": ["Chinese Chef"]})["saved"] == []
+    assert Discovery(conn, http, ChefLLM(), "key", "glm-5.4", "glm-5.3-flash").run(
+        chef, today=date(2026, 12, 18), user_id=8, profile={"keywords": ["Chinese Chef"]})["saved"] == ["Marina Bay Sands"]
+    # Nothing to go on yet: no searches at all.
+    assert Discovery(conn, http, ChefLLM(), "key", "glm-5.4", "glm-5.3-flash").run(
+        {**chef, "cities": {}}, user_id=9)["skipped"]

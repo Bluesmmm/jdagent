@@ -1,0 +1,43 @@
+# Job board on the server. Secrets live in /root/app.env (GLM_API_KEY=...), data in /srv/app-data.
+# The board listens on 127.0.0.1 only. The public gets it at https://example.com through Caddy on the host
+# (deploy/Caddyfile); the SSH tunnel to 127.0.0.1:8080 still works.
+services:
+  web:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: jobboard:latest
+    env_file: /root/app.env
+    volumes:
+      - /srv/app-data:/data
+      # Ask Me and the interview: the askme-bridge service (deploy/askme-bridge.service) listens on a socket in here.
+      - /srv/askme:/askme:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      BROWSER_CDP: browser:9223
+      # Trust Caddy's X-Forwarded-For/-Proto, so the board sees the visitor's address and https. Safe because the
+      # port above is only reachable from this machine.
+      FORWARDED_ALLOW_IPS: "*"
+      # The public address, for GitHub 登录's callback (https://example.com/api/auth/github/callback).
+      PUBLIC_URL: https://example.com
+      # 脉脉 only has servers in mainland China, which this server's address can't reach: the browser contexts for
+      # 脉脉 go out through the forward proxy on the Hong Kong relay, which only lets this server in
+      # (deploy/hk-relay/setup-proxy.sh, docs/hong-kong-relay.md). Other sites go straight out from here.
+      SITE_PROXY_MAIMAI: http://192.0.2.20:8888
+    depends_on:
+      - browser
+    restart: unless-stopped
+    mem_limit: 1g
+
+  # The browser the agent uses for sites you log in to. Its profile (your logins) is kept in /srv/app-browser.
+  browser:
+    build:
+      context: .
+      dockerfile: browser/Dockerfile
+    image: jobboard-browser:latest
+    volumes:
+      - /srv/app-browser:/profile
+    restart: unless-stopped
+    mem_limit: 1536m
+    shm_size: "256m"

@@ -1,0 +1,103 @@
+"""The bridge between the board and the server's Claude Code (deploy/askme_bridge.py), with a stand-in `claude`."""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+from pathlib import Path
+
+import pytest
+
+BRIDGE = Path(__file__).resolve().parents[2] / "deploy" / "askme_bridge.py"
+
+FAKE_CLAUDE = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, sys
+    args = sys.argv[1:]
+    prompt = sys.stdin.read()
+    system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").read()
+    mode = "resume" if "--resume" in args else "new"
+    assert "--tools" in args and args[args.index("--tools") + 1] == ""
+    if "FAIL" in prompt:
+        print(json.dumps({"type": "result", "is_error": True, "result": "API Error: quota"}))
+        sys.exit(1)
+    def out(obj): print(json.dumps(obj, ensure_ascii=False), flush=True)
+    out({"type": "system", "subtype": "init", "tools": []})
+    for piece in ["收到：", prompt[:6], "。"]:
+        out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}})
+    out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hmm"}}})
+    out({"type": "result", "is_error": False, "result": f"收到：{prompt[:6]}。|{mode}|{system}"})
+''')
+
+
+@pytest.fixture
+def bridge():
+    home = Path(tempfile.mkdtemp(dir="/tmp"))
+    claude = home / "claude"
+    claude.write_text(FAKE_CLAUDE, encoding="utf-8")
+    claude.chmod(0o755)
+    sock = home / "b.sock"
+    proc = subprocess.Popen([sys.executable, str(BRIDGE), "--socket", str(sock), "--claude", str(claude),
+                             "--workdir", str(home / "work"), "--allow-uid", str(os.getuid())])
+    for _ in range(100):
+        if sock.exists():
+            break
+        time.sleep(0.05)
+    yield sock
+    proc.terminate()
+    proc.wait(timeout=5)
+
+
+def ask(sock, request: dict) -> list[dict]:
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(str(sock))
+    s.sendall((json.dumps(request, ensure_ascii=False) + "\n").encode())
+    data = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            break
+        data += chunk
+    s.close()
+    return [json.loads(line) for line in data.decode().splitlines() if line]
+
+
+SID = "06b51fd8-a12e-4bee-a194-85160566c3dc"
+
+
+def test_a_turn_streams_the_reply_and_passes_the_system_prompt_by_file(bridge):
+    events = ask(bridge, {"session_id": SID, "resume": False, "system": "你是求职助手", "prompt": "后训练是什么呀"})
+    assert [e["type"] for e in events] == ["delta", "delta", "delta", "done"]  # thinking is not passed on
+    assert "".join(e["text"] for e in events[:3]) == "收到：后训练是什么。"  # the stand-in echoes 6 characters
+    assert events[-1]["text"] == "收到：后训练是什么。|new|你是求职助手"
+    again = ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "继续"})
+    assert again[-1]["text"].endswith("|resume|s")
+
+
+def test_errors_and_bad_requests_come_back_as_errors(bridge):
+    assert ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "FAIL please"})[-1] == \
+        {"type": "error", "message": "助手出错了：API Error: quota"}
+    assert ask(bridge, {"session_id": "not-a-uuid", "system": "s", "prompt": "x"})[-1]["message"] == "请求格式不对"
+    assert ask(bridge, {"session_id": SID, "system": "s", "prompt": "   "})[-1]["message"] == "请求格式不对"
+
+
+def test_only_allowed_users_may_use_it(tmp_path):
+    home = Path(tempfile.mkdtemp(dir="/tmp"))
+    sock = home / "c.sock"
+    proc = subprocess.Popen([sys.executable, str(BRIDGE), "--socket", str(sock), "--claude", "/bin/false",
+                             "--workdir", str(home / "w")])  # this test's user is not allowed (unless it runs as root)
+    try:
+        for _ in range(100):
+            if sock.exists():
+                break
+            time.sleep(0.05)
+        if os.getuid() in (0, 10001):
+            pytest.skip("runs as an allowed user")
+        assert ask(sock, {"session_id": SID, "system": "s", "prompt": "x"}) == [{"type": "error", "message": "not allowed"}]
+        assert oct(sock.stat().st_mode & 0o777) == "0o666"
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)

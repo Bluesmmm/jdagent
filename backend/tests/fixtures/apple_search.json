@@ -1,0 +1,129 @@
+{
+ "res": {
+  "searchResults": [
+   {
+    "id": "PIPE-114438238",
+    "jobSummary": "Apple Retail is where the best of Apple comes together. We bring our expertise to help people do what they love, delivering an only-at-Apple experience. We believe inclusion is a shared responsibility and we work together to foster a culture where everyone belongs and is inspired to do their best work.\n\nAs a Specialist, you build brand loyalty and create owners of Apple products and services.\u2026",
+    "locations": [
+     {
+      "postLocationId": "postLocation-SGP",
+      "city": "",
+      "stateProvince": "",
+      "countryName": "Singapore",
+      "metro": "",
+      "region": "",
+      "name": "Singapore",
+      "countryID": "iso-country-SGP",
+      "level": 1
+     }
+    ],
+    "positionId": "114438238",
+    "postingDate": "Dec 17, 2026",
+    "postingTitle": "SG - Specialist",
+    "localeInfo": {
+     "languageCode": "en_US",
+     "dateFormat": "MMM D, YYYY",
+     "defaultLocaleCode": "en-us"
+    },
+    "postDateInGMT": "2026-12-17T14:22:37.697706690Z",
+    "transformedPostingTitle": "sg-specialist",
+    "reqId": "PIPE-114438238",
+    "managedPipelineRole": true,
+    "standardWeeklyHours": 40,
+    "team": {
+     "teamName": "Apple Retail",
+     "teamID": "teamsAndSubTeams-APPST",
+     "teamCode": "APPST"
+    },
+    "type": "PIPE",
+    "homeOffice": false,
+    "jobPositionId": "PIPE-114438238",
+    "isMultiLocation": false,
+    "postExternal": true
+   },
+   {
+    "id": "200699162-3278",
+    "jobSummary": "Apple\u2019s Contingent Workforce Team is a highly collaborative, cross-functional group responsible\nfor driving global governance, operational integrity, and innovative solutions that support\nApple\u2019s non-employee workforce worldwide. The team oversees multiple third-party supplier\nprograms, provides governance and advisory services, and delivers workforce solutions that\nbalance agility, compliance,\u2026",
+    "locations": [
+     {
+      "postLocationId": "postLocation-SLS",
+      "city": "",
+      "stateProvince": "",
+      "countryName": "Singapore",
+      "metro": "",
+      "region": "",
+      "name": "Singapore",
+      "countryID": "iso-country-SGP",
+      "level": 5
+     }
+    ],
+    "positionId": "200699162",
+    "postingDate": "Dec 16, 2026",
+    "postingTitle": "Contingent Workforce Service Delivery Partner, APAC",
+    "localeInfo": {
+     "languageCode": "en_US",
+     "dateFormat": "MMM D, YYYY",
+     "defaultLocaleCode": "en-us"
+    },
+    "postDateInGMT": "2026-12-16T10:53:49.231Z",
+    "transformedPostingTitle": "contingent-workforce-service-delivery-partner-apac",
+    "reqId": "200699162-3278",
+    "managedPipelineRole": false,
+    "standardWeeklyHours": 40,
+    "team": {
+     "teamName": "Corporate Functions",
+     "teamID": "teamsAndSubTeams-CORSV",
+     "teamCode": "CORSV"
+    },
+    "type": "REQ",
+    "homeOffice": false,
+    "jobPositionId": "REQ-200699162",
+    "isMultiLocation": false,
+    "postExternal": true
+   },
+   {
+    "id": "200696603-3278",
+    "jobSummary": "Siri is used by people all over the world, in their own languages on billions of Apple devices. Global Siri makes that possible, working across engineering teams to bring Siri and the Apple Intelligence experiences built around it to users in every supported language and region.\n\nThis is a pivotal moment. Siri is evolving from a voice assistant into a deeply personal, agentic AI that understands\u2026",
+    "locations": [
+     {
+      "postLocationId": "postLocation-SLS",
+      "city": "",
+      "stateProvince": "",
+      "countryName": "Singapore",
+      "metro": "",
+      "region": "",
+      "name": "Singapore",
+      "countryID": "iso-country-SGP",
+      "level": 5
+     }
+    ],
+    "positionId": "200696603",
+    "postingDate": "Dec 15, 2026",
+    "postingTitle": "Senior Software Engineering Manager, Multilingual AI",
+    "localeInfo": {
+     "languageCode": "en_US",
+     "dateFormat": "MMM D, YYYY",
+     "defaultLocaleCode": "en-us"
+    },
+    "postDateInGMT": "2026-12-15T11:33:11.936Z",
+    "transformedPostingTitle": "senior-software-engineering-manager-multilingual-ai",
+    "reqId": "200696603-3278",
+    "managedPipelineRole": false,
+    "standardWeeklyHours": 40,
+    "team": {
+     "teamName": "Software and Services",
+     "teamID": "teamsAndSubTeams-SFTWR",
+     "teamCode": "SFTWR"
+    },
+    "type": "PIPE",
+    "homeOffice": false,
+    "jobPositionId": "PIPE-200696603",
+    "isMultiLocation": false,
+    "postExternal": true
+   }
+  ],
+  "totalRecords": 127,
+  "talentLimitDetails": {},
+  "talentRolesInfoById": {}
+ }
+}

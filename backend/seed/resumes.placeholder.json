@@ -1,0 +1,14 @@
+[
+  {
+    "id": "cn-posttrain",
+    "name": "中文主简历 · 后训练与RL（临时）",
+    "lang": "中文",
+    "text": "【示例简历】方向：后训练、RLVR、合成数据。经历要点：强化学习后训练（GRPO、DPO）、推理数据合成管线、代码评测基准搭建、多卡训练稳定性调优。"
+  },
+  {
+    "id": "en-harness",
+    "name": "English Resume · Agent & Harness (placeholder)",
+    "lang": "EN",
+    "text": "[Sample resume] Focus: self-evolving harness, coding agents, evals. Highlights: autonomous agent loop engineering, trace-driven harness iteration, sandboxed execution evals, tool-use post-training."
+  }
+]

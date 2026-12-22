@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>登录 · 您的专属求职助手</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #faf9f5;
+      --tile: #ffffff;
+      --field: #f6f5f0;
+      --seg: #f0eee6;
+      --line: #e7e4da;
+      --line-strong: #d6d2c6;
+      --ink: #141413;
+      --ink-2: #3d3d3a;
+      --muted: #75736b;
+      --faint: #aeaba1;
+      --accent: #d97757;
+      --accent-ink: #b8532f;
+      --accent-soft: #f6e4da;
+      --bad: #b2473a;
+      --good: #5a6d40;
+      --good-soft: #e5e9da;
+      --shadow: 0 1px 2px rgba(20, 20, 19, 0.04), 0 24px 60px rgba(20, 20, 19, 0.08);
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+      --serif: "Iowan Old Style", Charter, "Source Serif 4", Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC", STSong, SimSun, serif;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --bg: #1f1e1d;
+        --tile: #262624;
+        --field: #2d2c29;
+        --seg: #2d2c29;
+        --line: #373632;
+        --line-strong: #4a4843;
+        --ink: #f4f3ee;
+        --ink-2: #d4d1c7;
+        --muted: #a29f95;
+        --faint: #6f6d66;
+        --accent: #d97757;
+        --accent-ink: #e8a084;
+        --accent-soft: rgba(217, 119, 87, 0.18);
+        --bad: #e58b7c;
+        --good: #a8bb8a;
+        --good-soft: rgba(168, 187, 138, 0.14);
+        --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 24px 60px rgba(0, 0, 0, 0.35);
+      }
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; padding: 24px 16px; display: grid; place-items: center; background: var(--bg); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
+    .card { width: min(400px, 100%); padding: 32px 28px 24px; display: grid; gap: 20px; border-radius: 22px; background: var(--tile); box-shadow: var(--shadow); animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+    .head { display: grid; gap: 6px; }
+    h1 { margin: 0; font-family: var(--serif); font-size: 28px; font-weight: 600; letter-spacing: 0.01em; }
+    .head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
+    [hidden] { display: none !important; }
+
+    /* the three ways in */
+    .tabs { position: relative; padding: 3px; display: grid; grid-template-columns: repeat(3, 1fr); border-radius: 12px; background: var(--seg); box-shadow: inset 0 0 0 1px var(--line); }
+    .tabs::before { content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 3); border-radius: 9px; background: var(--tile); box-shadow: 0 1px 2px rgba(20, 20, 19, 0.08), inset 0 0 0 1px var(--line); transform: translateX(calc(var(--at, 0) * 100%)); transition: transform 0.35s cubic-bezier(0.2, 0.8, 0.2, 1); }
+    .tabs button { position: relative; z-index: 1; height: 34px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer; transition: color 0.2s; }
+    .tabs button[aria-selected="true"] { color: var(--ink); }
+    .tabs svg { flex: none; }
+
+    form { display: grid; gap: 14px; }
+    label { display: grid; gap: 7px; color: var(--ink-2); font-size: 13px; font-weight: 700; }
+    input { width: 100%; min-width: 0; height: 46px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--field); color: var(--ink); font: inherit; font-size: 15.5px; font-weight: 500; transition: border-color 0.15s, box-shadow 0.15s; }
+    input::placeholder { color: var(--faint); font-weight: 400; }
+    input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    input:disabled { opacity: 0.55; }
+    .code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+    .code-row input { letter-spacing: 0.12em; font-variant-numeric: tabular-nums; }
+    .ghost { height: 46px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 12px; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background-color 0.15s, opacity 0.15s; }
+    .ghost:hover { background: rgba(127, 127, 127, 0.08); }
+    .ghost:disabled { color: var(--muted); cursor: default; background: none; }
+    .msg { min-height: 20px; margin: -2px 0 -4px; color: var(--bad); font-size: 13px; line-height: 1.55; }
+    .msg.ok { padding: 10px 12px; border-radius: 10px; background: var(--good-soft); color: var(--good); }
+    .msg:empty { min-height: 0; }
+    .primary { height: 48px; margin-top: 2px; border: 0; border-radius: 12px; display: inline-flex; align-items: center; justify-content: center; gap: 9px; background: var(--ink); color: var(--bg); font: inherit; font-size: 15.5px; font-weight: 700; text-decoration: none; cursor: pointer; transition: opacity 0.15s, transform 0.15s; }
+    .primary:hover { opacity: 0.88; }
+    .primary:active { transform: scale(0.985); }
+    .primary:disabled { opacity: 0.5; cursor: default; }
+    .note { margin: 0; color: var(--muted); font-size: 12.5px; line-height: 1.6; text-wrap: pretty; }
+    .soon { padding: 16px; display: grid; gap: 10px; border-radius: 12px; background: var(--field); color: var(--ink-2); font-size: 14px; line-height: 1.6; }
+    .soon button { justify-self: start; padding: 0; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 700; cursor: pointer; }
+    .switch { margin: 0; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13.5px; text-align: center; }
+    .switch button { padding: 0 2px; border: 0; background: none; color: var(--accent-ink); font: inherit; font-weight: 700; cursor: pointer; }
+    .switch button:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .panel { animation: fade 0.25s ease-out; }
+    @keyframes rise { from { opacity: 0; transform: translateY(14px); } }
+    @keyframes fade { from { opacity: 0; transform: translateY(4px); } }
+    @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="head">
+      <h1 id="title">登录</h1>
+      <p id="sub">进入你的专属求职助手</p>
+    </div>
+
+    <div class="tabs" id="tabs" role="tablist" aria-label="登录方式">
+      <button type="button" role="tab" id="tab-email" data-tab="email" aria-controls="p-email">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/></svg>邮箱
+      </button>
+      <button type="button" role="tab" id="tab-github" data-tab="github" aria-controls="p-github">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>GitHub
+      </button>
+      <button type="button" role="tab" id="tab-password" data-tab="password" aria-controls="p-password">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>账号密码
+      </button>
+    </div>
+
+    <!-- 邮箱: a code by mail -->
+    <section class="panel" id="p-email" role="tabpanel" aria-labelledby="tab-email" hidden>
+      <form id="f-email" novalidate>
+        <label>邮箱<input id="email" type="email" inputmode="email" autocomplete="email" maxlength="200" placeholder="name@example.com" /></label>
+        <label>验证码
+          <span class="code-row">
+            <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位数字" />
+            <button class="ghost" type="button" id="send-code">获取验证码</button>
+          </span>
+        </label>
+        <div class="msg" id="msg-email" role="alert" aria-live="polite"></div>
+        <button class="primary" type="submit" id="go-email">登录</button>
+        <p class="note">第一次用的邮箱会先建账号，管理员通过后就能用。</p>
+      </form>
+      <div class="soon" id="email-off" hidden>邮箱登录即将开通。<button type="button" data-goto="password">先用账号密码登录</button></div>
+    </section>
+
+    <!-- GitHub: GitHub's own page confirms it is you -->
+    <section class="panel" id="p-github" role="tabpanel" aria-labelledby="tab-github" hidden>
+      <div id="github-on" style="display: grid; gap: 14px">
+        <div class="msg" id="msg-github" role="alert" aria-live="polite"></div>
+        <a class="primary" id="go-github" href="/api/auth/github/start">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>用 GitHub 登录
+        </a>
+        <p class="note">会先跳到 GitHub，由 GitHub 确认是你本人（开了两步验证会要验证码）。第一次登录会建账号，管理员通过后就能用。</p>
+      </div>
+      <div class="soon" id="github-off" hidden>GitHub 登录即将开通。<button type="button" data-goto="password">先用账号密码登录</button></div>
+    </section>
+
+    <!-- 账号密码, and 创建账号 -->
+    <section class="panel" id="p-password" role="tabpanel" aria-labelledby="tab-password" hidden>
+      <form id="f-password" novalidate>
+        <label id="nick-row" hidden>昵称<input id="nickname-new" autocomplete="nickname" maxlength="20" placeholder="助手和管理员会这样称呼你" /></label>
+        <label>账号<input id="username" name="username" autocomplete="username" maxlength="40" /></label>
+        <label>密码<input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" /></label>
+        <label id="again-row" hidden>再输一次密码<input id="again" type="password" autocomplete="new-password" maxlength="200" /></label>
+        <div class="msg" id="msg-password" role="alert" aria-live="polite"></div>
+        <button class="primary" id="go-password" type="submit">登录</button>
+      </form>
+      <p class="switch" style="margin-top: 18px"><span id="switch-text">还没有账号？</span><button type="button" id="toggle">创建账号</button></p>
+    </section>
+
+    <!-- the 昵称 step of a first sign-in with 邮箱 or GitHub -->
+    <section class="panel" id="p-nickname" hidden>
+      <form id="f-nickname" novalidate>
+        <label>昵称<input id="nickname" autocomplete="nickname" maxlength="20" placeholder="助手和管理员会这样称呼你" /></label>
+        <div class="msg" id="msg-nickname" role="alert" aria-live="polite"></div>
+        <button class="primary" type="submit" id="go-nickname">创建账号</button>
+      </form>
+    </section>
+
+    <div class="msg ok" id="done" hidden></div>
+  </main>
+  <script>
+    (() => {
+      const $ = id => document.getElementById(id);
+      const TABS = ["email", "github", "password"];
+      let methods = { email: false, github: false, password: true };
+      let tab = "password";
+      let signup = false;
+      let ticket = null;
+      let timer = null;
+
+      function say(where, text, ok) {
+        const el = $(`msg-${where}`);
+        el.textContent = text;
+        el.classList.toggle("ok", !!ok);
+      }
+      async function post(path, body) {
+        const resp = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        let data = {};
+        try { data = await resp.json(); } catch (e) { data = {}; }
+        if (!resp.ok) {
+          const detail = typeof data.detail === "string" ? data.detail : resp.status === 422 ? "填的格式不对" : "出了点问题，稍后再试";
+          throw new Error(detail);
+        }
+        return data;
+      }
+
+      function show(next, focus = true) {
+        tab = next;
+        TABS.forEach((t, i) => {
+          $(`tab-${t}`).setAttribute("aria-selected", String(t === next));
+          $(`p-${t}`).hidden = t !== next;
+          if (t === next) $("tabs").style.setProperty("--at", i);
+        });
+        $("email-off").hidden = methods.email;
+        $("f-email").hidden = !methods.email;
+        $("github-off").hidden = methods.github;
+        $("github-on").hidden = !methods.github;
+        try { localStorage.setItem("login-tab", next); } catch (e) { /* storage off */ }
+        if (!focus) return;
+        if (next === "email" && methods.email) $("email").focus();
+        if (next === "password") (signup ? $("nickname-new") : $("username")).focus();
+      }
+      function setSignup(on) {
+        signup = on;
+        $("title").textContent = on ? "创建账号" : "登录";
+        $("sub").textContent = on ? "创建后要等管理员通过，才能登录" : "进入你的专属求职助手";
+        $("nick-row").hidden = !on;
+        $("again-row").hidden = !on;
+        $("tabs").hidden = on;
+        $("password").autocomplete = on ? "new-password" : "current-password";
+        $("go-password").textContent = on ? "创建账号" : "登录";
+        $("switch-text").textContent = on ? "已经有账号？" : "还没有账号？";
+        $("toggle").textContent = on ? "去登录" : "创建账号";
+        say("password", "");
+        (on ? $("nickname-new") : $("username")).focus();
+      }
+      // A first sign-in with 邮箱 or GitHub: pick a 昵称, then the account waits for an admin.
+      function askNickname(t, name) {
+        ticket = t;
+        $("title").textContent = "起个昵称";
+        $("sub").textContent = "助手和管理员会这样称呼你，以后可以在设置里改";
+        $("tabs").hidden = true;
+        TABS.forEach(x => { $(`p-${x}`).hidden = true; });
+        $("p-nickname").hidden = false;
+        $("nickname").value = (name || "").slice(0, 20);
+        $("nickname").focus();
+        $("nickname").select();
+      }
+      function finished(text) {
+        ["tabs", "p-email", "p-github", "p-password", "p-nickname"].forEach(id => { $(id).hidden = true; });
+        $("title").textContent = "账号建好了";
+        $("sub").textContent = "";
+        $("done").hidden = false;
+        $("done").textContent = text;
+      }
+
+      document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => show(b.dataset.tab)));
+      document.querySelectorAll("[data-goto]").forEach(b => b.addEventListener("click", () => show(b.dataset.goto)));
+      $("tabs").addEventListener("keydown", e => {
+        if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+        const i = (TABS.indexOf(tab) + (e.key === "ArrowRight" ? 1 : 2)) % 3;
+        show(TABS[i], false);
+        $(`tab-${TABS[i]}`).focus();
+      });
+      $("toggle").addEventListener("click", () => setSignup(!signup));
+
+      // 邮箱
+      function countdown(seconds) {
+        clearInterval(timer);
+        let left = seconds;
+        const btn = $("send-code");
+        const tick = () => {
+          btn.disabled = left > 0;
+          btn.textContent = left > 0 ? `${left} 秒后重发` : "重发验证码";
+          if (left <= 0) clearInterval(timer);
+          left -= 1;
+        };
+        tick();
+        timer = setInterval(tick, 1000);
+      }
+      $("send-code").addEventListener("click", async () => {
+        const email = $("email").value.trim();
+        if (!email) return say("email", "先填邮箱");
+        $("send-code").disabled = true;
+        try {
+          const res = await post("/api/auth/email/code", { email });
+          say("email", "验证码发到邮箱了，10 分钟内有效。没收到的话看看垃圾邮件。", true);
+          countdown(res.resendIn || 60);
+          $("code").focus();
+        } catch (err) {
+          $("send-code").disabled = false;
+          say("email", err.message);
+        }
+      });
+      $("f-email").addEventListener("submit", async e => {
+        e.preventDefault();
+        const email = $("email").value.trim();
+        const code = $("code").value.trim();
+        if (!email || !code) return say("email", email ? "填上邮箱里的验证码" : "先填邮箱");
+        $("go-email").disabled = true;
+        try {
+          const res = await post("/api/auth/email/verify", { email, code });
+          if (res.needNickname) return askNickname(res.ticket, res.name);
+          location.replace("/");
+        } catch (err) {
+          say("email", err.message);
+        } finally {
+          $("go-email").disabled = false;
+        }
+      });
+
+      // 昵称
+      $("f-nickname").addEventListener("submit", async e => {
+        e.preventDefault();
+        const nickname = $("nickname").value.trim();
+        if (!nickname) return say("nickname", "起个昵称吧");
+        $("go-nickname").disabled = true;
+        try {
+          await post("/api/auth/finish", { ticket, nickname });
+          finished(`${nickname}，管理员通过后，用同样的方式登录就行。`);
+        } catch (err) {
+          say("nickname", err.message);
+        } finally {
+          $("go-nickname").disabled = false;
+        }
+      });
+
+      // 账号密码
+      $("f-password").addEventListener("submit", async e => {
+        e.preventDefault();
+        const username = $("username").value.trim();
+        const password = $("password").value;
+        const nickname = $("nickname-new").value.trim();
+        if (signup && !nickname) return say("password", "起个昵称吧");
+        if (!username || !password) return say("password", "填上账号和密码");
+        if (signup) {
+          if (password.length < 8) return say("password", "密码至少 8 位");
+          if ($("again").value !== password) return say("password", "两次输入的密码不一样");
+        }
+        $("go-password").disabled = true;
+        try {
+          if (!signup) {
+            await post("/api/auth/login", { username, password });
+            location.replace("/");
+            return;
+          }
+          await post("/api/auth/signup", { username, password, nickname });
+          setSignup(false);
+          $("username").value = username;
+          $("password").value = "";
+          $("again").value = "";
+          say("password", `账号建好了，${nickname}。管理员通过后，用它登录就行。`, true);
+        } catch (err) {
+          say("password", err.message);
+        } finally {
+          $("go-password").disabled = false;
+        }
+      });
+
+      // Back from GitHub: a ticket in the address's # part means "pick a 昵称"; ?result= says why it didn't sign in.
+      const hash = new URLSearchParams(location.hash.slice(1));
+      const query = new URLSearchParams(location.search);
+      const RESULTS = {
+        off: "GitHub 登录还没开通，先用别的方式登录",
+        pending: "账号还在等管理员通过",
+        expired: "这次登录过期了，再点一次",
+        failed: "没连上 GitHub，稍后再试",
+        "signed-out": "先登录，再去设置里绑定 GitHub"
+      };
+      fetch("/api/auth/methods").then(r => r.json()).catch(() => ({})).then(m => {
+        methods = { ...methods, ...m };
+        let first = "password";
+        try { first = localStorage.getItem("login-tab") || ""; } catch (e) { first = ""; }
+        if (!TABS.includes(first) || (first === "email" && !methods.email) || (first === "github" && !methods.github)) {
+          first = methods.email ? "email" : methods.github ? "github" : "password";
+        }
+        if (query.get("from") === "github") first = "github";
+        show(first, !hash.get("ticket"));
+        if (hash.get("ticket")) {
+          history.replaceState(null, "", location.pathname);
+          askNickname(hash.get("ticket"), hash.get("name") || "");
+        } else if (query.get("result")) {
+          say("github", RESULTS[query.get("result")] || "没登录成功，再试一次");
+          history.replaceState(null, "", location.pathname);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

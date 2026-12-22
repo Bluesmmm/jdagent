@@ -1,0 +1,406 @@
+{
+ "jobs": [
+  {
+   "data": {
+    "slug": "114673",
+    "language": "en-us",
+    "languages": [
+     "en-us"
+    ],
+    "client_code": "amd",
+    "req_id": "114673",
+    "title": "Senior LLM Optimization Eng.",
+    "description": "<strong class=\"jdheading\"></strong><br><br><p style=\"margin: 0px;\"><span style=\"font-size: 12pt; font-family: arial, helvetica, sans-serif;\"><strong>ADVANCE YOUR CAREER. ADVANCE THE WORLD. </strong></span></p><p style=\"margin: 0px;\"></p>",
+    "location_name": "CN,Beijing WFOE",
+    "street_address": "Build. 5 of No. 5 Yard, An Ding Road, Chaoyang District",
+    "city": "Beijing",
+    "state": "Beijing",
+    "country": "China",
+    "country_code": "CN",
+    "postal_code": "100029",
+    "location_type": "LAT_LNG",
+    "latitude": 39.9075,
+    "longitude": 116.39723,
+    "categories": [
+     {
+      "name": "Engineering"
+     }
+    ],
+    "tags1": [
+     "No"
+    ],
+    "tags2": [
+     "CNY ¥411,670.00/Yr."
+    ],
+    "tags3": [
+     "CNY ¥588,100.00/Yr."
+    ],
+    "tags4": [
+     "Global Careers (do not use for US or Canada)"
+    ],
+    "department": "",
+    "salary_value": 0,
+    "salary_min_value": 0,
+    "salary_max_value": 0,
+    "employment_type": "FULL_TIME",
+    "qualifications": "<p style=\"margin: 0px;\"><span style=\"font-size: 12pt;\"><em><span style=\"font-family: 'Arial',sans-serif; color: black;\">Benefits offered are described:&nbsp; </span></em><span style=\"font-family: 'Arial',sans-serif; color: black;\"></p>",
+    "hiring_organization": "Advanced Micro Devices, Inc",
+    "hiring_organization_logo": "https://www.amd.com/content/dam/code/images/header/amd-header-logo.svg",
+    "responsibilities": "<h2><span style=\"font-family: arial, helvetica, sans-serif; font-size: 12pt;\">THE ROLE</span></h2><p style=\"margin: 0px;\"><span style=\"font-family: arial, helvetica, sans-serif; font-size: 12pt;\">AMD is looking for an experienced software engineer to</p>",
+    "posted_date": "2026-12-17T04:28:00+0000",
+    "apply_url": "https://global-external-amd.icims.com/jobs/114673/login",
+    "internal": false,
+    "external": false,
+    "searchable": true,
+    "applyable": true,
+    "li_easy_applyable": true,
+    "ats_code": "icims",
+    "hiring_flow_name": "iCIMS ATS Hiring Flow",
+    "isFrontLineAIJob": false,
+    "isApplyFlowJob": false,
+    "meta_data": {
+     "mongo": {
+      "mongo_created": true
+     },
+     "openingjobs": {
+      "openingJobId": "000019f2e651171f0297abac18dfde2e469b"
+     },
+     "icims": {
+      "jps_is_public": true,
+      "primary_posted_site_object": {
+       "site": "global-external-amd",
+       "tenantId": "12834",
+       "siteId": "6245c1b1-1919-49a5-9362-f476371d191b",
+       "datePosted": "2026-12-17T04:28:00+0000",
+       "siteType": "ATTRACT"
+      },
+      "date_updated": "2026-12-17T09:55:55Z",
+      "config_keys": {
+       "jobposting.external.company.name": "Advanced Micro Devices, Inc",
+       "jobposting.external.indeed.screenerquestions": "1",
+       "icims.external.xml.feeds": "icims.adzuna.xml.enabled,icims.aeroemploiformation.xml.enabled,icims.apec.xml.enabled,icims.careerbuilder.xml.enabled,icims.careerarc.xml.enabled,icims.careerlink.xml.enabled,icims.clearbold.xml.enabled,icims.constructionjobs.xml.enabled,icims.craigslist.xml.enabled,icims.cv-library.xml.enabled,icims.cvaden.xml.enabled,icims.direct-employers.xml.enabled,icims.hireheroesusa.xml.enabled,icims.hireahero.xml.enabled,icims.hirepurpose.xml.enabled,icims.hospitalcareers.xml.enabled,icims.iberempleos.xml.enabled,icims.indeed.xml.enabled,icims.inhersight.xml.enabled,icims.irishjobs.xml.enabled,icims.itjobscafe.xml.enabled,icims.jobbio.xml.enabled,icims.jobcase.xml.enabled,icims.jobsite.xml.enabled,icims.linkedin.xml.enabled,icims.monster.xml.enabled,icims.msep.xml.enabled,icims.nijobs.xml.enabled,icims.oneten.xml.enabled,icims.pallet-labs.xml.enabled,icims.paradox.xml.enabled,icims.practicematch.xml.enabled,icims.prideatwork.xml.enabled,icims.professionaldiversitynetwork.xml.enabled,icims.propellum.xml.enabled,icims.qkly.xml.enabled,icims.radancy.xml.enabled,icims.recruitnet.xml.enabled,icims.recruitmilitary.xml.enabled,icims.regionsjob.xml.enabled,icims.resume-library.xml.enabled,icims.snagajob.xml.enabled,icims.upward.xml.enabled,icims.vonq.xml.enabled,icims.webengineering.xml.enabled,icims.webscribble.xml.enabled,icims.ziprecruiter.xml.enabled,icims.zippia.xml.enabled,icims.nexxt.xml.enabled",
+       "icims.config.web.apply.jobpost": "1",
+       "portal.id": "204",
+       "jobposting.external.parent.organization.name": "Advanced Micro Devices, Inc",
+       "ccc.attract.portal.url": "https://careers.amd.com",
+       "icims.config.web.indeed.easy.apply": "0"
+      },
+      "revision_int": 2,
+      "uuid": "a68a771d-3367-4c98-8f81-c120b168ef08"
+     },
+     "ats_job_hash": "39455f8802b321239937e0c1a4a7af20",
+     "googlejobs": {
+      "jobName": "projects/helpful-passage-853/tenants/cb22eb5b-7e00-0000-0000-007edad744d3/jobs/133150451498394310"
+     },
+     "import_id": "94b6d431-7078-41c7-807a-6220cd12b37b",
+     "redirectOnApply": true,
+     "questionservice": {
+      "id": "47483275"
+     },
+     "canonical_url": "https://careers.amd.com/jobs/114673?lang=en-us",
+     "gdpr": false,
+     "last_mod": "2026-12-17T12:43:44+0000",
+     "elasticsearch": {
+      "es_created": false
+     },
+     "opensearch": {
+      "hit_score": "NaN",
+      "hit_explanation": null,
+      "hit_matched_queries": [
+       "term-cities",
+       "internal",
+       "applyable",
+       "term-language",
+       "searchable",
+       "term-client_code"
+      ],
+      "hit_index": "jobs",
+      "hit_shard": null
+     },
+     "import_source": "ImporterService",
+     "client_code": "amd"
+    },
+    "update_date": "2026-12-17T12:43:44+0000",
+    "create_date": "2026-12-17T04:30:14+0000",
+    "category": [
+     " Engineering"
+    ],
+    "full_location": "Beijing, China",
+    "short_location": "Beijing, China",
+    "multipleLocations": false
+   }
+  },
+  {
+   "data": {
+    "slug": "113814",
+    "language": "en-us",
+    "languages": [
+     "en-us"
+    ],
+    "client_code": "amd",
+    "req_id": "113814",
+    "title": "Senior AI Model Quantization Engineer",
+    "description": "<strong class=\"jdheading\"></strong><br><br><p style=\"margin: 0px;\"><span style=\"font-size: 12pt; font-family: arial, helvetica, sans-serif;\"><strong>ADVANCE YOUR CAREER. ADVANCE THE WORLD. </strong></span></p><p style=\"margin: 0px;\"></p>",
+    "location_name": "CN,Beijing WFOE",
+    "street_address": "Build. 5 of No. 5 Yard, An Ding Road, Chaoyang District",
+    "city": "Beijing",
+    "state": "Beijing",
+    "country": "China",
+    "country_code": "CN",
+    "postal_code": "100029",
+    "location_type": "LAT_LNG",
+    "latitude": 39.9075,
+    "longitude": 116.39723,
+    "categories": [
+     {
+      "name": "Engineering"
+     }
+    ],
+    "tags1": [
+     "No"
+    ],
+    "tags2": [
+     "CNY ¥411,670.00/Yr."
+    ],
+    "tags3": [
+     "CNY ¥588,100.00/Yr."
+    ],
+    "tags4": [
+     "Global Careers (do not use for US or Canada)"
+    ],
+    "department": "",
+    "salary_value": 0,
+    "salary_min_value": 0,
+    "salary_max_value": 0,
+    "employment_type": "FULL_TIME",
+    "qualifications": "<p style=\"margin: 0px;\"><span style=\"font-size: 12pt;\"><em><span style=\"font-family: 'Arial',sans-serif; color: black;\">Benefits offered are described:&nbsp; </span></em><span style=\"font-family: 'Arial',sans-serif; color: black;\"></p>",
+    "hiring_organization": "Advanced Micro Devices, Inc",
+    "hiring_organization_logo": "https://www.amd.com/content/dam/code/images/header/amd-header-logo.svg",
+    "responsibilities": "<p style=\"margin: 0px; padding: 0px; color: windowtext;\"><span style=\"font-family: arial, helvetica, sans-serif; font-size: 12pt;\"><strong><span style=\"margin: 0px; padding: 0px;\" data-contrast=\"auto\">THE ROLE:</span></strong></p>",
+    "posted_date": "2026-12-16T07:26:00+0000",
+    "apply_url": "https://global-external-amd.icims.com/jobs/113814/login",
+    "internal": false,
+    "external": false,
+    "searchable": true,
+    "applyable": true,
+    "li_easy_applyable": true,
+    "ats_code": "icims",
+    "hiring_flow_name": "iCIMS ATS Hiring Flow",
+    "isFrontLineAIJob": false,
+    "isApplyFlowJob": false,
+    "meta_data": {
+     "mongo": {
+      "mongo_created": true
+     },
+     "openingjobs": {
+      "openingJobId": "000085cc52082aa97e20a4c10ef5b7f5dc96"
+     },
+     "icims": {
+      "jps_is_public": true,
+      "primary_posted_site_object": {
+       "site": "global-external-amd",
+       "tenantId": "12834",
+       "siteId": "6245c1b1-1919-49a5-9362-f476371d191b",
+       "datePosted": "2026-12-16T07:26:00+0000",
+       "siteType": "ATTRACT"
+      },
+      "date_updated": "2026-12-17T09:50:21Z",
+      "config_keys": {
+       "jobposting.external.company.name": "Advanced Micro Devices, Inc",
+       "jobposting.external.indeed.screenerquestions": "1",
+       "icims.external.xml.feeds": "icims.adzuna.xml.enabled,icims.aeroemploiformation.xml.enabled,icims.apec.xml.enabled,icims.careerbuilder.xml.enabled,icims.careerarc.xml.enabled,icims.careerlink.xml.enabled,icims.clearbold.xml.enabled,icims.constructionjobs.xml.enabled,icims.craigslist.xml.enabled,icims.cv-library.xml.enabled,icims.cvaden.xml.enabled,icims.direct-employers.xml.enabled,icims.hireheroesusa.xml.enabled,icims.hireahero.xml.enabled,icims.hirepurpose.xml.enabled,icims.hospitalcareers.xml.enabled,icims.iberempleos.xml.enabled,icims.indeed.xml.enabled,icims.inhersight.xml.enabled,icims.irishjobs.xml.enabled,icims.itjobscafe.xml.enabled,icims.jobbio.xml.enabled,icims.jobcase.xml.enabled,icims.jobsite.xml.enabled,icims.linkedin.xml.enabled,icims.monster.xml.enabled,icims.msep.xml.enabled,icims.nijobs.xml.enabled,icims.oneten.xml.enabled,icims.pallet-labs.xml.enabled,icims.paradox.xml.enabled,icims.practicematch.xml.enabled,icims.prideatwork.xml.enabled,icims.professionaldiversitynetwork.xml.enabled,icims.propellum.xml.enabled,icims.qkly.xml.enabled,icims.radancy.xml.enabled,icims.recruitnet.xml.enabled,icims.recruitmilitary.xml.enabled,icims.regionsjob.xml.enabled,icims.resume-library.xml.enabled,icims.snagajob.xml.enabled,icims.upward.xml.enabled,icims.vonq.xml.enabled,icims.webengineering.xml.enabled,icims.webscribble.xml.enabled,icims.ziprecruiter.xml.enabled,icims.zippia.xml.enabled,icims.nexxt.xml.enabled",
+       "icims.config.web.apply.jobpost": "1",
+       "portal.id": "204",
+       "jobposting.external.parent.organization.name": "Advanced Micro Devices, Inc",
+       "ccc.attract.portal.url": "https://careers.amd.com",
+       "icims.config.web.indeed.easy.apply": "0"
+      },
+      "revision_int": 2,
+      "uuid": "ffce5bb3-fec9-463b-b874-7c6afde6afcf"
+     },
+     "ats_job_hash": "bb57c7a479aaaf81d80ac0df72f08135",
+     "googlejobs": {
+      "jobName": "projects/helpful-passage-853/tenants/cb22eb5b-7e00-0000-0000-007edad744d3/jobs/138075851273970374"
+     },
+     "import_id": "94b6d431-7078-41c7-807a-6220cd12b37b",
+     "redirectOnApply": true,
+     "questionservice": {
+      "id": "47471588"
+     },
+     "canonical_url": "https://careers.amd.com/jobs/113814?lang=en-us",
+     "gdpr": false,
+     "last_mod": "2026-12-17T12:43:44+0000",
+     "elasticsearch": {
+      "es_created": false
+     },
+     "opensearch": {
+      "hit_score": "NaN",
+      "hit_explanation": null,
+      "hit_matched_queries": [
+       "term-cities",
+       "internal",
+       "applyable",
+       "term-language",
+       "searchable",
+       "term-client_code"
+      ],
+      "hit_index": "jobs",
+      "hit_shard": null
+     },
+     "import_source": "ImporterService",
+     "client_code": "amd"
+    },
+    "update_date": "2026-12-17T12:43:44+0000",
+    "create_date": "2026-12-16T07:30:15+0000",
+    "category": [
+     " Engineering"
+    ],
+    "full_location": "Beijing, China",
+    "short_location": "Beijing, China",
+    "multipleLocations": false
+   }
+  },
+  {
+   "data": {
+    "slug": "101539",
+    "language": "en-us",
+    "languages": [
+     "en-us"
+    ],
+    "client_code": "amd",
+    "req_id": "101539",
+    "title": "Senior LLM Optimization Eng.",
+    "description": "<strong class=\"jdheading\"></strong><br><br><p style=\"margin: 0px;\"><span style=\"font-size: 12pt; font-family: arial, helvetica, sans-serif;\"><strong>ADVANCE YOUR CAREER. ADVANCE THE WORLD. </strong></span></p><p style=\"margin: 0px;\"></p>",
+    "location_name": "CN,Beijing WFOE",
+    "street_address": "Build. 5 of No. 5 Yard, An Ding Road, Chaoyang District",
+    "city": "Beijing",
+    "state": "Beijing",
+    "country": "China",
+    "country_code": "CN",
+    "postal_code": "100029",
+    "location_type": "LAT_LNG",
+    "latitude": 39.9075,
+    "longitude": 116.39723,
+    "categories": [
+     {
+      "name": "Engineering"
+     }
+    ],
+    "tags1": [
+     "No"
+    ],
+    "tags2": [
+     "CNY ¥581,350.00/Yr."
+    ],
+    "tags3": [
+     "CNY ¥830,500.00/Yr."
+    ],
+    "tags4": [
+     "Global Careers (do not use for US or Canada)"
+    ],
+    "department": "",
+    "salary_value": 0,
+    "salary_min_value": 0,
+    "salary_max_value": 0,
+    "employment_type": "FULL_TIME",
+    "qualifications": "<p style=\"margin: 0px;\"><span style=\"font-size: 12pt;\"><em><span style=\"font-family: 'Arial',sans-serif; color: black;\">Benefits offered are described:&nbsp; </span></em><span style=\"font-family: 'Arial',sans-serif; color: black;\"></p>",
+    "hiring_organization": "Advanced Micro Devices, Inc",
+    "hiring_organization_logo": "https://www.amd.com/content/dam/code/images/header/amd-header-logo.svg",
+    "responsibilities": "<h2><span style=\"font-family: arial, helvetica, sans-serif; font-size: 12pt;\">THE ROLE</span></h2><p><span style=\"font-family: arial, helvetica, sans-serif; font-size: 12pt;\">AMD is looking for an experienced software engineer to join our growing AI </p>",
+    "posted_date": "2026-12-01T02:02:00+0000",
+    "apply_url": "https://global-external-amd.icims.com/jobs/101539/login",
+    "internal": false,
+    "external": false,
+    "searchable": true,
+    "applyable": true,
+    "li_easy_applyable": true,
+    "ats_code": "icims",
+    "hiring_flow_name": "iCIMS ATS Hiring Flow",
+    "isFrontLineAIJob": false,
+    "isApplyFlowJob": false,
+    "meta_data": {
+     "mongo": {
+      "mongo_created": true
+     },
+     "openingjobs": {
+      "openingJobId": "0000d92ac86bb9accaead9e8eeb4a8199bbd"
+     },
+     "icims": {
+      "jps_is_public": true,
+      "primary_posted_site_object": {
+       "site": "global-external-amd",
+       "tenantId": "12834",
+       "siteId": "6245c1b1-1919-49a5-9362-f476371d191b",
+       "datePosted": "2026-12-01T02:02:00+0000",
+       "siteType": "ATTRACT"
+      },
+      "date_updated": "2026-12-17T09:52:49Z",
+      "config_keys": {
+       "jobposting.external.company.name": "Advanced Micro Devices, Inc",
+       "jobposting.external.indeed.screenerquestions": "1",
+       "icims.external.xml.feeds": "icims.adzuna.xml.enabled,icims.aeroemploiformation.xml.enabled,icims.apec.xml.enabled,icims.careerbuilder.xml.enabled,icims.careerarc.xml.enabled,icims.careerlink.xml.enabled,icims.clearbold.xml.enabled,icims.constructionjobs.xml.enabled,icims.craigslist.xml.enabled,icims.cv-library.xml.enabled,icims.cvaden.xml.enabled,icims.direct-employers.xml.enabled,icims.hireheroesusa.xml.enabled,icims.hireahero.xml.enabled,icims.hirepurpose.xml.enabled,icims.hospitalcareers.xml.enabled,icims.iberempleos.xml.enabled,icims.indeed.xml.enabled,icims.inhersight.xml.enabled,icims.irishjobs.xml.enabled,icims.itjobscafe.xml.enabled,icims.jobbio.xml.enabled,icims.jobcase.xml.enabled,icims.jobsite.xml.enabled,icims.linkedin.xml.enabled,icims.monster.xml.enabled,icims.msep.xml.enabled,icims.nijobs.xml.enabled,icims.oneten.xml.enabled,icims.pallet-labs.xml.enabled,icims.paradox.xml.enabled,icims.practicematch.xml.enabled,icims.prideatwork.xml.enabled,icims.professionaldiversitynetwork.xml.enabled,icims.propellum.xml.enabled,icims.qkly.xml.enabled,icims.radancy.xml.enabled,icims.recruitnet.xml.enabled,icims.recruitmilitary.xml.enabled,icims.regionsjob.xml.enabled,icims.resume-library.xml.enabled,icims.snagajob.xml.enabled,icims.upward.xml.enabled,icims.vonq.xml.enabled,icims.webengineering.xml.enabled,icims.webscribble.xml.enabled,icims.ziprecruiter.xml.enabled,icims.zippia.xml.enabled,icims.nexxt.xml.enabled",
+       "icims.config.web.apply.jobpost": "1",
+       "portal.id": "204",
+       "jobposting.external.parent.organization.name": "Advanced Micro Devices, Inc",
+       "ccc.attract.portal.url": "https://careers.amd.com",
+       "icims.config.web.indeed.easy.apply": "0"
+      },
+      "revision_int": 6,
+      "uuid": "03c80e7c-46d2-4456-bfac-d0af32256d3b"
+     },
+     "ats_job_hash": "377a6d43371f0806a2a385d906014107",
+     "googlejobs": {
+      "jobName": "projects/helpful-passage-853/tenants/cb22eb5b-7e00-0000-0000-007edad744d3/jobs/84163922830992070"
+     },
+     "import_id": "94b6d431-7078-41c7-807a-6220cd12b37b",
+     "redirectOnApply": true,
+     "questionservice": {
+      "id": "47291028"
+     },
+     "canonical_url": "https://careers.amd.com/jobs/101539?lang=en-us",
+     "gdpr": false,
+     "last_mod": "2026-12-17T12:43:39+0000",
+     "elasticsearch": {
+      "es_created": false
+     },
+     "opensearch": {
+      "hit_score": "NaN",
+      "hit_explanation": null,
+      "hit_matched_queries": [
+       "term-cities",
+       "internal",
+       "applyable",
+       "term-language",
+       "searchable",
+       "term-client_code"
+      ],
+      "hit_index": "jobs",
+      "hit_shard": null
+     },
+     "import_source": "ImporterService",
+     "client_code": "amd"
+    },
+    "update_date": "2026-12-17T12:43:39+0000",
+    "create_date": "2026-12-01T02:03:03+0000",
+    "category": [
+     " Engineering"
+    ],
+    "full_location": "Beijing, China",
+    "short_location": "Beijing, China",
+    "multipleLocations": false
+   }
+  }
+ ],
+ "totalCount": 8,
+ "count": 8,
+ "filter": {
+  "facetList": {
+   "city": [
+    {
+     "term": "Beijing",
+     "count": 8
+    }
+   ]
+  }
+ }
+}

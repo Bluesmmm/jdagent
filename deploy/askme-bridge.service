@@ -1,0 +1,18 @@
+[Unit]
+Description=Ask Me: the job board's chat, answered by this server's Claude Code
+After=network-online.target
+
+[Service]
+User=dev
+Group=dev
+Environment=HOME=/home/dev
+Environment=PATH=/home/dev/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStartPre=+/usr/bin/install -d -o dev -g dev -m 755 /srv/askme
+ExecStart=/usr/bin/python3 /srv/app/deploy/askme_bridge.py --socket /srv/askme/askme.sock
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

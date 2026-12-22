@@ -1,0 +1,7 @@
+/var/log/jobboard-daily.log /var/log/jobboard-agent.log /var/log/jobboard-x.log {
+    weekly
+    rotate 8
+    compress
+    missingok
+    notifempty
+}

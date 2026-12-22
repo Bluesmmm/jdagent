@@ -1,0 +1,118 @@
+{
+ "success": true,
+ "errorMsg": null,
+ "errorCode": null,
+ "content": {
+  "datas": [
+   {
+    "trackId": "SSP1797515182505tStfwsPYVO6903",
+    "positionUrl": "/off-campus/position-detail?positionId=100065480002&track_id=SSP1797515182505tStfwsPYVO6903",
+    "bucket": "DEFAULT",
+    "id": 100065480002,
+    "name": "阿里控股-高级安全工程师-办公安全",
+    "status": null,
+    "categories": [
+     "技术类"
+    ],
+    "publishTime": 1797509272000,
+    "graduationTime": null,
+    "modifyTime": 1797509272000,
+    "workLocations": [
+     "北京",
+     "杭州"
+    ],
+    "interviewLocations": null,
+    "regionEnNameMap": {},
+    "technologyNameIdMap": {},
+    "tags": [
+     "NEW"
+    ],
+    "requirement": "1、熟悉网络架构及基础网络协议，熟悉网络准入，零信任，有大型网络安全架构设计及运营经验者优先；\n2、熟悉办公场景反入侵和数据防泄露的整体安全防护体系，有XDR&XDLP&NIDS运营经验者优先；\n3、熟悉IoT/Linux反入侵防护/检测/处置/取证等经验者优先；\n4、具备较强的数据分析能力（如：UEBA\\Agent恶意意图分析等）者优先；\n5、熟悉主流 AI Agent 安全架构和大模型使用安全…(trimmed)",
+    "description": "负责阿里巴巴集团办公安全防护体系运营，涵盖终端/IoT/Linux系统网络安全、办公反入侵&数据防泄露运营、办公软/硬件供应链安全管理及AI安全运营能力建设，构建覆盖终端/IoT/Linux、网络、数据、软/硬件供应链、AI应用的全链路智能安全防护体系，确保业务有效防范各类安全风险。",
+    "experience": {
+     "from": 3,
+     "to": null
+    },
+    "degree": "bachelor",
+    "department": null,
+    "project": null,
+    "positionType": null,
+    "code": "GP100065480002",
+    "categoryName": null,
+    "categoryType": null,
+    "batchName": null,
+    "batchId": null,
+    "batchWillingCount": null,
+    "channels": null,
+    "operations": [],
+    "isTongyi": false,
+    "circle": null,
+    "circleNames": null,
+    "circleCodeList": null,
+    "niuKeProjectName": null,
+    "useInternal": null,
+    "isLingYang": null,
+    "tongyi": false
+   },
+   {
+    "trackId": "SSP1797515182505iySrxfnMCM1615",
+    "positionUrl": "/off-campus/position-detail?positionId=100018640014&track_id=SSP1797515182505iySrxfnMCM1615",
+    "bucket": "DEFAULT",
+    "id": 100018640014,
+    "name": "Token Foundry-大模型平台研发工程师-（Agent Platform方向）",
+    "status": null,
+    "categories": [
+     "技术类"
+    ],
+    "publishTime": 1797508168000,
+    "graduationTime": null,
+    "modifyTime": 1797508169000,
+    "workLocations": [
+     "北京",
+     "杭州"
+    ],
+    "interviewLocations": null,
+    "regionEnNameMap": {},
+    "technologyNameIdMap": {},
+    "tags": [
+     "NEW"
+    ],
+    "requirement": "1）熟练掌握 Go、Java 或 Python，具备扎实的计算机基础、编码能力和良好的工程习惯。\n2）具备高并发、分布式服务或平台型系统开发经验，理解常见的性能瓶颈与可靠性问题。\n3）熟悉任务调度、状态机、消息队列等机制，具备线上问题分析与排查能力。\n4）熟悉 Linux、容器及 Kubernetes，掌握常用数据库、缓存等基础组件。\n5）能够独立推进模块设计、开发、测试与交付，愿意深入业务，具备…(trimmed)",
+    "description": "本岗位聚焦大规模后训练与评测任务的稳定性、效率、安全和数据治理，建设任务调度与数据资产平台，让 RL 训练与评测任务跑得稳、算力资源用得好、数据血缘看得清，支撑基模后训练高效推进。\n\n1）以扎实的后端经验，深入 Agent Infra： 将分布式系统、任务调度、服务治理和性能优化经验，用于大模型后训练与 RL 的真实场景。\n2）贴近 Qwen 基模后训练，工程价值直接可见： 与算法、数据及训练团队…(trimmed)",
+    "experience": {
+     "from": 2,
+     "to": null
+    },
+    "degree": "master",
+    "department": null,
+    "project": null,
+    "positionType": null,
+    "code": "GP100018640014",
+    "categoryName": null,
+    "categoryType": null,
+    "batchName": null,
+    "batchId": null,
+    "batchWillingCount": null,
+    "channels": null,
+    "operations": [],
+    "isTongyi": false,
+    "circle": null,
+    "circleNames": null,
+    "circleCodeList": null,
+    "niuKeProjectName": null,
+    "useInternal": null,
+    "isLingYang": null,
+    "tongyi": false
+   }
+  ],
+  "totalCount": 546,
+  "pageSize": 100,
+  "currentPage": 1,
+  "referrerName": null,
+  "shareType": null,
+  "myReferralShareCode": null,
+  "referralCode": null,
+  "viewAll": null,
+  "siteKind": null
+ }
+}

@@ -1,0 +1,615 @@
+"""Ask Me: the chat on the main page. Answers come from the server's Claude Code through deploy/askme_bridge.py.
+
+The agent knows the account's 求职画像, preferences and today's best jobs. When the user wants something on their board
+changed, it proposes the change in a block at the end of its reply; the board shows it as a card and nothing changes
+until the user presses 记住 (apply_effect).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import sqlite3
+import uuid
+from pathlib import Path
+
+from . import db
+from .db import now_iso
+from .places import place_label
+from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text
+
+SOCKET = os.environ.get("ASKME_SOCKET", "/askme/askme.sock")
+WEIGHTS = {3: "优先", 2: "可以", 1: "少推", 0: "不看"}
+SMALL = {"keep": "正常", "downrank": "降权", "hide": "不看"}
+WLB = {"any": "不限", "mid": "一般及以上", "good": "只看好的"}
+LIST_FIELDS = {"blocked": "不看", "penalty": "降权", "keywords": "关键词", "concerns": "在意"}
+MEMBER_DAILY_MESSAGES = 80
+MEMBER_DAILY_FILES = 20  # every upload is read by GLM-OCR and a model pass
+MAX_FILE_CHARS_IN_PROMPT = 30000
+
+
+class AskMeError(Exception):
+    pass
+
+
+# ---------- the bridge ----------
+async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, on_delta) -> str:
+    """One turn of a Claude Code session. `on_delta(text)` is awaited for each piece of the reply as it is written."""
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(SOCKET, limit=16 * 1024 * 1024), 5)
+    except (OSError, asyncio.TimeoutError) as exc:
+        raise AskMeError("助手暂时连不上，稍后再试") from exc
+    try:
+        req = {"session_id": session_id, "resume": resume, "system": system, "prompt": prompt}
+        writer.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
+        await writer.drain()
+        while True:
+            line = await asyncio.wait_for(reader.readline(), 330)
+            if not line:
+                raise AskMeError("助手中途断开了，再发一次试试")
+            msg = json.loads(line)
+            if msg.get("type") == "delta":
+                await on_delta(msg.get("text") or "")
+            elif msg.get("type") == "done":
+                return msg.get("text") or ""
+            elif msg.get("type") == "error":
+                raise AskMeError(msg.get("message") or "助手出错了")
+    except asyncio.TimeoutError as exc:
+        raise AskMeError("助手太久没回应，再发一次试试") from exc
+    finally:
+        writer.close()
+
+
+class Visible:
+    """The part of a reply the user sees while it streams: everything before a <<< block. A trailing "<" is held back
+    until it's clear it doesn't start one."""
+
+    def __init__(self):
+        self.full = ""
+        self.sent = 0
+
+    def feed(self, text: str) -> str:
+        self.full += text
+        shown = self.full.split("<<<", 1)[0]
+        if "<<<" not in self.full:
+            shown = shown.rstrip("<")
+        new = shown[self.sent:]
+        self.sent = max(self.sent, len(shown))
+        return new
+
+
+BLOCK_KINDS = {"改动": "change", "需求": "wish", "反馈": "feedback"}
+
+
+def split_block(text: str) -> tuple[str, str | None, dict | None]:
+    """(what to show, the block's kind — change / wish / feedback, or None — and its JSON or None)."""
+    shown, data = split_reply(text)
+    if data is None:
+        return shown, None, None
+    word = text.partition("<<<")[2].lstrip()[:4]
+    kind = next((k for w, k in BLOCK_KINDS.items() if word.startswith(w)), None)
+    if kind is None:  # an unnamed block: tell it by its fields
+        kind = "change" if "effect" in data else "wish" if "sites" in data else "feedback" if "feedback" in data else None
+    return shown, kind, data
+
+
+def split_reply(text: str) -> tuple[str, dict | None]:
+    """(what to show, the JSON in the <<<…>>> block or None)."""
+    head, sep, rest = text.partition("<<<")
+    if not sep:
+        return text.strip(), None
+    body = rest.split(">>>", 1)[0]
+    start, end = body.find("{"), body.rfind("}")
+    data = None
+    if start >= 0 and end > start:
+        raw = body[start:end + 1]
+        for candidate in (raw, re.sub(r",\s*([}\]])", r"\1", raw)):
+            try:
+                data = json.loads(candidate)
+                break
+            except ValueError:
+                continue
+    return head.strip(), data if isinstance(data, dict) else None
+
+
+# ---------- conversations ----------
+def new_conversation(conn: sqlite3.Connection, user_id: int, kind: str = "chat", title: str | None = None) -> int:
+    now = now_iso()
+    cur = conn.execute("INSERT INTO conversations (user_id, kind, title, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                       (user_id, kind, title, now, now))
+    conn.commit()
+    return cur.lastrowid
+
+
+def conversation(conn: sqlite3.Connection, user_id: int, cid: int) -> dict | None:
+    row = conn.execute("SELECT * FROM conversations WHERE id = ? AND user_id = ?", (cid, user_id)).fetchone()
+    return dict(row) if row else None
+
+
+def add_message(conn: sqlite3.Connection, cid: int, role: str, text: str, extra: dict | None = None) -> dict:
+    now = now_iso()
+    cur = conn.execute("INSERT INTO messages (conversation_id, role, text, extra, created_at) VALUES (?, ?, ?, ?, ?)",
+                       (cid, role, text, json.dumps(extra, ensure_ascii=False) if extra else None, now))
+    conn.execute("UPDATE conversations SET updated_at = ? WHERE id = ?", (now, cid))
+    conn.commit()
+    return message_dict(conn.execute("SELECT * FROM messages WHERE id = ?", (cur.lastrowid,)).fetchone())
+
+
+def message_dict(row) -> dict:
+    extra = json.loads(row["extra"]) if row["extra"] else {}
+    return {"id": row["id"], "role": row["role"], "text": row["text"], "createdAt": row["created_at"], **extra}
+
+
+def messages(conn: sqlite3.Connection, cid: int) -> list[dict]:
+    return [message_dict(r) for r in conn.execute("SELECT * FROM messages WHERE conversation_id = ? ORDER BY id", (cid,))]
+
+
+def list_conversations(conn: sqlite3.Connection, user_id: int, limit: int = 40) -> list[dict]:
+    rows = conn.execute(
+        """SELECT c.*, (SELECT text FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY id LIMIT 1) AS first
+           FROM conversations c WHERE c.user_id = ? AND c.kind = 'chat'
+             AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
+           ORDER BY c.updated_at DESC LIMIT ?""", (user_id, limit)).fetchall()
+    return [{"id": r["id"], "title": r["title"] or (r["first"] or "新对话")[:24], "updatedAt": r["updated_at"]} for r in rows]
+
+
+def session_for(conn: sqlite3.Connection, cid: int) -> tuple[str, bool]:
+    """(Claude Code session id, whether it already exists)."""
+    row = conn.execute("SELECT session_id FROM conversations WHERE id = ?", (cid,)).fetchone()
+    if row and row["session_id"]:
+        return row["session_id"], True
+    sid = str(uuid.uuid4())
+    conn.execute("UPDATE conversations SET session_id = ? WHERE id = ?", (sid, cid))
+    conn.commit()
+    return sid, False
+
+
+def forget_session(conn: sqlite3.Connection, cid: int) -> None:
+    """A first turn that failed: start the session afresh next time."""
+    conn.execute("UPDATE conversations SET session_id = NULL WHERE id = ?", (cid,))
+    conn.commit()
+
+
+def messages_today(conn: sqlite3.Connection, user_id: int) -> int:
+    since = now_iso()[:10]
+    return conn.execute(
+        """SELECT COUNT(*) AS n FROM messages m JOIN conversations c ON c.id = m.conversation_id
+           WHERE c.user_id = ? AND m.role = 'user' AND m.created_at >= ?""", (user_id, since)).fetchone()["n"]
+
+
+# ---------- files ----------
+def record_wish(conn: sqlite3.Connection, user: dict, data: dict | None) -> dict | None:
+    """A 需求 block: the job sites the user asked for, kept for the admins. Returns what to show under the reply."""
+    if not isinstance(data, dict) or not isinstance(data.get("sites"), list):
+        return None
+    note = str(data.get("note") or "").strip()[:200]
+    sites = list(dict.fromkeys(str(s).strip()[:60] for s in data["sites"] if str(s).strip()))[:MAX_WISH_SITES]
+    if not sites:
+        return None
+    now = now_iso()
+    conn.executemany("INSERT INTO site_wishes (user_id, site, note, created_at) VALUES (?, ?, ?, ?)",
+                     [(user["id"], site, note, now) for site in sites])
+    conn.commit()
+    return {"sites": sites}
+
+
+def record_feedback(conn: sqlite3.Connection, user: dict, data: dict | None, context: str = "") -> dict | None:
+    """A 反馈 block: what the user said about the platform itself, passed on to the admins."""
+    from . import feedback
+
+    if not isinstance(data, dict):
+        return None
+    text = str(data.get("feedback") or data.get("text") or "").strip()
+    try:
+        item = feedback.add(conn, user["id"], text, source="askme", context=context)
+    except feedback.FeedbackError:
+        return None
+    return {"id": item["id"]}
+
+
+def files_today(conn: sqlite3.Connection, user_id: int) -> int:
+    since = now_iso()[:10]
+    return conn.execute("SELECT COUNT(*) AS n FROM user_files WHERE user_id = ? AND created_at >= ?",
+                        (user_id, since)).fetchone()["n"]
+
+
+def save_file(conn: sqlite3.Connection, user_id: int, name: str, kind: str, size: int, text: str) -> dict:
+    cur = conn.execute("INSERT INTO user_files (user_id, name, kind, size, text, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                       (user_id, name[:120], kind, size, text, now_iso()))
+    conn.commit()
+    return {"id": cur.lastrowid, "name": name[:120], "kind": kind, "chars": len(text)}
+
+
+def user_files(conn: sqlite3.Connection, user_id: int, ids: list[int]) -> list[dict]:
+    if not ids:
+        return []
+    marks = ",".join("?" * len(ids))
+    return [dict(r) for r in conn.execute(f"SELECT * FROM user_files WHERE user_id = ? AND id IN ({marks})", [user_id, *ids])]
+
+
+def files_block(files: list[dict]) -> str:
+    return "".join(f"\n\n（附件 {f['id']}：{f['name']}，个人信息已打码）\n{f['text'][:MAX_FILE_CHARS_IN_PROMPT]}"
+                   for f in files)
+
+
+# ---------- what the agent knows ----------
+def describe_settings(s: dict) -> str:
+    dirs = "、".join(f"{d}（{WEIGHTS.get(w, w)}）" for d, w in s["directions"].items()) or "（还没有）"
+    types = "、".join(f"{t}（{WEIGHTS.get(w, w)}）" for t, w in s["companyTypes"].items()) or "（还没有）"
+    cities = "、".join(c for c, on in s["cities"].items() if on) or "不限"
+    off = "、".join(c for c, on in s["cities"].items() if not on)
+    home = s.get("homeCountry") or "中国"
+    return "\n".join([
+        f"- 方向：{dirs}", f"- 公司类型：{types}", f"- 地区：{cities}" + (f"（不看：{off}）" if off else ""),
+        f"- 0–20 人团队：{SMALL.get(s['smallTeams'], s['smallTeams'])}",
+        f"- 薪资下限：{salary_text(s)}（单位 {s.get('salaryUnit') or 'CNY-year'}）",
+        f"- WLB：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在国家或地区：{home}；{home}以外要能办签证：{'是' if s.get('needVisa') else '否'}",
+        f"- 不看：{'、'.join(s.get('blocked') or []) or '无'}", f"- 降权：{'、'.join(s.get('penalty') or []) or '无'}",
+        f"- 低于 {s.get('minScore', 80)} 分的岗位收起；日报每天挑 {s.get('dailyCount', 8)} 个",
+    ])
+
+
+# How the board shows the model's verdict: the top one is 精选, the others carry no label.
+VERDICT_SHOWN = {"主投": "精选", "可试": "可以试试", "观望": "不太合适"}
+
+
+def describe_jobs(jobs: list[dict], limit: int = 25) -> str:
+    lines = []
+    for j in jobs[:limit]:
+        best = max((v["total"] for v in j["scoresByResume"].values()), default=0)
+        lines.append(f"{j['id']} · {j['companyShort']} · {j['title']} · {j['city']} · {best} 分 · {VERDICT_SHOWN.get(j['verdict'], j['verdict'])}"
+                     f"{' · ' + j['oneLine'] if j.get('oneLine') else ''}")
+    return "\n".join(lines) or "（还没有打完分的岗位）"
+
+
+def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
+    row = conn.execute(
+        """SELECT j.*, c.name AS company, i.fit_summary, i.reasons, i.verdict FROM jobs j JOIN companies c ON c.id = j.company_id
+           LEFT JOIN insights i ON i.job_id = j.id AND i.user_id = ? WHERE j.id = ?""", (user_id, job_id)).fetchone()
+    if not row:
+        return ""
+    reasons = "；".join(json.loads(row["reasons"] or "[]"))
+    return (f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
+            f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '未打分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
+            f"JD：\n{(row['description'] or '')[:6000]}")
+
+
+MAX_NAME_HINT = "不超过 20 个字"
+CHANGE_GUIDE = f"""改看板的方法：用户想改偏好、关键词、在意的点、关注的公司、日报数量，或者想收起、收藏某些岗位时，在回答的最后附上一个改动块。
+用户点「记住」才会生效，所以先用一句话说明你打算怎么改。格式（JSON 只写要改的项）：
+<<<改动
+{{"title": "一句话说改什么", "effect": {{...}}}}
+>>>
+effect 可以有：
+- "directions": {{"方向": 0-3}}，3 优先、2 可以、1 少推、0 不看；可以是新方向（用他这个行业里的叫法，{MAX_NAME_HINT}）
+- "directionsRemove": ["不再要的方向"]
+- "companyTypes": {{"类型": 0-3}}，可以是新类型；"companyTypesRemove": ["类型"]
+- "cities": {{"地区": true 或 false}}，地区写城市或国家/地区的中文名（如 上海、东京、日本），true 想去，false 不看；"citiesRemove": ["地区"]
+- "homeCountry": 他现在所在的国家或地区（决定哪里的岗位要办签证）
+- "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、降权、不看）
+- "salaryFloor": 薪资下限的数字，0 表示不限；"salaryUnit": 单位，只能是 {"、".join(SALARY_UNITS)}（比如 万元/年 写 CNY-year 和 40，月薪 6000 新币写 SGD-month 和 6000）
+- "wlbMin": "any" | "mid" | "good"
+- "needVisa": true 或 false
+- "companiesAdd" / "companiesRemove": 关注的公司（看板会去读它们的招聘页）
+- "minScore": 50–95 的整数，低于它的岗位收起
+- "dailyCount": 3–20 的整数，日报每天挑几个
+- "blockedAdd" / "blockedRemove"：不看的关键词或公司
+- "penaltyAdd" / "penaltyRemove"：降权的关键词
+- "keywordsAdd" / "keywordsRemove"：想找的岗位关键词
+- "concernsAdd" / "concernsRemove"：在意的点
+- "summary": 新的求职画像，一两句话
+- "hideJobs" / "bookmarkJobs": 岗位编号列表，比如 ["job-12"]
+- "resumeFile": 附件编号（用户上传了新简历，并且同意用它替换现在的简历）
+一次回答最多一个改动块；用户只是问问题时不要附。"""
+
+WISH_GUIDE = """记下想要的招聘网站：看板现在的岗位来自各公司官网、X 上的招聘帖，以及用户自己登录的 BOSS直聘、脉脉、LinkedIn。
+用户提到想让看板去看别的招聘网站，或者他的职业在这些来源里很难找到岗位（比如看板上对口的岗位很少）时，问一句他平时在哪些网站找工作。
+他说了以后，告诉他已经记下、之后会考虑接进来（现在还不能马上看），并在回答的最后附上需求块：
+<<<需求
+{"sites": ["网站名"], "note": "一句话：他找什么工作、为什么要这个网站"}
+>>>
+一个回答最多一个块。"""
+MAX_WISH_SITES = 5
+
+FEEDBACK_GUIDE = """把意见转给管理员：用户在评价这个平台本身（某个功能不好用、哪里出错了、希望加什么功能、夸哪里好），而不是在说他自己的求职偏好时，
+先谢谢他，用一句话复述你理解的意见，告诉他已经转给管理员了、管理员回复后会在「设置 → 意见与建议」里看到，并在回答的最后附上反馈块：
+<<<反馈
+{"feedback": "用用户的口吻写清楚的意见，一到三句话，保留具体的页面、按钮和例子"}
+>>>
+只是问怎么用、或者在改自己的偏好时，不要附反馈块。一个回答最多一个块。"""
+
+
+def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = None) -> str:
+    from .board import board_jobs
+    from .userprefs import get_profile, user_settings
+
+    uid = user["id"]
+    settings = user_settings(conn, uid)
+    profile = get_profile(conn, uid)
+    hidden = {f"job-{r['job_id']}" for r in conn.execute("SELECT job_id FROM user_actions WHERE user_id = ? AND kind = 'hide'", (uid,))}
+    jobs = [j for j in board_jobs(conn, uid, daily_count=settings.get("dailyCount")) if j["id"] not in hidden]
+    focus = describe_job(conn, uid, focus_job) if focus_job else ""
+    from .following import followed
+
+    follows = "、".join(f"{f['name']}（{f['statusText']}）" for f in followed(conn, uid)) or "没有"
+    name = (user.get("nickname") or "").strip() or user["username"]
+    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，简洁直接，像一个懂行的朋友；不要用表格和标题，少用列表。
+
+## 关于 {name}
+- 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「从头定制」那一行点「开始」）'}
+- 想找的岗位关键词：{'、'.join(profile['keywords']) or '无'}
+- 最在意：{'、'.join(profile['concerns']) or '无'}
+
+## 现在的偏好
+{describe_settings(settings)}
+- 关注的公司：{follows}
+
+## 看板上分数最高的岗位（编号 · 公司 · 岗位 · 城市 · 分数 · 结论 · 一句话；「精选」是看板上最值得投的那一档）
+{describe_jobs(jobs)}
+{f"{chr(10)}## 对方正在问的岗位{chr(10)}{focus}{chr(10)}" if focus else ""}
+## 你能做的
+1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不知道就直说，不要编薪资、面试题或公司内部消息。提到岗位时带上编号（如 job-12），看板会把它变成可以点开的卡片。
+2. 用户发来附件时，附件的文字在消息里。是简历就点评，并问要不要用它替换现在的简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
+3. {CHANGE_GUIDE}
+4. {WISH_GUIDE}
+5. {FEEDBACK_GUIDE}"""
+
+
+# ---------- changes ----------
+def _ints(value, low: int, high: int) -> int | None:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        return None
+    return n if low <= n <= high else None
+
+
+def _words(value, limit: int = 10) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [str(v).strip()[:40] for v in value if str(v).strip()][:limit]
+
+
+def clean_effect(conn: sqlite3.Connection, user: dict, effect) -> dict:
+    """Only what may be changed, in the shapes the board uses. Unknown keys and bad values are dropped. Directions and
+    company types are the account's own, so new ones may be added; regions must be places the board knows."""
+    if not isinstance(effect, dict):
+        return {}
+    out: dict = {}
+    for key in ("directions", "companyTypes"):
+        if isinstance(effect.get(key), dict):
+            vals = {clean_name(k): _ints(v, 0, 3) for k, v in list(effect[key].items())[:MAX_OWN[key]]}
+            vals = {k: v for k, v in vals.items() if k and v is not None}
+            if vals:
+                out[key] = vals
+        removed = [n for n in (clean_name(x) for x in (effect.get(key + "Remove") or [])[:20]
+                               if isinstance(effect.get(key + "Remove"), list)) if n]
+        if removed:
+            out[key + "Remove"] = removed
+    if isinstance(effect.get("cities"), dict):
+        vals = {place_label(k): bool(v) for k, v in effect["cities"].items() if isinstance(v, bool)}
+        vals = {k: v for k, v in vals.items() if k}
+        if vals:
+            out["cities"] = vals
+    if isinstance(effect.get("citiesRemove"), list):
+        removed = [label for label in (place_label(x) for x in effect["citiesRemove"][:20]) if label]
+        if removed:
+            out["citiesRemove"] = removed
+    home = place_label(effect.get("homeCountry")) if isinstance(effect.get("homeCountry"), str) else None
+    if home:
+        from .places import country_of
+
+        out["homeCountry"] = country_of(home)
+    if effect.get("salaryUnit") in SALARY_UNITS:
+        out["salaryUnit"] = effect["salaryUnit"]
+    if effect.get("smallTeams") in SMALL:
+        out["smallTeams"] = effect["smallTeams"]
+    if effect.get("wlbMin") in WLB:
+        out["wlbMin"] = effect["wlbMin"]
+    if isinstance(effect.get("needVisa"), bool):
+        out["needVisa"] = effect["needVisa"]
+    for key, low, high in (("salaryFloor", 0, 10 ** 9), ("minScore", 50, 95), ("dailyCount", 3, 20)):
+        n = _ints(effect.get(key), low, high)
+        if n is not None and key in effect:
+            out[key] = n
+    for field in (*LIST_FIELDS, "companies"):
+        for suffix in ("Add", "Remove"):
+            words = _words(effect.get(field + suffix))
+            if words:
+                out[field + suffix] = words
+    if isinstance(effect.get("summary"), str) and effect["summary"].strip():
+        out["summary"] = effect["summary"].strip()[:300]
+    for key in ("hideJobs", "bookmarkJobs"):
+        ids = []
+        for ref in (effect.get(key) or [])[:30] if isinstance(effect.get(key), list) else []:
+            m = re.fullmatch(r"(?:job-)?(\d+)", str(ref))
+            if m and conn.execute("SELECT 1 FROM jobs WHERE id = ?", (int(m.group(1)),)).fetchone():
+                ids.append(int(m.group(1)))
+        if ids:
+            out[key] = ids
+    fid = _ints(effect.get("resumeFile"), 1, 10 ** 9)
+    if fid and conn.execute("SELECT 1 FROM user_files WHERE id = ? AND user_id = ?", (fid, user["id"])).fetchone():
+        out["resumeFile"] = fid
+    return out
+
+
+def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[list[str]]:
+    """Rows of [what, from, to] for the card."""
+    from .userprefs import get_profile, user_settings
+
+    s = user_settings(conn, user["id"])
+    profile = get_profile(conn, user["id"])
+    rows: list[list[str]] = []
+    for key in ("directions", "companyTypes"):
+        for k, v in effect.get(key, {}).items():
+            rows.append([k, WEIGHTS.get(s[key][k], "") if k in s[key] else "", WEIGHTS[v]])
+        for k in effect.get(key + "Remove", []):
+            if k in s[key]:
+                rows.append([k, WEIGHTS.get(s[key][k], ""), "去掉"])
+    for k, v in effect.get("cities", {}).items():
+        was = "看" if s["cities"].get(k) else "不看" if k in s["cities"] else ""
+        rows.append([k, was, "看" if v else "不看"])
+    for k in effect.get("citiesRemove", []):
+        if k in s["cities"]:
+            rows.append([k, "看" if s["cities"][k] else "不看", "去掉"])
+    if "homeCountry" in effect:
+        rows.append(["所在地", s.get("homeCountry") or "中国", effect["homeCountry"]])
+    if "smallTeams" in effect:
+        rows.append(["0–20 人团队", SMALL.get(s["smallTeams"], ""), SMALL[effect["smallTeams"]]])
+    if "wlbMin" in effect:
+        rows.append(["WLB", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
+    if "needVisa" in effect:
+        rows.append(["签证担保", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
+    if "salaryFloor" in effect or "salaryUnit" in effect:
+        after = {**s, **{k: effect[k] for k in ("salaryFloor", "salaryUnit") if k in effect}}
+        rows.append(["薪资下限", salary_text(s), salary_text(after)])
+    if "minScore" in effect:
+        rows.append(["最低分", str(s.get("minScore", 80)), str(effect["minScore"])])
+    if "dailyCount" in effect:
+        rows.append(["日报每天", f"{s.get('dailyCount', 8)} 个", f"{effect['dailyCount']} 个"])
+    for field, label in {**LIST_FIELDS, "companies": "关注"}.items():
+        for w in effect.get(field + "Add", []):
+            rows.append([label, "", w])
+        for w in effect.get(field + "Remove", []):
+            rows.append([label, w, "去掉"])
+    if "summary" in effect:
+        rows.append(["求职画像", profile["summary"][:40] + ("…" if len(profile["summary"]) > 40 else ""), effect["summary"]])
+    if effect.get("hideJobs"):
+        rows.append(["收起岗位", "", f"{len(effect['hideJobs'])} 个"])
+    if effect.get("bookmarkJobs"):
+        rows.append(["收藏岗位", "", f"{len(effect['bookmarkJobs'])} 个"])
+    if "resumeFile" in effect:
+        name = conn.execute("SELECT name FROM user_files WHERE id = ?", (effect["resumeFile"],)).fetchone()["name"]
+        rows.append(["简历", "现在的", name])
+    return rows
+
+
+def new_settings(current: dict, effect: dict) -> dict:
+    s = json.loads(json.dumps(current))
+    for key in ("directions", "companyTypes", "cities"):
+        if key in effect:
+            s[key] = {**s[key], **effect[key]}
+        for k in effect.get(key + "Remove", []):
+            s[key].pop(k, None)
+    for key in ("smallTeams", "wlbMin", "needVisa", "salaryFloor", "salaryUnit", "homeCountry", "minScore", "dailyCount"):
+        if key in effect:
+            s[key] = effect[key]
+    for field in ("blocked", "penalty"):
+        words = list(s.get(field) or [])
+        words += [w for w in effect.get(field + "Add", []) if w not in words]
+        s[field] = [w for w in words if w not in effect.get(field + "Remove", [])]
+    return s
+
+
+def preview(conn: sqlite3.Connection, user: dict, effect: dict) -> str:
+    """What the change does to the board, in one line."""
+    from .pipeline import visible_under
+    from .userprefs import user_settings
+
+    current = user_settings(conn, user["id"])
+    after = new_settings(current, effect)
+    if after == current:
+        parts = []
+    else:
+        before_ids = visible_under(conn, current, user["id"])
+        after_ids = visible_under(conn, after, user["id"])
+        folded, restored = len(before_ids - after_ids), len(after_ids - before_ids)
+        parts = [f"看板上会收起 {folded} 个岗位" if folded else "", f"看板上会恢复 {restored} 个岗位" if restored else ""]
+    if effect.get("hideJobs"):
+        parts.append(f"会收起你点名的 {len(effect['hideJobs'])} 个岗位")
+    if "resumeFile" in effect:
+        parts.append("换简历后所有岗位要重新打一遍分，大约二十分钟")
+    elif new_names(current, after):
+        parts.append("按新的方向和公司类型，岗位要重新打一遍分，旧的分数先留着")
+    if any(k + "Add" in effect or k + "Remove" in effect for k in ("keywords", "concerns")) or "summary" in effect:
+        parts.append("日报和以后的打分会按新的说法来")
+    if effect.get("companiesAdd"):
+        parts.append("看板会去找这些公司的招聘页，找到就开始读")
+    text = "；".join(p for p in parts if p)
+    return text or "看板上现在的岗位不受影响"
+
+
+def make_proposal(conn: sqlite3.Connection, user: dict, data: dict | None) -> dict | None:
+    if not data:
+        return None
+    effect = clean_effect(conn, user, data.get("effect"))
+    if not effect:
+        return None
+    return {"kind": "pref", "title": str(data.get("title") or "改一下看板")[:60], "effect": effect,
+            "changes": describe_effect(conn, user, effect), "check": preview(conn, user, effect), "status": None}
+
+
+def apply_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> dict:
+    """Make the change: preferences, the 求职画像, hides and bookmarks, the resume. Returns what to tell the board."""
+    from .pipeline import refresh_filters
+    from .userprefs import get_profile, save_profile, save_resume, user_settings
+
+    uid = user["id"]
+    current = user_settings(conn, uid)
+    after = new_settings(current, effect)
+    rescore = False
+    renamed = new_names(current, after)
+    if after != current:
+        stored = {k: v for k, v in after.items() if k != "sources"}
+        db.save_preferences(conn, stored, "Ask Me", uid)
+    profile = get_profile(conn, uid)
+    fields = {}
+    for field in ("keywords", "concerns"):
+        if field + "Add" in effect or field + "Remove" in effect:
+            words = list(profile[field])
+            words += [w for w in effect.get(field + "Add", []) if w not in words]
+            fields[field] = [w for w in words if w not in effect.get(field + "Remove", [])]
+    if "summary" in effect:
+        fields["summary"] = effect["summary"]
+    if fields:
+        save_profile(conn, uid, **fields)
+        rescore = "summary" in fields or "concerns" in fields
+    now = now_iso()
+    for job_id in effect.get("hideJobs", []):
+        conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'hide', ?)", (uid, job_id, now))
+        conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind IN ('bookmark', 'like')", (uid, job_id))
+    for job_id in effect.get("bookmarkJobs", []):
+        conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'bookmark', ?)", (uid, job_id, now))
+        conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = 'hide'", (uid, job_id))
+    conn.commit()
+    resume_changed = False
+    if "resumeFile" in effect:
+        f = conn.execute("SELECT name, text FROM user_files WHERE id = ? AND user_id = ?", (effect["resumeFile"], uid)).fetchone()
+        replace_resume(conn, uid, f["text"], f["name"])
+        resume_changed = True
+    from . import following
+
+    following.follow(conn, uid, effect.get("companiesAdd") or [])
+    for name in effect.get("companiesRemove") or []:
+        following.unfollow(conn, uid, name)
+    if renamed and not resume_changed:
+        from .pipeline import mark_for_rescoring
+
+        mark_for_rescoring(conn, uid)
+    from .pipeline import pending_count
+
+    now_settings = user_settings(conn, uid)
+    refresh_filters(conn, now_settings, uid)
+    pending = pending_count(conn, now_settings, uid) > 0  # new places or names: score what isn't scored yet
+    return {"rescore": resume_changed or pending, "resume": resume_changed, "reweigh": rescore and not resume_changed,
+            "follow": bool(effect.get("companiesAdd"))}
+
+
+def replace_resume(conn: sqlite3.Connection, user_id: int, text: str, name: str = "我的简历") -> str:
+    """The account's resume becomes this text; scores from older resumes are dropped and every job is scored again.
+    The model's read of each job for this account (insights) goes too: it was written against the old resume, and a
+    job without a score must not sit on the board until it is scored again."""
+    from .userprefs import save_resume
+
+    rid = f"u{user_id}-main"
+    old = [r["id"] for r in conn.execute("SELECT id FROM resumes WHERE user_id = ? AND id != ?", (user_id, rid))]
+    for r in old:
+        conn.execute("DELETE FROM scores WHERE resume_id = ?", (r,))
+        conn.execute("DELETE FROM resumes WHERE id = ?", (r,))
+    conn.execute("DELETE FROM scores WHERE resume_id = ?", (rid,))
+    conn.execute("DELETE FROM insights WHERE user_id = ?", (user_id,))
+    save_resume(conn, user_id, text, name=name)
+    conn.execute("UPDATE user_jobs SET scored_hash = NULL WHERE user_id = ?", (user_id,))
+    conn.commit()
+    return rid

@@ -1,0 +1,22 @@
+{
+ "status": 200,
+ "data": {
+  "id": 549800804080,
+  "displayJobId": "JR045594",
+  "name": "Fixed Income Division - Associate/Vice President, US Rates Desk Quant Strategist (Hong Kong/Tokyo)",
+  "locations": [
+   "Tokyo, Japan",
+   "Hong Kong, Hong Kong"
+  ],
+  "standardizedLocations": [
+   "Tokyo,JP",
+   "HK"
+  ],
+  "postedTs": 1792108800,
+  "creationTs": 1792022400,
+  "department": "Strats",
+  "jobDescription": "<p>The US Rates business is seeking a Desk Quant Strategist based in Hong Kong or Tokyo to take ownership of quantitative models supporting the full spectrum of USD flow rates trading during Asian market hours, as part of Morgan Stanley's global USD Rates franchise.</p><br><p>The role covers a broad range of products, including US Treasury securities (nominal bonds, Treasury Bills, TIPS and FRNs), Treasury and short-term interest rate futures, and USD interest rate swaps. The strategist will work directly with traders in Asia and collaborate closely with teams across New York and EMEA.</p><p><b> </b></p><p><b>As a Desk Quant Strategist, you will:</b></p><ul><li>Own the development, implementation, maintenance and enhancement of front-office quantitative models covering pricing, yield curves, relative value, spreads, risk and position management.</li><li>Partner with traders to identify pricing dislocations and trading opportunities, develop and back-test quantitative strategies, and translate trading needs into robust, scalable models.</li><li>Leverage market, trade and quote data to analyze liquidity, execution and market microstructure, and develop automated monitoring of market ",
+  "publicUrl": "https://morganstanley.eightfold.ai/careers/job/549800804080",
+  "atsJobId": "JR045594"
+ }
+}

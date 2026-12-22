@@ -1,0 +1,262 @@
+"""Ask Me and the interview, against a stand-in bridge that replies with scripted text."""
+import io
+import json
+import os
+import socketserver
+import tempfile
+import threading
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db
+from app.auth import Throttle, create_user
+
+
+class FakeBridge:
+    """Replies with the next scripted text, in two pieces, and remembers what it was asked."""
+
+    def __init__(self):
+        self.replies: list[str] = []
+        self.requests: list[dict] = []
+        d = tempfile.mkdtemp(dir="/tmp")
+        self.path = os.path.join(d, "askme.sock")
+        bridge = self
+
+        class Handler(socketserver.StreamRequestHandler):
+            def handle(self):
+                req = json.loads(self.rfile.readline())
+                bridge.requests.append(req)
+                reply = bridge.replies.pop(0) if bridge.replies else "（没有准备回答）"
+                if reply.startswith("ERROR:"):
+                    self.wfile.write((json.dumps({"type": "error", "message": reply[6:]}) + "\n").encode())
+                    return
+                half = len(reply) // 2
+                for piece in (reply[:half], reply[half:]):
+                    self.wfile.write((json.dumps({"type": "delta", "text": piece}, ensure_ascii=False) + "\n").encode())
+                self.wfile.write((json.dumps({"type": "done", "text": reply}, ensure_ascii=False) + "\n").encode())
+
+        self.server = socketserver.ThreadingUnixStreamServer(self.path, Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_DB", str(tmp_path / "chat.db"))
+    monkeypatch.setenv("GLM_API_KEY", "test-key")
+    from app import api, askme
+
+    bridge = FakeBridge()
+    monkeypatch.setattr(askme, "SOCKET", bridge.path)
+    monkeypatch.setattr(api, "throttle", Throttle())
+    scored = []
+    monkeypatch.setattr(api, "start_user_scoring", lambda settings, uid: scored.append(uid) or True)
+    from app import reader
+
+    class NoNetworkGLM:
+        def __init__(self, settings, conn):
+            pass
+
+        def ocr_image(self, **kwargs):
+            raise AssertionError("text files are not sent to OCR")
+
+        def chat_json(self, **kwargs):
+            return {"items": []}
+
+    monkeypatch.setattr(reader, "GLMClient", NoNetworkGLM)
+    conn = db.connect(tmp_path / "chat.db")
+    create_user(conn, "owner", "owner-password", admin=True)
+    conn.execute("""INSERT INTO resumes (id, user_id, name, lang, text, placeholder, updated_at)
+                    VALUES ('cn', 1, '中文简历', '中文', '后训练', 1, 'x')""")
+    conn.commit()
+    member = create_user(conn, "小王", "member-password")
+    conn.close()
+    client = TestClient(api.app)
+    yield client, bridge, scored, member, tmp_path / "chat.db"
+    bridge.server.shutdown()
+
+
+def login(client, name, password):
+    assert client.post("/api/auth/login", json={"username": name, "password": password}).status_code == 200
+
+
+def send(client, cid, text="", file_ids=(), job_id=None):
+    resp = client.post("/api/chat/send", json={"conversation_id": cid, "text": text, "file_ids": list(file_ids), "job_id": job_id})
+    assert resp.status_code == 200, resp.text
+    return [json.loads(line) for line in resp.text.splitlines() if line]
+
+
+def agent_messages(events):
+    return [e["message"] for e in events if e["type"] == "message" and e["message"]["role"] == "agent"]
+
+
+ANSWERS = [
+    '看了你的简历，你做了 5 年强化学习和评测。<<<结果 {"done": true, "fields": {"summary": "RL 工程师", "seniority": "高级", "years": 5, "skills": ["RL"]}, '
+    '"next": ["后训练", "强化学习", "模型评测", "推理与平台", "安全与对齐", "一个超过十四个字的方向名字不该出现在选项里"]}>>>',
+    '后训练和强化学习优先。<<<结果 {"done": true, "fields": {"directions": {"后训练": 3, "强化学习": 3}}, "next": ["新加坡", "香港", "火星", "Tokyo"]}>>>',
+    '你说的"亚洲"有点宽，具体哪几个地方？<<<结果 {"done": false, "fields": {}}>>>',
+    '新加坡和香港，明白。<<<结果 {"done": true, "fields": {"cities": {"新加坡": true, "香港": true}, "needVisa": true}, "next": ["模型公司", "大厂研究院"]}>>>',
+    '模型公司优先。<<<结果 {"done": true, "fields": {"companyTypes": {"模型公司": 3}, "smallTeams": "downrank", "companies": ["Sea AI Lab"]}}>>>',
+    '年薪 80 万以上。<<<结果 {"done": true, "fields": {"salaryFloor": 80, "wlbMin": "mid", "blocked": ["外包"], "penalty": []}, "next": ["团队氛围", "成长空间"]}>>>',
+    '团队氛围和成长空间。<<<结果 {"done": true, "fields": {"concerns": ["团队氛围", "成长空间"]}}>>>',
+]
+DRAFT = {"summary": "5 年 RL 经验的高级工程师，想在新加坡、香港做后训练。", "keywords": ["后训练", "RLHF", "post-training"],
+         "concerns": ["团队氛围", "成长空间"], "companies": ["Sea AI Lab", "Sea AI Lab "],
+         "settings": {"directions": {"后训练": 3, "强化学习": 3, "模型评测": 2, "推理与平台": 1, "安全与对齐": 0},
+                      "companyTypes": {"模型公司": 3, "传统企业": 1}, "cities": {"北京": False, "香港": True, "新加坡": True, "日本": False},
+                      "homeCountry": "北京", "smallTeams": "downrank", "salaryFloor": 80, "salaryUnit": "CNY-year", "wlbMin": "mid",
+                      "needVisa": True, "blocked": ["外包"], "penalty": []},
+         "resume": "写的简历摘要（上传了简历时不该用）"}
+
+
+def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env):
+    client, bridge, scored, member, path = env
+    conn = db.connect(path)
+    conn.execute("UPDATE users SET status = 'active' WHERE id = ?", (member,))
+    conn.commit()
+    login(client, "小王", "member-password")
+    me = client.get("/api/me").json()
+    assert me["onboarded"] is False and me["interview"] is None
+    started = client.post("/api/interview/start", json={}).json()
+    cid = started["id"]
+    first = started["messages"]
+    assert len(first) == 2 and first[1]["upload"] is True and first[1]["step"] == 1 and first[1]["total"] == 6
+    assert client.post("/api/interview/start", json={}).json()["id"] == cid  # the same interview, not a new one
+
+    up = client.post("/api/chat/upload?name=简历.md", content="# 小王\n5 年强化学习、模型评测经验，做过 RLHF。".encode())
+    assert up.status_code == 200, up.text
+    bridge.replies = ANSWERS + [f"整理好了，看看对不对：<<<结果 {json.dumps(DRAFT, ensure_ascii=False)}>>>"]
+
+    events = send(client, cid, "这是我的简历", [up.json()["id"]])
+    deltas = "".join(e["text"] for e in events if e["type"] == "delta")
+    assert "<<<" not in deltas and deltas.startswith("看了你的简历")
+    said = agent_messages(events)
+    assert said[0]["text"] == "看了你的简历，你做了 5 年强化学习和评测。" and said[1]["step"] == 2
+    assert "强化学习、模型评测经验" in bridge.requests[0]["prompt"] and bridge.requests[0]["resume"] is False
+    assert "第 1 步「认识你」" in bridge.requests[0]["system"] and "不限职业" in bridge.requests[0]["system"]
+    # The options come from what the agent learnt (too-long ones left out), plus 其他方向.
+    assert said[1]["choices"] == ["后训练", "强化学习", "模型评测", "推理与平台", "安全与对齐", "其他方向"]
+    assert "下一步「方向」" in bridge.requests[0]["system"]
+
+    events = send(client, cid, "后训练、强化学习")
+    # Regions offered are places the board knows (火星 isn't; Tokyo is 东京).
+    assert agent_messages(events)[-1]["choices"] == ["新加坡", "香港", "东京", "需要公司办签证"]
+    events = send(client, cid, "亚洲吧")  # too vague: asked once more, same step
+    assert [m.get("step") for m in agent_messages(events)] == [None]
+    events = send(client, cid, "新加坡、香港，要办签证")
+    assert agent_messages(events)[-1]["step"] == 4
+    send(client, cid, "模型公司")
+    send(client, cid, "年薪 80 万以上，不要外包")
+    events = send(client, cid, "团队氛围、成长空间")
+    assert any(e["type"] == "status" for e in events)
+    card = agent_messages(events)[-1]["draft"]
+    assert card["cities"] == ["香港", "新加坡"] and card["directions"]["优先"] == ["后训练", "强化学习"]
+    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位要能办工作签证"
+    assert card["companies"] == ["Sea AI Lab"]
+    assert all(r["resume"] is True for r in bridge.requests[1:])  # one Claude Code session for the whole interview
+
+    bridge.replies = [f'改好了：不看推理。<<<结果 {json.dumps({**DRAFT, "settings": {**DRAFT["settings"], "directions": {**DRAFT["settings"]["directions"], "推理与平台": 0}}}, ensure_ascii=False)}>>>']
+    events = send(client, cid, "推理方向不看")
+    assert agent_messages(events)[-1]["draft"]["directions"]["不看"] == ["推理与平台", "安全与对齐"]
+
+    assert client.post("/api/interview/confirm").status_code == 200
+    assert scored == [member]
+    me = client.get("/api/me").json()
+    assert me["onboarded"] is True and me["profile"]["keywords"] == ["后训练", "RLHF", "post-training"]
+    assert me["settings"]["cities"]["北京"] is False and me["settings"]["salaryFloor"] == 80
+    assert [f["name"] for f in client.get("/api/following").json()] == ["Sea AI Lab"]  # the company they named
+    assert me["settings"]["directions"] == {"后训练": 3, "强化学习": 3, "模型评测": 2, "推理与平台": 0, "安全与对齐": 0}
+    assert me["settings"]["blocked"] == ["外包"] and me["settings"]["penalty"] == []  # nothing of the first account's
+    resume = conn.execute("SELECT * FROM resumes WHERE user_id = ?", (member,)).fetchone()
+    assert "强化学习、模型评测经验" in resume["text"] and resume["placeholder"] == 0  # the uploaded one, not the summary
+    kept = client.get(f"/api/chat/conversations/{cid}").json()["messages"]
+    assert [m for m in kept if m.get("draft")][-1]["draft"]["status"] == "applied"
+
+
+def test_ask_me_answers_and_proposes_changes_that_apply_only_when_accepted(env):
+    client, bridge, scored, member, path = env
+    login(client, "owner", "owner-password")
+    assert client.get("/api/me").json()["onboarded"] is True  # the first account set things up before interviews
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = ['好，以后不推 0–20 人的团队，也不看外包。<<<改动 {"title": "不看小团队", '
+                      '"effect": {"smallTeams": "hide", "blockedAdd": ["外包"], "bogus": 1, "cities": {"火星": true}}}>>>']
+    events = send(client, cid, "以后别推 0-20 人的团队")
+    msg = agent_messages(events)[0]
+    proposal = msg["proposal"]
+    assert proposal["effect"] == {"smallTeams": "hide", "blockedAdd": ["外包"]}
+    assert ["0–20 人团队", "降权", "不看"] in proposal["changes"] and proposal["status"] is None
+    assert "现在的偏好" in bridge.requests[0]["system"] and "改动" in bridge.requests[0]["system"]
+    assert client.get("/api/me").json()["settings"]["smallTeams"] == "downrank"  # nothing changes before 记住
+
+    assert client.post(f"/api/chat/messages/{msg['id']}/apply").status_code == 200
+    settings = client.get("/api/me").json()["settings"]
+    assert settings["smallTeams"] == "hide" and "外包" in settings["blocked"]
+    assert client.post(f"/api/chat/messages/{msg['id']}/apply").status_code == 409
+    convs = client.get("/api/chat/conversations").json()
+    assert convs[0]["id"] == cid and convs[0]["title"].startswith("以后别推")
+
+
+def test_bridge_errors_are_shown_and_the_first_turn_can_be_retried(env):
+    client, bridge, scored, member, path = env
+    login(client, "owner", "owner-password")
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = ["ERROR:助手出错了：quota"]
+    events = send(client, cid, "你好")
+    assert events[-2] == {"type": "error", "message": "助手出错了：quota"} and events[-1] == {"type": "done"}
+    bridge.replies = ["你好！"]
+    send(client, cid, "你好")
+    assert bridge.requests[-1]["resume"] is False  # the failed first turn didn't leave a half-made session
+
+
+def test_members_wait_for_approval_and_have_a_daily_limit(env, monkeypatch):
+    client, bridge, scored, member, path = env
+    resp = client.post("/api/auth/login", json={"username": "小王", "password": "member-password"})
+    assert resp.status_code == 200  # created by the admin: already active
+    from app import askme
+
+    monkeypatch.setattr(askme, "MEMBER_DAILY_MESSAGES", 1)
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = ["好"]
+    send(client, cid, "第一条")
+    assert client.post("/api/chat/send", json={"conversation_id": cid, "text": "第二条"}).status_code == 429
+    other = TestClient(client.app)
+    login(other, "owner", "owner-password")
+    assert other.get(f"/api/chat/conversations/{cid}").status_code == 404  # someone else's conversation
+
+
+def docx_bytes(paragraphs):
+    body = "".join(f'<w:p><w:r><w:t>{p}</w:t></w:r></w:p>' for p in paragraphs)
+    xml = f'<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>'
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("word/document.xml", xml)
+    return buf.getvalue()
+
+
+def test_uploads_are_checked(env):
+    client, bridge, scored, member, path = env
+    login(client, "owner", "owner-password")
+    assert client.post("/api/chat/upload?name=a.exe", content=b"MZ").json()["detail"].startswith("只支持")
+    ok = client.post("/api/chat/upload?name=cv.docx", content=docx_bytes(["王小明 | 13812345678",
+                                                                           "五年强化学习经验，做过 RLHF 和模型评测，带过三个人的小组。"]))
+    assert ok.status_code == 200 and ok.json()["kind"] == "docx"
+    assert ok.json()["masked"] == 2 and ok.json()["maskedKinds"] == {"姓名": 1, "电话": 1}
+    conn = db.connect(path)
+    kept = conn.execute("SELECT text FROM user_files WHERE id = ?", (ok.json()["id"],)).fetchone()["text"]
+    assert kept.startswith("【姓名】 | 【电话】") and "王小明" not in kept and "13812345678" not in kept
+    conn.close()
+    assert client.post("/api/chat/upload?name=a.doc", content=b"x").json()["detail"].startswith("老的 .doc")
+
+
+def test_members_have_a_daily_upload_cap(env, monkeypatch):
+    client, bridge, scored, member, path = env
+    from app import askme
+
+    monkeypatch.setattr(askme, "MEMBER_DAILY_FILES", 1)
+    login(client, "小王", "member-password")
+    text = "五年强化学习经验，做过 RLHF 和模型评测，带过三个人的小组。".encode()
+    assert client.post("/api/chat/upload?name=a.txt", content=text).status_code == 200
+    capped = client.post("/api/chat/upload?name=b.txt", content=text)
+    assert capped.status_code == 429 and "明天" in capped.json()["detail"]

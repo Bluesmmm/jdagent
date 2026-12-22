@@ -1,0 +1,9 @@
+**/.venv
+**/data
+**/__pycache__
+**/.pytest_cache
+**/.DS_Store
+apikey*.md
+*.env
+prototype_web_demo/dist
+prototype_web_demo/_v1_backup
