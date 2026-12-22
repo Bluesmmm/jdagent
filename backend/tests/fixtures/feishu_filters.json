@@ -1,0 +1,167 @@
+{
+ "code": 0,
+ "data": {
+  "city_list": [
+   {
+    "code": "CT_11",
+    "name": "北京",
+    "en_name": "Beijing",
+    "location_type": 3,
+    "i18n_name": "北京",
+    "py_name": "beijing",
+    "mdm_code": "MDCY00000001",
+    "node_status": 1
+   },
+   {
+    "code": "CT_125",
+    "name": "上海",
+    "en_name": "Shanghai",
+    "location_type": 3,
+    "i18n_name": "上海",
+    "py_name": "shanghai",
+    "mdm_code": "MDCY00000002",
+    "node_status": 1
+   },
+   {
+    "code": "CT_128",
+    "name": "深圳",
+    "en_name": "Shenzhen",
+    "location_type": 3,
+    "i18n_name": "深圳",
+    "py_name": "shenzhen",
+    "mdm_code": "MDCY00000249",
+    "node_status": 1
+   },
+   {
+    "code": "CT_52",
+    "name": "杭州",
+    "en_name": "Hangzhou",
+    "location_type": 3,
+    "i18n_name": "杭州",
+    "py_name": "hangzhou",
+    "mdm_code": "MDCY00000134",
+    "node_status": 1
+   },
+   {
+    "code": "CT_163",
+    "name": "新加坡",
+    "en_name": "Singapore",
+    "location_type": 3,
+    "i18n_name": "新加坡",
+    "py_name": "xinjiapo",
+    "mdm_code": "MDCY00004467",
+    "node_status": 1
+   },
+   {
+    "code": "CT_93",
+    "name": "伦敦",
+    "en_name": "London",
+    "location_type": 3,
+    "i18n_name": "伦敦",
+    "py_name": "lundun",
+    "mdm_code": "MDCY00003714",
+    "node_status": 1
+   },
+   {
+    "code": "CT_34",
+    "name": "东京",
+    "en_name": "Tokyo",
+    "location_type": 3,
+    "i18n_name": "东京",
+    "py_name": "dongjing",
+    "mdm_code": "MDCY00002748",
+    "node_status": 1
+   },
+   {
+    "code": "CT_159",
+    "name": "中国香港",
+    "en_name": "Hong Kong (China)",
+    "location_type": 3,
+    "i18n_name": "中国香港",
+    "py_name": "zhongguoxianggang",
+    "mdm_code": "MDCY00004439",
+    "node_status": 1
+   },
+   {
+    "code": "CT_65",
+    "name": "吉隆坡",
+    "en_name": "Kuala Lumpur",
+    "location_type": 3,
+    "i18n_name": "吉隆坡",
+    "py_name": "jilongpo",
+    "mdm_code": "MDCY00002046",
+    "node_status": 1
+   },
+   {
+    "code": "CT_169",
+    "name": "雅加达",
+    "en_name": "Jakarta",
+    "location_type": 3,
+    "i18n_name": "雅加达",
+    "py_name": "yajiada",
+    "mdm_code": "MDCY00003653",
+    "node_status": 1
+   },
+   {
+    "code": "CT_94",
+    "name": "洛杉矶",
+    "en_name": "Los Angeles",
+    "location_type": 3,
+    "i18n_name": "洛杉矶",
+    "py_name": "luoshanji",
+    "mdm_code": "MDCY00002243",
+    "node_status": 1
+   },
+   {
+    "code": "CT_114",
+    "name": "纽约",
+    "en_name": "New York",
+    "location_type": 3,
+    "i18n_name": "纽约",
+    "py_name": "niuyue",
+    "mdm_code": "MDCY00002347",
+    "node_status": 1
+   },
+   {
+    "code": "CT_103",
+    "name": "墨西哥城",
+    "en_name": "Mexico City",
+    "location_type": 3,
+    "i18n_name": "墨西哥城",
+    "py_name": "moxigecheng",
+    "mdm_code": "MDCY00002557",
+    "node_status": 1
+   },
+   {
+    "code": "CT_134",
+    "name": "首尔",
+    "en_name": "Seoul",
+    "location_type": 3,
+    "i18n_name": "首尔",
+    "py_name": "shouer",
+    "mdm_code": "MDCY00004600",
+    "node_status": 1
+   },
+   {
+    "code": "CT_244",
+    "name": "悉尼",
+    "en_name": "Sydney",
+    "location_type": 3,
+    "i18n_name": "悉尼",
+    "py_name": "xini",
+    "mdm_code": "MDCY00000737",
+    "node_status": 1
+   }
+  ],
+  "recruitment_type_list": [
+   {
+    "id": "1",
+    "name": "社招",
+    "en_name": "Experienced",
+    "i18n_name": "社招",
+    "parent": null,
+    "children": null
+   }
+  ]
+ }
+}

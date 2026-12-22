@@ -1,0 +1,73 @@
+{
+ "code": 0,
+ "message": "success",
+ "data": {
+  "job_list": [
+   {
+    "id": 133305,
+    "job_id": "J02134406",
+    "job_name": "AI Researcher - Content Video Generation (Pre-training)",
+    "department_id": 6,
+    "employment_id": 2,
+    "region_id": 24,
+    "city_id": 25,
+    "post_type": 2,
+    "external_entity_id": 1,
+    "job_type_id": 0,
+    "job_description": "<p><strong>About Us </strong></p><p>Sea Group is establishing a brand-new, strategic AI department. This department is dedicated to exploring the transformative potential of generative AI in revolutionizing human connection, self-expression and communication diversity, and social interaction. We are building the next generation of AI-native applica...</p>",
+    "requirements": "<ul><li>Master’s degree or above in Computer Science or related fields; Bachelor can be considered with a strong industrial experience.</li><li>Minimum 3 years of relevant experience.</li><li>Distributed Expertise: Deep understanding of distributed training principles (Data/Pipeline/Tensor/Expert Parallelism) with proven hands-on experience.</li><l...</p>",
+    "sub_team_description": "",
+    "application_form_id": 17
+   },
+   {
+    "id": 130580,
+    "job_id": "J02089472",
+    "job_name": "Key Account Manager, Cross Border eCommerce",
+    "department_id": 2,
+    "employment_id": 2,
+    "region_id": 14,
+    "city_id": 15,
+    "post_type": 2,
+    "external_entity_id": 1,
+    "job_type_id": 0,
+    "job_description": "<p><strong>Key Responsibilities</strong></p><ul><li>Support assigned sellers as their primary point of contact</li><li>Monitor seller performance metrics and identify improvement opportunities</li><li>Assist sellers with campaign participation, promotions, and operational issues</li><li>Coordinate with internal teams (Operations, Marketing, Logisti...</p>",
+    "requirements": "<ul><li>Bachelor’s degree (or expected graduation) in any field</li><li>Strong interest in account management, business operations, or e-commerce</li><li>Clear communication skills and problem-solving ability</li><li>Ability to manage multiple tasks and stakeholders simultaneously</li><li>Data-driven mindset with basic analytical skills</li><li>Bus...</p>",
+    "sub_team_description": "<p>As a Key Account Manager (Seller Management), you will support the growth and performance of assigned sellers by acting as a trusted partner and point of contact. You will analyze seller performance, coordinate with internal teams, and help sellers improve their operations and sales on Shopee.</p><p> </p><p>Key Account Manager（Seller Management）...</p>",
+    "application_form_id": 17
+   },
+   {
+    "id": 135708,
+    "job_id": "J02173958",
+    "job_name": "Financial Planning & Analysis (FP&A), Cross Border eCommerce",
+    "department_id": 3,
+    "employment_id": 2,
+    "region_id": 26,
+    "city_id": 27,
+    "post_type": 2,
+    "external_entity_id": 1,
+    "job_type_id": 0,
+    "job_description": "<p><strong>Business &amp; Financial Performance Analysis</strong></p><ul><li>Analyze topline, revenue, cost, margin, and profitability to identify key drivers, risks, and improvement areas</li><li>Review actuals against budget, forecast, and prior periods, explaining material variances across markets, segments, and products</li></ul><p><strong>Budg...</p>",
+    "requirements": "<ul><li>Bachelor&#39;s degree in Finance, Accounting, Economics, Business, Engineering, Statistics, or a related field</li><li>3+ years in FP&amp;A, business planning, finance, BI, consulting, or a related analytical role</li><li>Strong understanding of P&amp;L structure and the key revenue, cost, and margin drivers of a business</li><li>Strong ana...</p>",
+    "sub_team_description": "<p>The Shopee Korea BI team connects commercial strategy, financial performance, and data to drive the growth and profitability of Shopee&#39;s cross-border business. We work across Commercial, Operations, Marketing, and Finance to turn complex, fragmented data into clear narratives that move senior leadership to action. This FP&amp;A and business ...</p>",
+    "application_form_id": 17
+   },
+   {
+    "id": 137770,
+    "job_id": "J02208003",
+    "job_name": "Site Reliability Engineer, Data Infrastructure (2027 Graduate)",
+    "department_id": 6,
+    "employment_id": 1,
+    "region_id": 24,
+    "city_id": 25,
+    "post_type": 2,
+    "external_entity_id": 1,
+    "job_type_id": 0,
+    "job_description": "<ul><li>Improve service reliability across the lifecycle: monitoring, troubleshooting, capacity/health follow-up, and refinement of assigned platform components.</li><li>Participate in on-call: triage and mitigate incidents, contribute to post-incident reviews, and help land lasting fixes.</li><li>Build automation and tooling that reduce operationa...</p>",
+    "requirements": "<ul><li>Bachelor&#39;s degree or above in Computer Science, Engineering, or related fields.</li><li>Solid understanding of Linux fundamentals and the command line.</li><li>Proficient in Shell, and/or another scripting language such as Python, for operational automation.</li><li>Familiarity with OS, networking, or distributed systems fundamentals.</...</p>",
+    "sub_team_description": "<p>Shopee will be prioritizing applicants who have a current right to work in Singapore, and do not require Shopee sponsorship of a visa.</p><p> </p><p>Kindly note that you can only be considered in one recruitment process at a time within Sea Group and will be considered for jobs in the order that you have applied.</p><p> </p><p>The Data Infrastru...</p>",
+    "application_form_id": 17
+   }
+  ],
+  "total_count": 646
+ }
+}

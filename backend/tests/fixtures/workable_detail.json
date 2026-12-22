@@ -1,0 +1,36 @@
+{
+ "id": 6033812,
+ "shortcode": "822ED71748",
+ "title": "AVP, Sales",
+ "remote": false,
+ "location": {
+  "city": "Singapore",
+  "country": "Singapore",
+  "countryCode": "SG",
+  "region": "Singapore"
+ },
+ "locations": [
+  {
+   "city": "Singapore",
+   "country": "Singapore",
+   "countryCode": "SG",
+   "hidden": false,
+   "region": "Singapore"
+  }
+ ],
+ "state": "published",
+ "isInternal": false,
+ "code": "",
+ "published": "2026-08-17T00:00:00.000Z",
+ "type": "full",
+ "language": "en",
+ "department": [
+  "Sales & Business Development"
+ ],
+ "accountUid": "353c8a73-0c37-4019-b6f9-d6fbab13ec9b",
+ "approvalStatus": "approved",
+ "workplace": "on_site",
+ "description": "<p>QCP is Asia's leading digital asset partner, empowering clients to seamlessly integrate digital assets into their portfolios.</p><p>We offer a comprehensive range of solutions - from spot on/off ramping and fixed inco</p>",
+ "requirements": "<ul><li>Experience in real-time client-facing functions, especially regional corporates or UHNW clients.</li><li>2 to 5 years of experience in a sales</p>",
+ "benefits": "<p>The Environment We Offer</p><p>As a growing firm with a tightly-knit team, we respect and listen to all our employees. You will get the chance to m</p>"
+}

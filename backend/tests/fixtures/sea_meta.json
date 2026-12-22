@@ -1,0 +1,159 @@
+{
+ "code": 0,
+ "message": "success",
+ "data": {
+  "flat_locations": [
+   {
+    "region_id": 1,
+    "region_name": "Brazil",
+    "region_abbr": "BR",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 2,
+    "city_name": "São Paulo",
+    "city_abbr": "São Paulo",
+    "city_count": 1,
+    "default_city": 1,
+    "career_value_city": 13,
+    "region_transify_key": "region_brazil",
+    "city_transify_key": "city_saopaulo",
+    "display_sites": [
+     4,
+     2,
+     1,
+     5
+    ]
+   },
+   {
+    "region_id": 3,
+    "region_name": "China",
+    "region_abbr": "CN",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 5,
+    "city_name": "Shanghai",
+    "city_abbr": "Shanghai",
+    "city_count": 2,
+    "default_city": 1,
+    "career_value_city": 3,
+    "region_transify_key": "region_china",
+    "city_transify_key": "city_shanghai",
+    "display_sites": [
+     4,
+     2,
+     1
+    ]
+   },
+   {
+    "region_id": 14,
+    "region_name": "Japan",
+    "region_abbr": "JP",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 15,
+    "city_name": "Tokyo",
+    "city_abbr": "Tokyo",
+    "city_count": 1,
+    "default_city": 1,
+    "career_value_city": 11,
+    "region_transify_key": "region_japan",
+    "city_transify_key": "city_tokyo",
+    "display_sites": [
+     4,
+     2,
+     1
+    ]
+   },
+   {
+    "region_id": 16,
+    "region_name": "Malaysia",
+    "region_abbr": "MY",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 17,
+    "city_name": "Kuala Lumpur",
+    "city_abbr": "Kuala Lumpur",
+    "city_count": 3,
+    "default_city": 1,
+    "career_value_city": 6,
+    "region_transify_key": "region_malaysia",
+    "city_transify_key": "city_kualalumpur",
+    "display_sites": [
+     3,
+     4,
+     2,
+     1
+    ]
+   },
+   {
+    "region_id": 24,
+    "region_name": "Singapore",
+    "region_abbr": "SG",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 25,
+    "city_name": "Singapore",
+    "city_abbr": "Singapore",
+    "city_count": 1,
+    "default_city": 1,
+    "career_value_city": 1,
+    "region_transify_key": "region_city_singapore",
+    "city_transify_key": "region_city_singapore",
+    "display_sites": [
+     3,
+     1,
+     2,
+     4
+    ]
+   },
+   {
+    "region_id": 26,
+    "region_name": "South Korea",
+    "region_abbr": "KR",
+    "default_region": 1,
+    "career_value_region": 0,
+    "city_id": 27,
+    "city_name": "Seoul",
+    "city_abbr": "Seoul",
+    "city_count": 1,
+    "default_city": 1,
+    "career_value_city": 12,
+    "region_transify_key": "region_southkorea",
+    "city_transify_key": "city_seoul",
+    "display_sites": [
+     4,
+     2,
+     1
+    ]
+   }
+  ],
+  "all_regions": [
+   {
+    "biz_id": "301",
+    "transify_key": "country_sg",
+    "default_text": "Singapore",
+    "seq_no": 1,
+    "other_option": false,
+    "channel": "",
+    "operator_email": "",
+    "operator_name": "",
+    "extra_attr": "65",
+    "data_version": 0
+   },
+   {
+    "biz_id": "302",
+    "transify_key": "country_my",
+    "default_text": "Malaysia",
+    "seq_no": 2,
+    "other_option": false,
+    "channel": "",
+    "operator_email": "",
+    "operator_name": "",
+    "extra_attr": "60",
+    "data_version": 0
+   }
+  ],
+  "external_entities": null,
+  "job_types": null
+ }
+}

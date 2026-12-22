@@ -1,0 +1,63 @@
+{
+ "status": 200,
+ "error": {
+  "message": "",
+  "body": ""
+ },
+ "data": {
+  "count": 5,
+  "positions": [
+   {
+    "id": 549801463463,
+    "displayJobId": "PT-JR047040",
+    "name": "Applied AI Lead, Executive Director, Enterprise Technology Services",
+    "locations": [
+     "Hong Kong, Hong Kong"
+    ],
+    "standardizedLocations": [
+     "HK"
+    ],
+    "postedTs": 1796083200,
+    "creationTs": 1795132800,
+    "department": "AI / ML Dev",
+    "workLocationOption": "onsite",
+    "positionUrl": "/careers/job/549801463463",
+    "atsJobId": "PT-JR047040"
+   },
+   {
+    "id": 549800173363,
+    "displayJobId": "PT-JR043309",
+    "name": "Senior Scala Software Developer - Securities Lending",
+    "locations": [
+     "Hong Kong, Hong Kong"
+    ],
+    "standardizedLocations": [
+     "HK"
+    ],
+    "postedTs": 1790294400,
+    "creationTs": 1788393600,
+    "department": "Software Engineering",
+    "workLocationOption": "onsite",
+    "positionUrl": "/careers/job/549800173363",
+    "atsJobId": "PT-JR043309"
+   },
+   {
+    "id": 549800174132,
+    "displayJobId": "PT-JR043326",
+    "name": "Senior KDB+/q Developer - Equities E-Trading Platform",
+    "locations": [
+     "Hong Kong, Hong Kong"
+    ],
+    "standardizedLocations": [
+     "HK"
+    ],
+    "postedTs": 1791504000,
+    "creationTs": 1788393600,
+    "department": "Software Engineering",
+    "workLocationOption": "onsite",
+    "positionUrl": "/careers/job/549800174132",
+    "atsJobId": "PT-JR043326"
+   }
+  ]
+ }
+}

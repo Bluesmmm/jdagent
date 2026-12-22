@@ -1,0 +1,112 @@
+[
+  {
+    "name": "智谱",
+    "careers_url": "https://app.mokahr.com/social-recruitment/zphz/148983",
+    "ats": "moka",
+    "slug": "zphz|148983",
+    "company_type": "模型公司",
+    "company_size": "1000人或以上",
+    "live_count": 61,
+    "notes": "Zhipu AI（北京智谱华章）official social-recruitment Moka portal; live fetch returned 61 postings, all 北京. Identification certain (portal shows the legal entity name)."
+  },
+  {
+    "name": "HKGAI",
+    "careers_url": "https://hkustcareers.hkust.edu.hk/hong-kong-generative-ai-research-and-development-center-limited",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "研究机构",
+    "company_size": "100-499人",
+    "live_count": null,
+    "notes": "Hong Kong Generative AI R&D Center posts via the HKUST careers portal: server-rendered Drupal 10 HTML, no JSON API (no /jsonapi, no XHR endpoints). Identification certain."
+  },
+  {
+    "name": "CAIR",
+    "careers_url": "https://www.cair-cas.org.hk/articles/currentvacancies",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "研究机构",
+    "company_size": "100-499人",
+    "live_count": null,
+    "notes": "CAS HKISI Centre for AI and Robotics (Hong Kong): vacancies are static HTML article pages with no API and no ATS. Identification certain (cair-cas.org.hk official site)."
+  },
+  {
+    "name": "AI Singapore",
+    "careers_url": "https://aisingapore.org/home/careers/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "研究机构",
+    "company_size": "100-499人",
+    "live_count": null,
+    "notes": "WordPress page embedding a handful of listings hosted on NUS (careers.nus.edu.sg) and NTU (ntu.wd3.myworkdayjobs.com) boards; no AISG-specific JSON API, and the university boards cannot be filtered to AISG roles. Identification certain."
+  },
+  {
+    "name": "A*STAR",
+    "careers_url": "https://careers.a-star.edu.sg/",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "研究机构",
+    "company_size": "1000人或以上",
+    "live_count": null,
+    "notes": "SAP SuccessFactors RMK career site (posts to career44.sapsf.com, company=ASTARPRD): server-rendered HTML search results only, no public JSON endpoint found. Identification certain."
+  },
+  {
+    "name": "Sakana AI",
+    "careers_url": "https://apply.workable.com/sakana-ai",
+    "ats": "workable",
+    "slug": "sakana-ai",
+    "company_type": "模型公司",
+    "company_size": "100-499人",
+    "live_count": 0,
+    "notes": "Board verified live: 29 open jobs, all Tokyo (Japan region), so the real regional count is 29. fetch() currently returns 0 because workable.py _location() keeps only locations[].city and drops region/country - Sakana puts a full street address in city with region='Tokyo', country='Japan', so normalize_city never matches. Needs a one-line fix in workable.py (join city+region+country); not edited here as that file is not mine. Identification certain."
+  },
+  {
+    "name": "JAPAN AI",
+    "careers_url": "https://note.com/japan_ai_/jobs",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "AI 应用",
+    "company_size": "21-99人",
+    "live_count": null,
+    "notes": "Own site japan-ai.co.jp sits behind a Vercel security checkpoint (bot challenge - not bypassed per rules). Roles are published via the official note.com/japan_ai_ jobs page as 【JAPAN AI】 listings that link into parent company Geniee's HRMOS board (hrmos.co/pages/geniee): server-rendered HTML, no JSON API, and mixed with Geniee's own roles. Identification high confidence (note account + JAPAN AI is a Geniee group company)."
+  },
+  {
+    "name": "Citadel AI",
+    "careers_url": "https://citadel-ai.com/careers/",
+    "ats": "ashby",
+    "slug": "citadel-ai",
+    "company_type": "AI 应用",
+    "company_size": "21-99人",
+    "live_count": 1,
+    "notes": "Tokyo AI-governance startup; WordPress site embeds an Ashby board (public posting API works directly). Live fetch: 1 open role (AI ソリューション・コンサルタント, Tokyo); other third-party listings are stale. Identification high confidence (citadel-ai.com)."
+  },
+  {
+    "name": "Recho",
+    "careers_url": "https://herp.careers/v1/recho",
+    "ats": "herp",
+    "slug": "recho",
+    "company_type": "AI 应用",
+    "company_size": "21-99人",
+    "live_count": 27,
+    "notes": "株式会社Recho（东京，语音 AI，recho-ai.com）。HERP 招聘页。"
+  },
+  {
+    "name": "Sapient Intelligence",
+    "careers_url": "https://sapient.inc/en/careers",
+    "ats": "unsupported",
+    "slug": null,
+    "company_type": "模型公司",
+    "company_size": "21-99人",
+    "live_count": null,
+    "notes": "Singapore AGI-research company (sapient.inc, offices Singapore/Palo Alto/Beijing). Careers pages are a static Next.js export with 4 roles rendered in HTML; no JSON data route (no buildId, RSC requests return HTML) and no ATS. Identification certain."
+  },
+  {
+    "name": "HUD",
+    "careers_url": "https://www.hud.ai/careers",
+    "ats": "ashby",
+    "slug": "hud",
+    "company_type": "AI 应用",
+    "company_size": "21-99人",
+    "live_count": 23,
+    "notes": "hud.ai (YC W25, RL-environment/AI-data platform, SF + Singapore). Ashby board 'hud' via public posting API. Live fetch: 31 postings, 23 in 新加坡 (rest San Francisco/remote-US). Identification certain."
+  }
+]

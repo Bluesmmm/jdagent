@@ -1,0 +1,111 @@
+{
+ "total": 268,
+ "jobPostings": [
+  {
+   "title": "Sales Operation Specialist",
+   "externalPath": "/job/Hong-Kong-STP/Sales-Operation-Specialist_JR2031252",
+   "locationsText": "Hong Kong, STP",
+   "postedOn": "Posted 7 Days Ago",
+   "bulletFields": [
+    "JR2031252"
+   ]
+  },
+  {
+   "title": "Research Intern, Robotics - 2027",
+   "externalPath": "/job/Singapore-Pasir-Panjang/Research-Intern--Robotics---2027_JR2031197",
+   "locationsText": "Singapore, Pasir Panjang",
+   "postedOn": "Posted 8 Days Ago",
+   "bulletFields": [
+    "JR2031197"
+   ]
+  },
+  {
+   "title": "Software Engineer Intern - NVEX, 2027",
+   "externalPath": "/job/China-Beijing/Software-Engineer-Intern---NVEX--2027_JR2028186",
+   "locationsText": "China, Beijing",
+   "postedOn": "Posted 30+ Days Ago",
+   "bulletFields": [
+    "JR2028186"
+   ]
+  },
+  {
+   "title": "Senior Deep Learning Solution Architect",
+   "externalPath": "/job/China-Shanghai/Senior-Deep-Learning-Solution-Architect_JR2015694",
+   "locationsText": "2 Locations",
+   "postedOn": "Posted 15 Days Ago",
+   "bulletFields": [
+    "JR2015694"
+   ]
+  }
+ ],
+ "facets": [
+  {
+   "facetParameter": "jobFamilyGroup",
+   "descriptor": "Job Category",
+   "values": [
+    {
+     "descriptor": "Engineering",
+     "id": "0c40f6bd1d8f10ae43ffaefd46dc7e78",
+     "count": 1570
+    },
+    {
+     "descriptor": "Sales",
+     "id": "0c40f6bd1d8f10ae43ffcac5bbec7e90",
+     "count": 291
+    },
+    {
+     "descriptor": "Univ Employment",
+     "id": "0c40f6bd1d8f10ae43ffda1e8d447e94",
+     "count": 245
+    }
+   ]
+  },
+  {
+   "facetParameter": "locationMainGroup",
+   "values": [
+    {
+     "facetParameter": "locationHierarchy1",
+     "descriptor": "Locations",
+     "values": [
+      {
+       "descriptor": "China",
+       "id": "2fcb99c455831013ea529fe151e3323c",
+       "count": 226
+      },
+      {
+       "descriptor": "Hong Kong",
+       "id": "2fcb99c455831013ea52b157d0d6325a",
+       "count": 2
+      },
+      {
+       "descriptor": "Singapore",
+       "id": "2fcb99c455831013ea52df1adb7432a8",
+       "count": 23
+      }
+     ]
+    },
+    {
+     "facetParameter": "locations",
+     "descriptor": "Sites",
+     "values": [
+      {
+       "descriptor": "China, Beijing",
+       "id": "91336993fab910af6d710912773cc339",
+       "count": 63
+      },
+      {
+       "descriptor": "Hong Kong, STP",
+       "id": "91336993fab910af6d6fc02e0a14c1ee",
+       "count": 2
+      },
+      {
+       "descriptor": "Singapore, Pasir Panjang",
+       "id": "de99d77118d51016b3861587f8f30000",
+       "count": 2
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

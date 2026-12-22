@@ -1,0 +1,43 @@
+{
+ "jobsData": {
+  "id": "REQ-200699162",
+  "reqId": "REQ-200699162",
+  "jobNumber": "200699162-3278",
+  "positionId": "200699162",
+  "postingTitle": "Contingent Workforce Service Delivery Partner, APAC",
+  "transformedPostingTitle": "contingent-workforce-service-delivery-partner-apac",
+  "jobSummary": "Apple\u2019s Contingent Workforce Team is a highly collaborative, cross-functional group responsible\nfor driving global governance, operational integrity, and innovative solutions that support\nApple\u2019s non-employee workforce worldwide. The team oversees multiple third-party supplier\nprograms, provides governance and advisory services, and delivers workforce solutions that\nbalance agility, compliance,\u2026",
+  "description": "As part of our regional contingent workforce program, you will manage day-to-day operational\nprocess and execution, service delivery level standards, and workforce governance across\nmultiple APAC markets. This includes handling complex escalations, partnering with suppliers,\ngenerating program analytics, and aligning local requirements with global standards.\n\n",
+  "responsibilities": "Manage day-to-day program operations and service delivery across APAC, ensuring performance of Managed Service Providers (MSPs) and third-party staffing suppliers meets established service level agreements.\nServe as the primary regional escalation point for managers, cross-functional teams, and suppliers to investigate and resolve contingent workforce inquiries, contractual concerns, and\u2026",
+  "minimumQualifications": "\nBachelor\u2019s degree in Business Administration, Human Resources, Supply Chain, or related field, or equivalent job-related experience.\n\n5+ years of experience administering or managing enterprise Contingent Workforce Programs, Managed Service Provider (MSP) solutions, or Human Resources operations supporting multiple markets in the APAC region.\n\nDemonstrated experience resolving high-priority\u2026",
+  "preferredQualifications": "Contingent Workforce Expertise: Deep functional knowledge of contingent workforce program models (MSP/VMS), worker classification standards, and workforcecompliance across key APAC jurisdictions.\nCross-Functional Partnership: Proven track record of building collaborative relationships with global and regional partners\u2014such as Procurement, Finance, and Legal\u2014to align business priorities and drive\u2026",
+  "postDateInGMT": "2026-12-16T10:53:49.231+00:00",
+  "postingDate": "Dec 16, 2026",
+  "employmentType": "Standard",
+  "jobType": "CORPORATE",
+  "standardWeeklyHours": 40,
+  "homeOffice": false,
+  "teamNames": [
+   "Corporate Functions"
+  ],
+  "locations": [
+   {
+    "id": "postLocation-SLS",
+    "name": "Singapore",
+    "city": "Singapore",
+    "code": "SLS",
+    "stateProvince": "Singapore",
+    "metro": "Singapore Metro Area",
+    "countryName": "Singapore",
+    "countryID": "iso-country-SGP",
+    "zipCode": "569141",
+    "level": 5,
+    "active": true,
+    "postLocationCountryID": "postLocation-SGP",
+    "postingIdentifier": "3278",
+    "showPayAndBenefits": false,
+    "promotedOnLinkedIn": false
+   }
+  ]
+ }
+}

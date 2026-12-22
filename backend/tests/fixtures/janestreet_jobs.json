@@ -1,0 +1,62 @@
+[
+ {
+  "id": 6802323002,
+  "position": "Machine Learning Research Engineer",
+  "category": "Trading, Research, and Machine Learning",
+  "availability": "Full-Time: Experienced",
+  "city": "HKG",
+  "overview": "<p>We are looking for a Research Engineer with robust experience in machine learning and strong mathematical foundations to join our growing ML team and to help drive the direction of our ML platform.</p>\n<p><a href=\"https://www.janestreet.com/join-jane-street/machine-learning/\">Machine learning</a> is a critical pillar of Jane Street&#39;s global business. Our ever-evolving trading environment serves as a unique, rapid-feedback platform for ML experimentation, allowing us to incorporate new ideas with relatively little friction. Our ML team is full of people with a shared love for the craft of software engineering, and for designing APIs and systems that are delightful to use.&nbsp;</p>\n<p>We’ll rely on your in-depth knowledge of the ML ecosystem and understanding of varying approaches - whether it’s neural networks, random forests, gradient-boosted trees or sophisticated ensemble metho</ul>",
+  "team": "Machine Learning",
+  "duration": "Permanent",
+  "min_salary": null,
+  "max_salary": null
+ },
+ {
+  "id": 7642974002,
+  "position": "Cybersecurity Engineer - Detection and Response",
+  "category": "Cybersecurity",
+  "availability": "Full-Time: Experienced",
+  "city": "SGP",
+  "overview": "<h3>About the Position</h3>\n<p>We&#39;re looking to add a passionate Cybersecurity Engineer to our Hong Kong or Singapore office to help protect Jane Street’s employees, data and infrastructure from the wilds of the internet. Our cybersecurity engineers are responsible for developing and using monitoring tools to guard the firm, as well as handling incident response and remediation when a threat is found.</p>\n<p>Our team considers itself to be tapped into the developments happening within the broader cybersecurity space, and able to tell the difference between the latest cool hack by security researchers and what actually matters in our day-to-day. In this role, you’ll carefully consider the context of our decisions as we think about the trade-offs we’re making in our approach to resolving cybersecurity issues.&nbsp;</p>\n<p>We’ll expect you to apply a methodical approach to performing un</ul>",
+  "team": "Cybersecurity",
+  "duration": "Permanent",
+  "min_salary": null,
+  "max_salary": null
+ },
+ {
+  "id": 8810604002,
+  "position": "Cybersecurity Engineer",
+  "category": "Cybersecurity",
+  "availability": "Summer Internship",
+  "city": "HKG",
+  "overview": "<h3>About the position</h3>\n<p>Our goal is to give you a real sense of what it&#39;s like to work at Jane Street full time while also providing a truly unparalleled educational experience. As an intern, you&#39;ll be paired with full-time employees who act as mentors, collaborating with you on real-world projects we actually need done.</p>\n<p>We’re looking for passionate and inquisitive students interested in security and technology to join us in our Hong Kong office for a Cybersecurity internship. Our Cybersecurity Engineers are responsible for being on the front lines of guarding the firm from cyber threats through investigations and incident response, as well as building tools and automation to streamline, automate, and enhance workflows, and grow our capabilities.</p>\n<p>Our Cybersecurity team is a skilled group of programmers and security experts who are dedicated to keeping the fir</ul>",
+  "team": "Cybersecurity",
+  "duration": "May-August",
+  "min_salary": null,
+  "max_salary": null
+ },
+ {
+  "id": 8515327002,
+  "position": "Cybersecurity Engineer",
+  "category": "Cybersecurity",
+  "availability": "Full-Time: Experienced",
+  "city": "NYC",
+  "overview": "<h3>About the Position</h3>\n<p>We&#39;re looking to add a full-time, passionate Cybersecurity Engineer to our New York office to help protect our company&#39;s people, data, and infrastructure from the wilds of the internet.&nbsp;Our Cybersecurity Engineers work on firm-wide defenses, provide expertise and advice to other groups, lead employee cybersecurity awareness efforts, and handle some of the event analysis and incident response responsibilities of the firm. We&#39;re looking for someone who has a strong technical foundation, who is not afraid to build something themselves, who brings good taste to solving security problems, and who can reason about and explain the “why” behind security practices.</p>\n<h3>About You</h3>\n<ul>\n<li>Have strong scripting or programming, and surrounding practices: You have an interest and ability to automate in a real programming language, ability and d</ul>",
+  "team": "Cybersecurity",
+  "duration": "Permanent",
+  "min_salary": "225,000",
+  "max_salary": "300,000"
+ },
+ {
+  "id": 8842129002,
+  "position": "Cybersecurity Engineer",
+  "category": "Cybersecurity",
+  "availability": "Full-Time: New Grad",
+  "city": "HKG",
+  "overview": "<h3>About the position</h3>\n<p>We&#39;re looking to add a passionate Cybersecurity Engineer to our Hong Kong office to help protect Jane Street’s employees, data, and infrastructure from the wilds of the internet. Our Cybersecurity Engineers are responsible for developing and using monitoring tools to guard the firm, as well as handling incident response and remediation when a threat is found.</p>\n<p>Our Cybersecurity team is a skilled group of programmers and security experts who are dedicated to keeping the firm safe. We consider ourselves to be tapped into developments in the broader cybersecurity space, and can tell the difference between the latest cool hack by security researchers and what actually matters in our day-to-day. In this role, you’ll carefully consider the context of our decisions as we think about the tradeoffs we’re making in our approach to resolving cybersecurity is</ul>",
+  "team": "Cybersecurity",
+  "duration": "Permanent",
+  "min_salary": null,
+  "max_salary": null
+ }
+]

@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Ask Me on the server: runs this machine's Claude Code (as the `dev` user, with its own settings) for the board.
+
+It listens on a Unix socket that only the board's web container reaches (and only its user, uid 10001, may use it).
+Each connection sends one JSON line:
+    {"session_id": "<uuid>", "resume": false, "system": "<system prompt>", "prompt": "<the user's turn>"}
+and gets JSON lines back: {"type": "delta", "text": "..."} while the reply is written, then
+{"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}.
+
+Claude Code runs with no tools at all: it reads what it is given and writes text, nothing else.
+Run by systemd (deploy/askme-bridge.service). Standard library only.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import socketserver
+import struct
+import subprocess
+import tempfile
+import threading
+
+ALLOWED_UIDS = {10001, 0}  # the web container's user, and root for checks
+MAX_RUNNING = 3
+WAIT_FOR_SLOT = 90
+TIMEOUT = 300
+MAX_LINE = 4_000_000
+UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+FLAGS = ["-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources", "user",
+         "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
+
+slots = threading.BoundedSemaphore(MAX_RUNNING)
+
+
+def peer_uid(sock: socket.socket) -> int:
+    """The user id of the process on the other end of the socket (Linux SO_PEERCRED; macOS LOCAL_PEERCRED for tests)."""
+    if hasattr(socket, "SO_PEERCRED"):
+        _, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")))
+        return uid
+    raw = sock.getsockopt(getattr(socket, "SOL_LOCAL", 0), getattr(socket, "LOCAL_PEERCRED", 1), 76)  # struct xucred
+    return struct.unpack_from("II", raw)[1]
+
+
+class Handler(socketserver.StreamRequestHandler):
+    server: "Bridge"
+
+    def send(self, obj: dict) -> None:
+        self.wfile.write((json.dumps(obj, ensure_ascii=False) + "\n").encode("utf-8"))
+        self.wfile.flush()
+
+    def handle(self) -> None:
+        if peer_uid(self.request) not in self.server.allowed_uids:
+            self.send({"type": "error", "message": "not allowed"})
+            return
+        try:
+            req = json.loads(self.rfile.readline(MAX_LINE))
+            session_id, system, prompt = req["session_id"], req["system"], req["prompt"]
+            resume = bool(req.get("resume"))
+            if not (isinstance(session_id, str) and UUID.match(session_id) and isinstance(system, str)
+                    and isinstance(prompt, str) and prompt.strip()):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            self.send({"type": "error", "message": "请求格式不对"})
+            return
+        if not slots.acquire(timeout=WAIT_FOR_SLOT):
+            self.send({"type": "error", "message": "助手正忙，稍后再试"})
+            return
+        try:
+            self.run(session_id, resume, system, prompt)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the board went away; the process was stopped below
+        finally:
+            slots.release()
+
+    def run(self, session_id: str, resume: bool, system: str, prompt: str) -> None:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
+            f.write(system)
+            system_file = f.name
+        args = [self.server.claude, *FLAGS, "--system-prompt-file", system_file,
+                "--resume" if resume else "--session-id", session_id]
+        proc = subprocess.Popen(args, cwd=self.server.workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
+        timer = threading.Timer(TIMEOUT, proc.kill)
+        timer.start()
+        final, failed, err_tail = None, False, []
+        stderr_reader = threading.Thread(target=lambda: err_tail.extend(proc.stderr.read().splitlines()[-5:]), daemon=True)
+        stderr_reader.start()
+        try:
+            proc.stdin.write(prompt)
+            proc.stdin.close()
+            for line in proc.stdout:
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    continue
+                if msg.get("type") == "stream_event":
+                    event = msg.get("event") or {}
+                    delta = event.get("delta") or {}
+                    if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta" and delta.get("text"):
+                        self.send({"type": "delta", "text": delta["text"]})
+                elif msg.get("type") == "result":
+                    final = msg.get("result")
+                    failed = bool(msg.get("is_error"))
+            proc.wait()
+        except (BrokenPipeError, ConnectionResetError):
+            proc.kill()
+            raise
+        finally:
+            timer.cancel()
+            try:
+                os.unlink(system_file)
+            except OSError:
+                pass
+        stderr_reader.join(timeout=2)
+        if final is None or failed or proc.returncode not in (0, None):
+            detail = (final if isinstance(final, str) and failed else "") or " ".join(err_tail)[-300:] or f"退出码 {proc.returncode}"
+            self.send({"type": "error", "message": f"助手出错了：{detail}"})
+            return
+        self.send({"type": "done", "text": final})
+
+
+class Bridge(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
+    daemon_threads = True
+
+    def __init__(self, path: str, claude: str, workdir: str, allowed_uids: set[int]):
+        if os.path.exists(path):
+            os.unlink(path)
+        super().__init__(path, Handler)
+        os.chmod(path, 0o666)  # who may use it is checked per connection (SO_PEERCRED)
+        self.claude, self.workdir, self.allowed_uids = claude, workdir, allowed_uids
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--socket", default="/srv/askme/askme.sock")
+    parser.add_argument("--claude", default=shutil.which("claude") or os.path.expanduser("~/.local/bin/claude"))
+    parser.add_argument("--workdir", default=os.path.expanduser("~/askme-empty"))
+    parser.add_argument("--allow-uid", type=int, action="append", default=[])
+    args = parser.parse_args()
+    os.makedirs(args.workdir, exist_ok=True)
+    Bridge(args.socket, args.claude, args.workdir, ALLOWED_UIDS | set(args.allow_uid)).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

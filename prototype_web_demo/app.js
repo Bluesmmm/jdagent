@@ -1,0 +1,4199 @@
+// 您的专属求职助手：看板、问询、Ask Me、设置、数据源和管理员的平台页（配色和格调参考 Anthropic 官网）。
+// 由后端提供时（data.js 里 DEMO_API = true）读写服务器；直接打开文件时是纯前端演示，状态只在内存里。
+(function () {
+  "use strict";
+
+  /* ---------- Constants ---------- */
+  // Places and salary units come from the server: each account has its own directions, company types and regions
+  // (any profession, anywhere), and its own salary unit. Opened as a plain file, the demo falls back to a few.
+  const PLACES = window.DEMO_PLACES || [];
+  const COUNTRIES = window.DEMO_COUNTRIES || [];
+  const UNITS = window.DEMO_UNITS || [{ key: "CNY-year", label: "万元/年", cnyYear: 10000, max: 150, step: 10 }];
+  const OWN_MAX = { directions: 12, companyTypes: 10, cities: 16, following: 30, bloggers: 30 };
+  const DIMS = [
+    ["direction", "方向", "岗位方向和你的目标方向是否一致"],
+    ["skills", "技能", "JD 要求和你简历里的证据重合多少"],
+    ["seniority", "职级", "按你的资历拿到这个级别的把握"],
+    ["companyWlb", "公司/WLB", "公司质量、团队规模和公开口碑"],
+    ["constraints", "硬性条件", "地区、签证、语言等硬性要求是否满足"]
+  ];
+  const WEAK_DIM = 70;
+  const DEFAULT_LIMIT = 6;
+  // "Today" follows the real date, so the clock, the report header and the report file name agree. The jobs are demo data.
+  const NOW = new Date();
+  const TODAY = {
+    iso: `${NOW.getFullYear()}-${pad2(NOW.getMonth() + 1)}-${pad2(NOW.getDate())}`,
+    day: String(NOW.getDate()),
+    month: ["一月", "二月", "三月", "四月", "五月", "六月", "七月", "八月", "九月", "十月", "十一月", "十二月"][NOW.getMonth()],
+    week: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][NOW.getDay()]
+  };
+  const TRACKED_COMPANIES = window.DEMO_SYNC?.trackedCompanies ?? 68;
+  const X_POSTS_SCANNED = window.DEMO_SYNC?.xPosts ?? 42;
+  const SHORT_NAMES = {
+    "Microsoft Research Asia (MSRA)": "MSRA",
+    "月之暗面 Moonshot AI": "月之暗面",
+    "Anthropic (APAC / Remote-Hybrid)": "Anthropic",
+    "HKGAI (香港生成式人工智能研发中心)": "HKGAI",
+    "Manus AI (Singapore HQ)": "Manus AI"
+  };
+  const SOURCE_LABELS = { "X 团队直招": "X 直招", "官网直采": "官网", "地区招聘站": "招聘站", "CUA / LinkedIn": "LinkedIn", "手动添加": "手动添加" };
+  const reducedMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+  const ICONS = {
+    star: '<polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>',
+    thumbsUp: '<path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>',
+    eyeOff: '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/>',
+    send: '<line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>',
+    arrowUpRight: '<line x1="7" y1="17" x2="17" y2="7"/><polyline points="7 7 17 7 17 17"/>',
+    x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+    check: '<polyline points="20 6 9 17 4 12"/>',
+    search: '<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.2" y2="16.2"/>',
+    sliders: '<line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>',
+    sun: '<circle cx="12" cy="12" r="4.5"/><line x1="12" y1="1.5" x2="12" y2="3.5"/><line x1="12" y1="20.5" x2="12" y2="22.5"/><line x1="4.2" y1="4.2" x2="5.6" y2="5.6"/><line x1="18.4" y1="18.4" x2="19.8" y2="19.8"/><line x1="1.5" y1="12" x2="3.5" y2="12"/><line x1="20.5" y1="12" x2="22.5" y2="12"/><line x1="4.2" y1="19.8" x2="5.6" y2="18.4"/><line x1="18.4" y1="5.6" x2="19.8" y2="4.2"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+    chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+    rotate: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
+    play: '<polygon points="6 4 20 12 6 20 6 4"/>',
+    fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
+    upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/>',
+    copy: '<rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
+    shieldCheck: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="9 12 11 14 15 10"/>',
+    code: '<polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/>',
+    link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+    arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+    message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+    arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
+    plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M12 17v5"/><path d="M5 8h14"/><path d="M6 11V8h12v3a6 6 0 1 1-12 0z"/>',
+    chart: '<line x1="5" y1="20" x2="5" y2="13"/><line x1="12" y1="20" x2="12" y2="5"/><line x1="19" y1="20" x2="19" y2="10"/>',
+    github: '<path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/>',
+    mail: '<rect x="3" y="5" width="18" height="14" rx="2"/><polyline points="3 7 12 13 21 7"/>',
+    download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/>',
+    stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
+    menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
+    paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'
+  };
+
+  /* ---------- State ---------- */
+  const prefersDark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  const PREFS = window.DEMO_PREFS;
+  // Served by the backend, data.js sets DEMO_API and DEMO_STATE; opened as a plain file it stays a demo.
+  const API = window.DEMO_API === true;
+  const SAVED = window.DEMO_STATE || null;
+  const SYNC = window.DEMO_SYNC;
+
+  const state = {
+    theme: prefersDark ? "dark" : "light",
+    jobs: window.DEMO_JOBS.map(j => ({ ...j })),
+    resumes: window.DEMO_RESUMES.map(r => ({ ...r })),
+    prefSuggestions: PREFS.suggestions.map(s => ({ ...s })),
+    settings: cloneSettings(PREFS.settings), // the saved preferences
+    settingsDraft: null, // editable copy while the 设置 sheet is open
+    footShown: false,
+    chatOpen: false,
+    chat: [],
+    chatTyping: false,
+    chatToEnd: false,
+    bubble: { side: "right", y: null }, // where the Ask Me bubble is docked; y = null means the default bottom corner
+    bookmarked: new Set(SAVED ? SAVED.bookmarked : ["job-1", "job-2"]),
+    hidden: new Set(SAVED ? SAVED.hidden : []),
+    liked: new Set(SAVED ? SAVED.liked : ["job-1"]),
+    pushed: new Set(SAVED ? SAVED.pushed : ["job-3"]),
+    seg: "all", // all | pick (精选) | bookmarked | hidden
+    fCity: "", // 筛选: one city, or "" for all
+    fSource: "", // web | x | boss | maimai | linkedin | manual, or ""
+    fCond: "", // new (新发现公司) | visa (支持签证), or ""
+    search: "",
+    sortBy: "match", // match | latest
+    showAll: false,
+    filterOpen: false,
+    drawerJobId: null,
+    sheet: null, // "report" | "prefs": the other two things the drawer can show
+    detailTab: "overview", // overview | resume
+    openFacts: new Set(),
+    resumeByJob: {},
+    feishuIds: null,
+    addOpen: false,
+    manualCity: null, // null = read it from the pasted page
+    companySuggestions: (window.DEMO_COMPANY_SUGGESTIONS || []).map(s => ({ ...s })),
+    following: (window.DEMO_FOLLOWING || []).map(f => ({ ...f })), // 关注的公司, with what the board found for each
+    bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
+    bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
+    draftDropped: new Set(), // recommended companies unticked on the interview's card
+    sources: (window.DEMO_SOURCES || demoSources()).map(s => ({ ...s })),
+    login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
+    live: null, // the server browser's page shown in that popup: {key, mode, ws, frame, status, message}
+    platform: null, // the 平台 page's numbers (admins), loaded when it opens
+    platformTab: "spend", // which day series its chart shows: spend | jobs | asks
+    replyId: null, // the 意见 an admin is answering on the 平台 page
+    myFeedback: null, // your 意见与建议 and the replies, loaded when 设置 opens
+    acctEdit: null, // the 账号 row being changed in 设置: nickname | email | password
+    emailStep: null, // binding an email: {email, sent}
+    view: "board", // board | interview (a new account's first visit); set at start
+    convs: [], // your Ask Me conversations, newest first
+    conv: null, // the open one, Ask Me's or the interview: {id, kind, title, messages}
+    histOpen: false, // the Ask Me panel lists past conversations
+    reply: null, // the agent's reply while it is being written: {convId, text, status}
+    sending: false,
+    files: [], // attachments for the next message: {name, status: reading | ready, id, chars, masked, maskedKinds}
+    privacy: null, // {files} while the 传之前 reminder is open: the dropped files, or null when picking
+    picks: new Set(), // options picked on an interview question
+    scoring: null, // {running, done, total} while your jobs are being scored
+    askJob: null, // the job a question is about (from its detail page)
+    removeId: null, // the account an admin pressed 移除 on once (a second press removes it)
+    drafts: {}, // keeps typed text alive across re-renders
+    // one-shot motion flags, cleared after each render
+    animPage: false,
+    flip: false,
+    enter: null, // "drawer" | "dialog" | "add" | "pop" | "md"
+    popId: null,
+    toast: "",
+    toastTimer: null
+  };
+  state.settings.following = state.following.map(f => f.name); // edited and saved with the other settings
+  state.settings.bloggers = state.bloggers.map(b => b.username);
+
+  /* ---------- Helpers ---------- */
+  function esc(value) {
+    return String(value ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function icon(name, size = 16, cls = "", stroke = 2) {
+    return `<svg class="ic ${cls}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${stroke}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
+  }
+
+  function topResumeId(job) {
+    let best = state.resumes[0].id;
+    let bestScore = -1;
+    for (const r of state.resumes) {
+      const s = job.scoresByResume[r.id]?.total ?? -1;
+      if (s > bestScore) {
+        bestScore = s;
+        best = r.id;
+      }
+    }
+    return best;
+  }
+  function bestResumeId(job) { return state.resumeByJob[job.id] || topResumeId(job); }
+  function resumeById(id) { return state.resumes.find(r => r.id === id) || state.resumes[0]; }
+  function scoreOf(job, rid) {
+    const id = rid || bestResumeId(job);
+    return job.scoresByResume[id] || job.scoresByResume[topResumeId(job)] || Object.values(job.scoresByResume)[0];
+  }
+  function byScore(a, b) { return scoreOf(b).total - scoreOf(a).total; }
+  function tier(n) { return n >= 88 ? "hi" : n >= 78 ? "mid" : "lo"; }
+
+  function shortName(j) { return j.companyShort || SHORT_NAMES[j.company] || j.company; }
+  function shortSalary(j) {
+    const s = j.salaryHint.split("（")[0].replace("/年", "").replace(" 万人民币", "万").trim();
+    return s.startsWith("暂无") ? "薪资未公开" : s;
+  }
+  function salaryNote(j) {
+    const m = j.salaryHint.match(/（(.+)）/);
+    return m ? m[1] : "";
+  }
+  function wlbValue(j) { return j.wlbTag.split("（")[0].trim().replace(/^WLB\s*/, ""); }
+  function sourceLabel(j) {
+    if (j.directKind === "团队直招") return "X 直招";
+    if (j.directKind === "招聘专员") return "X 招聘专员";
+    if (j.directKind === "博主推荐") return "X 博主推荐";
+    return SOURCE_LABELS[j.sourceType] || j.sourceType;
+  }
+  function resumeShort(r) { return r && r.lang === "EN" ? "英文简历" : "中文简历"; }
+  function resumeTitle(r) { return r ? r.name.replace(/\s*\([^)]*\)\s*$/, "") : ""; }
+  function authorParts(j) {
+    const [handle = "", role = ""] = String(j.directAuthor || "").split("·").map(s => s.trim());
+    return { handle, role };
+  }
+  // The model's top verdict (主投 in the data) is shown as 精选; the others carry no label.
+  const PICK = "主投";
+  function isPick(j) { return j.verdict === PICK; }
+  function verdictChip(v) { return v === PICK ? `<span class="chip v-main">精选</span>` : ""; }
+  function verdictDot(v) { return v === PICK ? `<span class="v-dot main">精选</span>` : ""; }
+  // Number that counts up from 0 when the page or drawer is entering.
+  function countNum(n, animate, delay = 300) {
+    return animate && !reducedMotion ? `data-count="${n}" data-delay="${delay}"` : "";
+  }
+  function pad2(n) { return String(n).padStart(2, "0"); }
+  function toggleSet(set, value) {
+    if (set.has(value)) set.delete(value);
+    else set.add(value);
+  }
+
+  /* ---------- Small charts ---------- */
+  const FX_TO_CNY = { "S$": 5.3, "HK$": 0.92 }; // 演示用近似汇率，只用来把薪资放到同一把刻度上比较
+  const SALARY_SCALE = 200; // 万元 / 年
+  const DIM_SHORT = { direction: "方向", skills: "技能", seniority: "职级", companyWlb: "公司", constraints: "条件" };
+
+  // Annual salary range converted to 万元人民币, or null when the source has no number. The server reads any currency
+  // (payCny); the demo data's few formats are read here.
+  function salaryCny(j) {
+    if (Array.isArray(j.payCny)) return j.payCny;
+    if (API) return null;
+    const s = j.salaryHint.split("（")[0];
+    if (s.includes("万人民币")) {
+      const m = s.match(/(\d+(?:\.\d+)?)\s*[–-]\s*(\d+(?:\.\d+)?)/);
+      return m ? [Number(m[1]), Number(m[2])] : null;
+    }
+    const cur = s.startsWith("HK$") ? "HK$" : s.startsWith("S$") ? "S$" : null;
+    if (!cur) return null;
+    const nums = [...s.matchAll(/(\d+(?:\.\d+)?)\s*([kKmM])/g)].map(m => Number(m[1]) * (/[mM]/.test(m[2]) ? 1e6 : 1e3));
+    if (nums.length < 2) return null;
+    return nums.slice(0, 2).map(v => Math.round((v * FX_TO_CNY[cur]) / 1e4));
+  }
+
+  function salaryBar(j) {
+    const r = salaryCny(j);
+    if (!r) return `<span class="salary-track is-empty" data-tip="薪资未公开"></span>`;
+    const lo = Math.min(r[0], SALARY_SCALE);
+    const hi = Math.min(r[1], SALARY_SCALE);
+    const tip = r[0] === r[1] ? `约合人民币 ${r[0]} 万/年` : `约合人民币 ${r[0]}–${r[1]} 万/年`;
+    return `<span class="salary-track" data-tip="${tip}" aria-label="${tip}，刻度 0 到 ${SALARY_SCALE} 万"><i style="left:${(lo / SALARY_SCALE) * 100}%;width:${Math.max(2, ((hi - lo) / SALARY_SCALE) * 100)}%"></i></span>`;
+  }
+
+  function dimMeters(dims) {
+    return `
+      <div class="meters" role="img" aria-label="五维匹配：${DIMS.map(([k, label]) => `${label} ${dims[k]}`).join("，")}">
+        ${DIMS.map(([k], m) => {
+          const v = dims[k];
+          return `<span class="meter ${v < WEAK_DIM ? "is-weak" : ""}" style="--m:${m}" data-tip="${DIM_SHORT[k]} ${v}"><span class="meter-track"><i style="height:${v}%"></i></span><span class="meter-label">${DIM_SHORT[k]}</span></span>`;
+        }).join("")}
+      </div>`;
+  }
+
+  /* ---------- Preferences ---------- */
+  const WEIGHTS = ["不看", "少推", "可以", "优先"];
+  const SMALL_TEAM_OPTS = [["keep", "正常"], ["downrank", "降权"], ["hide", "不看"]];
+  const WLB_OPTS = [["any", "不限"], ["mid", "一般及以上"], ["good", "只看好的"]];
+  const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn" };
+
+  function cloneSettings(s) { return JSON.parse(JSON.stringify(s)); }
+
+  // Places: a region is a city or a whole country; a job is placed at its city and that city's country.
+  function placeLabel(name) {
+    const v = String(name || "").replace(/\s+/g, " ").trim();
+    if (!v) return null;
+    if (!PLACES.length) return v; // the plain demo file knows no places: take what was typed
+    const low = v.toLowerCase();
+    const hit = PLACES.find(p => p.label === v || p.en.toLowerCase() === low || p.en.toLowerCase().split(",")[0] === low)
+      || PLACES.find(p => ["市", "省", "都"].some(x => v === p.label + x));
+    return hit ? hit.label : null;
+  }
+  function countryOf(label) { const p = PLACES.find(x => x.label === label); return p ? p.country : null; }
+  function regionMatch(regions, city, country) {
+    if (city && city in regions) return !!regions[city];
+    if (country && country in regions) return !!regions[country];
+    return null;
+  }
+  function needsVisa(j, s) {
+    const country = j.country || countryOf(j.city);
+    return !!country && country !== (s.homeCountry || "中国");
+  }
+  function myRegions(s = state.settings) { return Object.keys(s.cities || {}).filter(k => s.cities[k]); }
+  // The region a job counts under for you (日本 for a job in 东京 when you picked 日本), for the 城市 filter.
+  function regionOf(j) {
+    const r = state.settings.cities || {};
+    if (j.city in r) return j.city;
+    const c = j.country || countryOf(j.city);
+    return c && c in r ? c : j.city;
+  }
+
+  // Salary floors are in the account's own unit (万元/年, 新币/月 …); jobs are compared on 万元人民币 a year.
+  function unitOf(s) { return UNITS.find(u => u.key === (s.salaryUnit || "CNY-year")) || UNITS[0]; }
+  function floorCny(s) { return s.salaryFloor > 0 ? (s.salaryFloor * unitOf(s).cnyYear) / 1e4 : 0; }
+  // A mark on the salary scale: 50 万, 8,000, 15 万 — one style along each scale.
+  function moneyShort(v, u) {
+    if (/^万/.test(u.label)) return v >= 10000 ? `${+(v / 10000).toFixed(1)} 亿` : `${Math.round(v)} 万`;
+    if (u.max < 100000) return Math.round(v).toLocaleString("en-US");
+    return `${+(v / 10000).toFixed(1)} 万`;
+  }
+  function salaryLabel(s) {
+    const v = s.salaryFloor || 0;
+    return v ? `${v.toLocaleString("en-US")} ${unitOf(s).label}起` : "不限";
+  }
+
+  // Hard rules ("不看" and the floors) fold a job away right now; the other weights only re-rank at the next sync.
+  function prefVisibleWith(j, s) {
+    if (j.sourceType === "手动添加") return true;
+    const regions = s.cities || {};
+    if (Object.keys(regions).length && regionMatch(regions, j.city, j.country || countryOf(j.city)) !== true) return false;
+    if (s.smallTeams === "hide" && j.companySize === "0-20人") return false;
+    if (s.needVisa && needsVisa(j, s) && !j.visa) return false;
+    if (s.wlbMin === "good" && j.wlbLevel !== "good") return false;
+    if (s.wlbMin === "mid" && j.wlbLevel === "warn") return false;
+    const src = SOURCE_KEY[j.sourceType];
+    if (src && s.sources[src] === false) return false;
+    const pay = salaryCny(j);
+    const floor = floorCny(s);
+    if (floor > 0 && pay && pay[1] < floor) return false;
+    if (j.directions.length && j.directions.every(d => s.directions[d] === 0)) return false;
+    if (s.companyTypes[j.companyType] === 0) return false;
+    return true;
+  }
+  function prefVisible(j) { return prefVisibleWith(j, state.settings); }
+  function prefHidden(s) { return state.jobs.filter(j => !prefVisibleWith(j, s || state.settings)); }
+
+  function applyEffect(effect, s) {
+    Object.entries(effect || {}).forEach(([k, v]) => {
+      if (k === "penaltyAdd" || k === "blockedAdd" || k === "notesAdd") {
+        const field = k.replace("Add", "");
+        v.forEach(x => { if (!s[field].includes(x)) s[field].push(x); });
+      } else if (v && typeof v === "object") {
+        s[k] = { ...s[k], ...v };
+      } else {
+        s[k] = v;
+      }
+    });
+    return s;
+  }
+
+  // Human-readable list of what differs between two settings objects.
+  function describeChanges(a, b) {
+    const out = [];
+    // Directions, company types and regions are the account's own lists: names come and go, weights change.
+    [["directions", "方向"], ["companyTypes", "公司"], ["cities", "地区"]].forEach(([key, label]) => {
+      const A = a[key] || {}, B = b[key] || {};
+      Object.keys(B).forEach(k => {
+        if (!(k in A)) out.push(`${label} +「${k}」`);
+        else if (A[k] !== B[k]) out.push(key === "cities" ? (B[k] ? `看${k}` : `不看${k}`) : `${k}：${WEIGHTS[B[k]]}`);
+      });
+      Object.keys(A).forEach(k => { if (!(k in B)) out.push(`${label} −「${k}」`); });
+    });
+    const followA = a.following || [], followB = b.following || [];
+    followB.filter(x => !followA.includes(x)).forEach(x => out.push(`关注 +「${x}」`));
+    followA.filter(x => !followB.includes(x)).forEach(x => out.push(`关注 −「${x}」`));
+    const blogA = a.bloggers || [], blogB = b.bloggers || [];
+    blogB.filter(x => !blogA.includes(x)).forEach(x => out.push(`博主 +@${x}`));
+    blogA.filter(x => !blogB.includes(x)).forEach(x => out.push(`博主 −@${x}`));
+    if (a.smallTeams !== b.smallTeams) out.push(`0–20 人团队：${SMALL_TEAM_OPTS.find(o => o[0] === b.smallTeams)[1]}`);
+    if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `薪资下限 ${salaryLabel(b)}` : "薪资不限");
+    if (a.wlbMin !== b.wlbMin) out.push(`WLB：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
+    if ((a.homeCountry || "中国") !== (b.homeCountry || "中国")) out.push(`所在地：${b.homeCountry}`);
+    if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "要能办签证" : "不要求签证");
+    Object.keys(b.sources).forEach(k => { if (a.sources[k] !== b.sources[k]) out.push(b.sources[k] ? `启用${k}` : `停用${k}`); });
+    if (a.agencyFilter !== b.agencyFilter) out.push(b.agencyFilter ? "过滤猎头" : "不过滤猎头");
+    [["blocked", "屏蔽"], ["penalty", "降权"], ["notes", "记住的话"]].forEach(([field, label]) => {
+      b[field].filter(x => !a[field].includes(x)).forEach(x => out.push(`${label} +「${x}」`));
+      a[field].filter(x => !b[field].includes(x)).forEach(x => out.push(`${label} −「${x}」`));
+    });
+    return out;
+  }
+
+  /* ---------- Filtering ---------- */
+  // 筛选 has three dropdowns (城市, 来源, 条件) and the order (按匹配度 / 按时间).
+  const SOURCE_FILTERS = [["web", "公司官网"], ["x", "X 直招"], ["boss", "BOSS直聘"], ["maimai", "脉脉"], ["linkedin", "LinkedIn"], ["manual", "手动添加"]];
+  const COND_FILTERS = [["new", "新发现公司"], ["visa", "支持签证"]];
+  const SOURCE_OF_TYPE = { "官网直采": "web", "X 团队直招": "x", "BOSS直聘": "boss", "脉脉": "maimai", "LinkedIn": "linkedin", "CUA / LinkedIn": "linkedin", "手动添加": "manual" };
+  function sourceKey(j) { return j.directKind ? "x" : SOURCE_OF_TYPE[j.sourceType] || "web"; }
+  function visibleJobs() { return state.jobs.filter(j => !state.hidden.has(j.id) && prefVisible(j)); }
+  function curatedJobs() { return visibleJobs().filter(j => j.dailyCurated).sort(byScore); }
+  function filterCount() {
+    return [state.fCity, state.fSource, state.fCond].filter(Boolean).length + (state.sortBy !== "match" ? 1 : 0);
+  }
+  function isDefaultFilter() { return state.seg === "all" && !filterCount() && !state.search.trim(); }
+  // `skip` leaves one dropdown out, to count what each of its options would show.
+  function matches(j, skip) {
+    if (state.seg === "hidden") {
+      if (!state.hidden.has(j.id)) return false;
+    } else if (state.hidden.has(j.id) || !prefVisible(j)) {
+      return false;
+    }
+    if (state.seg === "pick" && !isPick(j)) return false;
+    if (state.seg === "bookmarked" && !state.bookmarked.has(j.id)) return false;
+    if (skip !== "fCity" && state.fCity && regionOf(j) !== state.fCity) return false;
+    if (skip !== "fSource" && state.fSource && sourceKey(j) !== state.fSource) return false;
+    if (skip !== "fCond" && state.fCond === "new" && j.companyDiscovery !== "新发现") return false;
+    if (skip !== "fCond" && state.fCond === "visa" && !j.visa) return false;
+    const q = state.search.trim().toLowerCase();
+    if (q) {
+      const hay = [j.company, j.title, j.city, j.sourceType, j.directions.join(" "), j.oneLine, j.directQuote || ""].join(" ").toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  }
+  function filteredJobs() {
+    const list = state.jobs.filter(j => matches(j));
+    if (state.sortBy === "latest") list.sort((a, b) => a.postedHours - b.postedHours);
+    else list.sort(byScore);
+    return list;
+  }
+  function spotlightJob() {
+    const visible = visibleJobs().sort(byScore);
+    return visible.find(isPick) || visible[0];
+  }
+
+  /* ---------- Board ---------- */
+  function renderBoard() {
+    const visible = visibleJobs();
+    const main = visible.filter(isPick);
+    const spot = spotlightJob();
+    const isDefault = isDefaultFilter();
+    let list = filteredJobs();
+    if (isDefault && spot) list = list.filter(j => j.id !== spot.id);
+    const shown = isDefault && !state.showAll ? list.slice(0, DEFAULT_LIMIT) : list;
+    const anim = state.animPage;
+    const folded = state.seg === "hidden" ? 0 : prefHidden().length;
+
+    return `
+      <main class="page ${anim ? "anim-page" : ""}">
+        <header class="hello reveal" style="--i:0">
+          <h1 class="hello-title">今天有 <em>${main.length}</em> 个岗位值得投</h1>
+        </header>
+        <section class="hero-row">
+          ${spot ? renderSpotlight(spot, anim) : ""}
+          ${renderSummary(visible, anim)}
+        </section>
+        ${renderToolbar(visible)}
+        ${shown.length ? `<div class="cards">${shown.map(renderCard).join("")}</div>` : renderEmpty()}
+        ${isDefault && list.length > DEFAULT_LIMIT ? `
+          <div class="more">
+            <button class="pill pill-light" data-action="show-all" aria-expanded="${state.showAll}">${state.showAll ? "收起" : `查看全部 ${list.length} 个${icon("chevronDown", 15, "", 2.2)}`}</button>
+          </div>` : ""}
+        ${folded ? `
+          <div class="pref-note">
+            <button data-action="open-prefs">${icon("sliders", 14)}<span>另有 ${folded} 个岗位不符合你的偏好，已收起</span><b>调整</b></button>
+          </div>` : ""}
+      </main>`;
+  }
+
+  // A hand-drawn paper plane on the day's best job. Each stroke draws itself in on the page entrance.
+  const PLANE = `
+    <svg class="spot-art" viewBox="0 0 200 160" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path pathLength="1" style="--d:0" d="M12 150C44 120 80 96 96 110C110 122 94 138 82 126C68 112 90 82 116 64" />
+      <path pathLength="1" style="--d:4" d="M186 30L165 90L153 63L126 51Z" />
+      <path pathLength="1" style="--d:5" d="M186 30L153 63" />
+    </svg>`;
+
+  function renderSpotlight(j, anim) {
+    const s = scoreOf(j).total;
+    const isPushed = state.pushed.has(j.id);
+    return `
+      <article class="spot reveal" style="--i:1" data-action="open-drawer" data-id="${j.id}" role="button" tabindex="0" aria-label="查看分析：${esc(shortName(j))} ${esc(j.title)}">
+        ${PLANE}
+        <div class="ring ${anim ? "anim" : ""}" style="--p:${s}"><div class="ring-num"><b ${countNum(s, anim, 300)}>${s}</b><small>匹配度</small></div></div>
+        <div class="spot-body">
+          <span class="spot-tag">今日最佳</span>
+          <h2 class="spot-title clamp-3">${esc(j.title)}</h2>
+          <div class="spot-meta">${esc(shortName(j))} · ${esc(j.city)} · ${esc(shortSalary(j))}</div>
+          <div class="spot-actions">
+            <a class="pill pill-spot" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer" data-action="noop">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
+            <button class="pill pill-spot-line" data-action="open-feishu" data-id="${j.id}">${icon(isPushed ? "check" : "send", 15, "", 2.4)}${isPushed ? "已推送" : "推送飞书"}</button>
+          </div>
+        </div>
+      </article>`;
+  }
+
+  function renderSummary(visible, anim) {
+    const curated = curatedJobs().length;
+    const direct = visible.filter(j => j.directKind).length;
+    const fresh = visible.filter(j => j.companyDiscovery === "新发现").length;
+    // On the server, what waits for your answer is the companies and X 博主 recommended to you (数据源 page).
+    const pending = API ? state.companySuggestions.length + state.bloggerSuggestions.length : state.prefSuggestions.length;
+    const num = (n, i) => `<b ${countNum(n, anim, 380 + i * 80)}>${n}</b>`;
+    return `
+      <aside class="summary reveal" style="--i:2" aria-label="今日概况">
+        <div class="summary-head"><span>今日概况</span><span class="summary-sync"><i class="live-dot"></i>${esc(SYNC.syncedAgo)}同步</span></div>
+        <div class="summary-list">
+          <button class="sum-row" data-action="open-report" title="打开今天的日报"><span>今日推荐</span>${num(curated, 0)}</button>
+          <button class="sum-row ${state.fSource === "x" ? "is-on" : ""}" data-action="toggle-direct" aria-pressed="${state.fSource === "x"}" title="只看 X 直招"><span>X 直招</span>${num(direct, 1)}</button>
+          <button class="sum-row ${state.fCond === "new" ? "is-on" : ""}" data-action="toggle-new" aria-pressed="${state.fCond === "new"}" title="只看新发现的公司"><span>新发现公司</span>${num(fresh, 2)}</button>
+          <button class="sum-row ${pending ? "is-attn" : ""}" data-action="${API ? "open-sources" : "open-prefs"}" title="${API ? "推荐给你的公司和博主" : "打开设置，看待确认的建议"}"><span>待确认建议</span>${num(pending, 3)}</button>
+        </div>
+      </aside>`;
+  }
+
+  function renderToolbar(visible) {
+    const segs = [
+      ["all", "全部", visible.length],
+      ["pick", "精选", visible.filter(isPick).length],
+      ["bookmarked", "已收藏", state.bookmarked.size]
+    ];
+    if (state.hidden.size) segs.push(["hidden", "已隐藏", state.hidden.size]);
+    const n = filterCount();
+    return `
+      <div class="toolbar reveal" style="--i:3">
+        <div class="seg" data-indicator="seg-board" role="group" aria-label="看哪些岗位">
+          <span class="indicator" aria-hidden="true"></span>
+          ${segs.map(([k, label, count]) => `<button class="${state.seg === k ? "is-on" : ""}" data-action="set-seg" data-val="${k}" aria-pressed="${state.seg === k}">${label}<span>${count}</span></button>`).join("")}
+        </div>
+        <label class="search-mini">${icon("search", 16)}<input class="field" id="job-search" type="text" value="${esc(state.search)}" placeholder="搜索" autocomplete="off" aria-label="搜索岗位" /></label>
+        <div class="filter-wrap">
+          <button class="pill pill-light filter-btn ${n ? "is-active" : ""}" data-action="toggle-filter" aria-expanded="${state.filterOpen}">${icon("sliders", 15)}筛选${n ? `<span class="filter-count">${n}</span>` : ""}</button>
+          ${state.filterOpen ? renderFilterPop() : ""}
+        </div>
+      </div>`;
+  }
+
+  // A dropdown of the 筛选 popover. Each option says how many jobs it would show; empty ones are left out.
+  function filterSelect(key, label, all, options) {
+    const pool = state.jobs.filter(j => matches(j, key));
+    const count = val => pool.filter(j => key === "fCity" ? regionOf(j) === val : key === "fSource" ? sourceKey(j) === val
+      : val === "new" ? j.companyDiscovery === "新发现" : !!j.visa).length;
+    const shown = options.map(([val, text]) => [val, text, count(val)]).filter(([val, , n]) => n || state[key] === val);
+    return `
+      <label class="pop-row">
+        <span class="pop-label">${label}</span>
+        <span class="select-wrap">
+          <select class="field select" data-select="${key}" aria-label="${label}">
+            <option value="">${all} · ${pool.length}</option>
+            ${shown.map(([val, text, n]) => `<option value="${esc(val)}" ${state[key] === val ? "selected" : ""}>${esc(text)} · ${n}</option>`).join("")}
+          </select>
+          ${icon("chevronDown", 15, "select-caret", 2.2)}
+        </span>
+      </label>`;
+  }
+  // The regions your jobs are in, most jobs first.
+  function cityOptions() {
+    const counts = new Map();
+    state.jobs.forEach(j => { const r = regionOf(j); if (r) counts.set(r, (counts.get(r) || 0) + 1); });
+    return [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a)).map(c => [c, c]);
+  }
+  function renderFilterPop() {
+    return `
+      <div class="filter-pop ${state.enter === "pop" ? "is-entering" : ""}" data-action="noop" role="dialog" aria-label="筛选">
+        ${filterSelect("fCity", "地区", "全部地区", cityOptions())}
+        ${filterSelect("fSource", "来源", "全部来源", SOURCE_FILTERS)}
+        ${filterSelect("fCond", "条件", "不限", COND_FILTERS)}
+        <div class="pop-row">
+          <span class="pop-label">排序</span>
+          <div class="seg seg-sm" data-indicator="seg-sort" role="group" aria-label="排序">
+            <span class="indicator" aria-hidden="true"></span>
+            ${[["match", "按匹配度"], ["latest", "按时间"]].map(([k, label]) => `<button class="${state.sortBy === k ? "is-on" : ""}" data-action="set-sort" data-val="${k}" aria-pressed="${state.sortBy === k}">${label}</button>`).join("")}
+          </div>
+        </div>
+        <div class="pop-foot">
+          <button class="link-btn" data-action="reset-filters">清除筛选</button>
+          <button class="pill pill-dark pill-sm" data-action="toggle-filter">完成</button>
+        </div>
+      </div>`;
+  }
+
+  function renderCard(j, i) {
+    const sc = scoreOf(j);
+    const s = sc.total;
+    const isBook = state.bookmarked.has(j.id);
+    const isHid = state.hidden.has(j.id);
+    const isPushed = state.pushed.has(j.id);
+    const pop = state.popId === j.id ? "pop" : "";
+    const ringCls = isPick(j) ? "hi" : s < 78 ? "lo" : "mid";
+    return `
+      <article class="card ${isHid ? "is-muted" : ""}" style="--i:${i}" data-flip="${j.id}" data-action="open-drawer" data-id="${j.id}" role="button" tabindex="0">
+        <div class="ring ring-card ${ringCls}" style="--p:${s}" data-tip="匹配度 ${s}"><div class="ring-num"><b>${s}</b></div></div>
+        <div class="card-main">
+          <div class="card-co"><b>${esc(shortName(j))}</b> · ${esc(j.city)} · ${esc(j.postedAgo)}</div>
+          <h3 class="card-title clamp-2">${esc(j.title)}</h3>
+        </div>
+        ${dimMeters(sc.dims)}
+        <div class="salary">
+          <div class="salary-top"><span class="salary-label">薪资</span><b class="salary-val">${esc(shortSalary(j))}</b></div>
+          ${salaryBar(j)}
+        </div>
+        <div class="card-side">
+          ${verdictDot(j.verdict)}
+          <span class="card-src">${esc(sourceLabel(j))}</span>
+        </div>
+        <div class="card-actions" data-action="noop">
+          <button class="icon-btn ${isBook ? "is-on" : ""}" data-action="toggle-book" data-id="${j.id}" title="${isBook ? "取消收藏" : "收藏"}" aria-label="${isBook ? "取消收藏" : "收藏"}">${icon("star", 16, `${isBook ? "is-filled" : ""} ${pop}`)}</button>
+          <button class="icon-btn" data-action="toggle-hide" data-id="${j.id}" title="${isHid ? "恢复显示" : "不感兴趣"}" aria-label="${isHid ? "恢复显示" : "不感兴趣"}">${icon(isHid ? "rotate" : "eyeOff", 16)}</button>
+          <button class="icon-btn ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${j.id}" title="${isPushed ? "已推送到飞书" : "推送到飞书"}" aria-label="${isPushed ? "已推送到飞书" : "推送到飞书"}">${icon(isPushed ? "check" : "send", 16)}</button>
+        </div>
+      </article>`;
+  }
+
+  function renderEmpty() {
+    const msg = state.seg === "bookmarked" ? "还没有收藏的岗位" : state.seg === "hidden" ? "没有隐藏的岗位" : "没有符合条件的岗位";
+    return `
+      <div class="tile empty">
+        <div class="empty-icon">${icon("search", 22)}</div>
+        <div class="empty-title">${msg}</div>
+        ${isDefaultFilter() ? "" : `<button class="pill pill-dark pill-sm" data-action="reset-filters">清除筛选</button>`}
+      </div>`;
+  }
+
+  /* ---------- Drawer: job detail, daily report, preferences ---------- */
+  function renderDrawer() {
+    const entering = state.enter === "drawer";
+    let label;
+    let key;
+    let body;
+    if (state.drawerJobId) {
+      const job = state.jobs.find(j => j.id === state.drawerJobId);
+      if (!job) return "";
+      label = `${shortName(job)}：${job.title}`;
+      key = `drawer-${job.id}`;
+      body = renderDetail(job, entering);
+    } else if (state.sheet === "report") {
+      label = "今日日报";
+      key = "sheet-report";
+      body = renderReportSheet();
+    } else if (state.sheet === "prefs") {
+      label = "设置";
+      key = "sheet-prefs";
+      body = renderPrefsSheet();
+    } else if (state.sheet === "sources") {
+      label = "数据源";
+      key = "sheet-sources";
+      body = renderSourcesSheet();
+    } else {
+      return "";
+    }
+    return `
+      <div class="scrim ${entering ? "is-entering" : ""}" data-action="close-drawer"></div>
+      <aside class="drawer ${entering ? "is-entering" : ""}" role="dialog" aria-modal="true" aria-label="${esc(label)}">
+        <div class="drawer-scroll" data-scroll="${key}">${body}</div>
+      </aside>`;
+  }
+
+  function renderDetail(job, entering) {
+    const rid = bestResumeId(job);
+    const sc = scoreOf(job, rid);
+    const rw = job.rewritesByResume[rid] || { strategy: "", items: [], gaps: [] };
+    const isBook = state.bookmarked.has(job.id);
+    const isLiked = state.liked.has(job.id);
+    const isHid = state.hidden.has(job.id);
+    const isPushed = state.pushed.has(job.id);
+    const tab = state.detailTab;
+    return `
+      <article class="detail">
+        <header class="d-head">
+          <div class="d-top d-reveal" style="--i:0">
+            <span class="d-mono">${esc(job.companyLogo)}</span>
+            <div class="d-co"><b>${esc(job.company)}</b><span>${esc(job.city)} · ${esc(job.postedAgo)}${job.companyDiscovery === "新发现" ? " · 新发现公司" : ""}</span></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <h2 class="d-title d-reveal" style="--i:1">${esc(job.title)}</h2>
+          <div class="d-score d-reveal" style="--i:2">
+            <div class="ring ${tier(sc.total)}" style="--p:${sc.total}"><div class="ring-num"><b ${countNum(sc.total, entering, 250)}>${sc.total}</b><small>匹配度</small></div></div>
+            <div class="d-score-side">
+              <div class="d-verdict">${verdictChip(job.verdict)}<span>用${esc(resumeShort(resumeById(rid)))}投</span>${job.directKind ? `<span>· X ${esc(job.directKind)}</span>` : ""}</div>
+              <div class="d-actions">
+                <a class="pill pill-dark" href="${esc(job.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
+                <button class="pill pill-light ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${job.id}">${icon(isPushed ? "check" : "send", 15, "", 2.2)}${isPushed ? "已推送" : "推送飞书"}</button>
+                <span class="d-icons">
+                  <button class="icon-btn ${isBook ? "is-on" : ""}" data-action="toggle-book" data-id="${job.id}" aria-pressed="${isBook}" title="${isBook ? "取消收藏" : "收藏"}" aria-label="${isBook ? "取消收藏" : "收藏"}">${icon("star", 18, `${isBook ? "is-filled" : ""} ${state.popId === job.id ? "pop" : ""}`)}</button>
+                  <button class="icon-btn ${isLiked ? "is-on" : ""}" data-action="toggle-like" data-id="${job.id}" aria-pressed="${isLiked}" title="很匹配" aria-label="很匹配">${icon("thumbsUp", 18)}</button>
+                  <button class="icon-btn" data-action="toggle-hide" data-id="${job.id}" title="${isHid ? "恢复显示" : "不感兴趣"}" aria-label="${isHid ? "恢复显示" : "不感兴趣"}">${icon(isHid ? "rotate" : "eyeOff", 18)}</button>
+                </span>
+              </div>
+            </div>
+          </div>
+        </header>
+        <div class="d-tabs d-reveal" style="--i:3">
+          <div class="tab-group" data-indicator="drawer-tabs" role="tablist">
+            <span class="indicator" aria-hidden="true"></span>
+            <button class="${tab === "overview" ? "is-on" : ""}" role="tab" aria-selected="${tab === "overview"}" data-action="detail-tab" data-tab="overview">概览</button>
+            <button class="${tab === "resume" ? "is-on" : ""}" role="tab" aria-selected="${tab === "resume"}" data-action="detail-tab" data-tab="resume">简历改法${rw.items.length ? `<span>${rw.items.length}</span>` : ""}</button>
+          </div>
+        </div>
+        <div class="d-body">${tab === "overview" ? renderOverview(job, sc) : renderRewrites(job, rid, rw)}</div>
+      </article>`;
+  }
+
+  function renderOverview(job, sc) {
+    const note = salaryNote(job);
+    const deep = [
+      ["moves", "公司动态", job.analysis.companyMoves],
+      ["jd", "JD 潜台词", job.analysis.jdSubtext],
+      ["wlb", "WLB 与口碑", job.analysis.wlbCheck],
+      ["interview", "薪资与面试", (note ? `${note}。` : "") + job.analysis.compInterview]
+    ];
+    const { handle, role } = authorParts(job);
+    return `
+      <section class="callout d-reveal" style="--i:4">
+        <span class="callout-label">一句话判断</span>
+        <p>${esc(job.analysis.fitSummary)}</p>
+      </section>
+      <section class="d-reveal" style="--i:5">
+        <h3 class="sec-title">匹配拆解</h3>
+        <div class="dims">
+          ${DIMS.map(([key, label, hint], i) => {
+            const v = sc.dims[key];
+            const weak = v < WEAK_DIM;
+            return `
+              <div class="dim ${weak ? "is-weak" : ""}" title="${esc(hint)}">
+                <span class="dim-name">${label}</span>
+                <span class="dim-track" role="meter" aria-label="${label}" aria-valuenow="${v}" aria-valuemin="0" aria-valuemax="100"><i style="width:${v}%;--i:${i}"></i></span>
+                <span class="dim-val">${v}</span>
+                <span class="dim-flag">${weak ? "偏低" : ""}</span>
+              </div>`;
+          }).join("")}
+        </div>
+      </section>
+      <section class="kv d-reveal" style="--i:6">
+        <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}</div>
+        <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>WLB</span><b>${esc(wlbValue(job))}</b></div>
+        <div><span>级别</span><b>${esc(job.level)}</b></div>
+        <div><span>签证</span><b>${job.visa ? "支持" : "不提供"}</b></div>
+      </section>
+      ${job.directQuote ? `
+        <section class="quote d-reveal" style="--i:7">
+          <p>${esc(job.directQuote)}</p>
+          <div class="quote-by"><span class="d-mono sm">${esc(handle.replace("@", "").slice(0, 1).toUpperCase())}</span><b>${esc(handle)}</b><span>${esc(role)}</span><a href="${esc(job.directUrl)}" target="_blank" rel="noreferrer">X 原帖${icon("arrowUpRight", 13, "", 2.4)}</a></div>
+        </section>` : ""}
+      <section class="d-reveal" style="--i:8">
+        <h3 class="sec-title">深度分析</h3>
+        <div class="acc-list">
+          ${deep.map(([key, label, text]) => {
+            const k = `${job.id}:${key}`;
+            const open = state.openFacts.has(k);
+            return `
+              <div class="acc-row ${open ? "is-open" : ""}">
+                <button class="acc-head" data-action="toggle-fact" data-key="${k}" aria-expanded="${open}"><span>${label}</span>${icon("chevronDown", 16, "", 2.2)}</button>
+                ${open ? `<p class="acc-body">${esc(text)}</p>` : ""}
+              </div>`;
+          }).join("")}
+        </div>
+      </section>
+      <section class="d-reveal" style="--i:9">
+        <button class="ask-btn" data-action="ask-about" data-id="${job.id}">
+          <span class="chat-avatar sm">${icon("compass", 15)}</span>
+          <span class="ask-text"><b>Ask Me</b><span>为什么是这个分数？还能怎么准备？</span></span>
+          ${icon("arrowRight", 16, "", 2.2)}
+        </button>
+      </section>`;
+  }
+
+  function renderRewrites(job, rid, rw) {
+    const top = topResumeId(job);
+    return `
+      <section class="resume-pick d-reveal" style="--i:4">
+        ${state.resumes.map(r => {
+          const s = job.scoresByResume[r.id]?.total;
+          const scored = s != null;
+          return `
+            <button class="resume-opt ${r.id === rid ? "is-on" : ""}" data-action="select-resume" data-id="${job.id}" data-resume="${r.id}" aria-pressed="${r.id === rid}" ${scored ? "" : "disabled"}>
+              <span class="resume-opt-main"><b>${esc(resumeTitle(r))}</b><span>${!scored ? "下次同步后评分" : r.id === top ? "最匹配" : r.lang === "EN" ? "英文" : "中文"}</span></span>
+              <span class="score">${scored ? s : "—"}</span>
+            </button>`;
+        }).join("")}
+      </section>
+      ${rw.strategy ? `<section class="d-reveal" style="--i:5"><h3 class="sec-title">改写策略</h3><p class="strategy">${esc(rw.strategy)}</p></section>` : ""}
+      <section class="d-reveal" style="--i:6">
+        <h3 class="sec-title">逐条改写 · 只改写简历里已有的事实</h3>
+        ${rw.items.length ? `
+          <div class="rewrites">
+            ${rw.items.map(it => `
+              <div class="rewrite">
+                <div class="rewrite-anchor">${icon("fileText", 14)}${esc(it.anchor)}</div>
+                <div class="diff del"><span>改前</span><p>${esc(it.before)}</p></div>
+                <div class="diff add"><span>改后</span><p>${esc(it.after)}</p></div>
+                <p class="rewrite-why">${esc(it.why)}</p>
+              </div>`).join("")}
+          </div>` : `<div class="empty-inline">这份简历不需要为这个岗位大改，或者建议换另一份简历投。</div>`}
+      </section>
+      ${rw.gaps.length ? `
+        <section class="d-reveal" style="--i:7">
+          <h3 class="sec-title">面试前准备</h3>
+          <ul class="checklist">${rw.gaps.map(g => `<li>${esc(g)}</li>`).join("")}</ul>
+        </section>` : ""}`;
+  }
+
+  /* ---------- 日报 ---------- */
+  // The day's report, laid out like the rest of the app.
+  function renderReportPreview() {
+    const curated = curatedJobs();
+    const main = curated.filter(isPick).length;
+    const pending = state.prefSuggestions.length;
+    return `
+      <div class="rp">
+        <header class="rp-head">
+          <div class="rp-date"><b>${TODAY.day}</b><span>${TODAY.month}<br />${TODAY.week}</span></div>
+          <div class="rp-title">
+            <h1>今日推荐</h1>
+            <p>${regionsLine()} · ${curated.length} 个岗位${main ? `，${main} 个精选` : ""}</p>
+          </div>
+        </header>
+        <div class="rp-stats">
+          <div><b>${curated.length}</b><span>推荐岗位</span></div>
+          <div><b>${main}</b><span>精选</span></div>
+          <div><b>${TRACKED_COMPANIES}</b><span>扫描公司</span></div>
+          <div><b>${X_POSTS_SCANNED}</b><span>X 直招帖</span></div>
+        </div>
+        <div class="rp-notes">
+          ${pending ? `<button class="rp-note" data-action="open-prefs">${icon("sliders", 15)}<span>有 ${pending} 条建议等你确认</span>${icon("arrowRight", 14, "", 2.2)}</button>` : ""}
+          ${SYNC.repaired.map(r => `<div class="rp-note ok">${icon("shieldCheck", 15)}<span>${esc(r.source)}：${esc(r.detail)}</span></div>`).join("")}
+        </div>
+        <section class="rp-sec">
+          <h2 class="rp-h2">速览</h2>
+          <div class="rp-rank">
+            ${curated.map((j, k) => {
+              const s = scoreOf(j).total;
+              return `
+                <button class="rp-rank-row" style="--k:${k}" data-action="open-drawer" data-id="${j.id}">
+                  <span class="rp-n">${k + 1}</span>
+                  ${verdictChip(j.verdict)}
+                  <span class="rp-rank-main"><b>${esc(shortName(j))}</b><span>${esc(j.title)}</span></span>
+                  <span class="rp-rank-bar"><i style="width:${s}%"></i></span>
+                  <b class="rp-rank-score">${s}</b>
+                </button>`;
+            }).join("")}
+          </div>
+        </section>
+        ${renderCompanySuggestions()}
+        <section class="rp-sec">
+          <h2 class="rp-h2">逐个岗位</h2>
+          <div class="rp-jobs">${curated.map(renderReportJob).join("")}</div>
+        </section>
+      </div>`;
+  }
+
+  function regionsLine() {
+    const list = myRegions();
+    if (!list.length) return "不限地区";
+    return list.length > 4 ? `${list.slice(0, 4).join(" / ")} 等 ${list.length} 个地区` : list.join(" / ");
+  }
+
+  // 日报「推荐新公司」: companies outside the board's list that are hiring for your directions in your regions.
+  function renderCompanySuggestions() {
+    const list = state.companySuggestions;
+    if (!list.length) return "";
+    return `
+      <section class="rp-sec">
+        <h2 class="rp-h2">推荐新公司 · ${list.length}</h2>
+        <div class="rp-cos">
+          ${list.map(c => `
+            <article class="rp-co">
+              <div class="rp-co-head">
+                <b>${esc(c.name)}</b>
+                ${c.regions.map(r => `<span class="chip">${esc(r)}</span>`).join("")}
+                ${c.companyType ? `<span class="rp-co-type">${esc(c.companyType)}</span>` : ""}
+                <span class="rp-co-badge ${c.verified ? "is-ok" : ""}">${c.verified ? `${icon("check", 12, "", 2.8)}有 ${c.evidence.length} 个相关岗位在招` : "待确认"}</span>
+              </div>
+              ${c.why ? `<p class="rp-co-why">${esc(c.why)}</p>` : ""}
+              ${c.evidence.length ? `<ul class="rp-co-ev">${c.evidence.slice(0, 3).map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title)}${icon("arrowUpRight", 12, "", 2.4)}</a></li>`).join("")}</ul>` : ""}
+              <div class="rp-links">
+                <button class="pill pill-dark pill-sm" data-action="accept-company" data-id="${c.id}">${icon("plus", 14, "", 2.4)}关注</button>
+                <button class="pill pill-ghost pill-sm" data-action="dismiss-company" data-id="${c.id}">不感兴趣</button>
+                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">招聘页${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
+              </div>
+            </article>`).join("")}
+        </div>
+      </section>`;
+  }
+
+  function decideCompany(id, decision) {
+    const c = state.companySuggestions.find(x => String(x.id) === String(id));
+    if (!c) return;
+    const done = () => {
+      state.companySuggestions = state.companySuggestions.filter(x => x !== c);
+      render();
+      toast(decision === "accept" ? `已关注 ${c.name}${c.supported ? "，下一轮就开始读它的岗位" : "，正在找它的招聘页"}` : "不再推荐这家");
+    };
+    if (!API) return done();
+    api("POST", `/api/company-suggestions/${c.id}/${decision}`)
+      .then(() => (decision === "accept" ? refreshFollowing() : null))
+      .then(done)
+      .catch(err => toast(err.message || "没保存上，稍后再试"));
+  }
+
+  function renderReportJob(j) {
+    const rid = bestResumeId(j);
+    const s = scoreOf(j, rid).total;
+    const rw = j.rewritesByResume[rid];
+    const it = rw?.items?.[0];
+    return `
+      <article class="rp-job">
+        <div class="rp-job-head">
+          <div class="ring ring-card ${isPick(j) ? "hi" : s < 78 ? "lo" : "mid"}" style="--p:${s}"><div class="ring-num"><b>${s}</b></div></div>
+          <div class="rp-job-id">
+            <div class="rp-job-meta">${verdictChip(j.verdict)}<span>${esc(shortName(j))} · ${esc(j.city)} · ${esc(sourceLabel(j))}</span></div>
+            <h3>${esc(j.title)}</h3>
+          </div>
+        </div>
+        <div class="rp-facts">
+          <span class="chip">${esc(shortSalary(j))}</span>
+          <span class="chip">WLB ${esc(wlbValue(j))}</span>
+          <span class="chip">用${esc(resumeShort(resumeById(rid)))}</span>
+        </div>
+        <p class="rp-verdict">${esc(j.analysis.fitSummary)}</p>
+        ${rw?.strategy ? `
+          <div class="rp-rewrite">
+            <span class="rp-label">简历改写</span>
+            <p>${esc(rw.strategy)}</p>
+            ${it ? `<div class="diff del"><span>改前</span><p>${esc(it.before)}</p></div><div class="diff add"><span>改后</span><p>${esc(it.after)}</p></div>` : ""}
+          </div>` : ""}
+        <div class="rp-links">
+          <a class="pill pill-dark pill-sm" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 14, "", 2.4)}</a>
+          ${j.directUrl ? `<a class="pill pill-light pill-sm" href="${esc(j.directUrl)}" target="_blank" rel="noreferrer">X 原帖${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
+          <button class="pill pill-ghost pill-sm" data-action="open-drawer" data-id="${j.id}">完整分析</button>
+        </div>
+      </article>`;
+  }
+
+  function renderReportSheet() {
+    return `
+      <div class="sheet">
+        <div class="sheet-top">
+          <header class="sheet-head">
+            <span class="sheet-icon">${icon("fileText", 19, "", 2.2)}</span>
+            <div class="sheet-id"><b>今日日报</b></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
+          </header>
+        </div>
+        <div class="sheet-body">${renderReportPreview()}</div>
+      </div>`;
+  }
+
+  /* ---------- 数据源 ---------- */
+  // Where jobs come from: company careers sites the server reads every 3 hours, sites you log in to with your own
+  // account (the agent reads them in the server's browser at 9:30 and 15:30), and X. Each has a switch. Members see
+  // only the sites they log in to; 官网 and X belong to the whole board.
+  function demoSources() {
+    const days = [...Array(7)].map((_, i) => { const d = new Date(NOW); d.setDate(d.getDate() - 6 + i); return `${d.getMonth() + 1}/${d.getDate()}`; });
+    const words = ["后训练", "Agent", "强化学习"];
+    const idle = { loggedIn: false, risk: null, running: false, phase: null, done: 0, total: 0 };
+    const login = (key, name, home, url, extra) => ({ key, name, kind: "login", enabled: false, maxOpen: 10, places: [], home, login: home, schedule: "每天 9:30、15:30",
+      searches: words.map(w => ({ label: w, url: url(w) })), onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null, state: { ...idle }, ...extra });
+    return [
+      { key: "web", name: "公司官网", kind: "auto", enabled: true, companies: 51, auto: 36, schedule: "每 3 小时", onBoard: 64, week: [6, 9, 4, 12, 7, 10, 8], days, lastRun: { ago: "2 小时前", failed: 0 } },
+      login("boss", "BOSS直聘", "https://www.zhipin.com/web/geek/job", w => `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(w)}&city=101010100`, { pauseSeconds: 45, where: "北京" }),
+      login("maimai", "脉脉", "https://maimai.cn/n/platform/homepage/jobs", w => `https://maimai.cn/web/search_center?type=job&query=${encodeURIComponent(w)}`, { pauseSeconds: 30 }),
+      login("linkedin", "LinkedIn", "https://www.linkedin.com/jobs/", w => `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(w)}`, { pauseSeconds: 20, places: ["香港", "新加坡", "日本", "韩国", "马来西亚", "澳大利亚", "新西兰"] }),
+      { key: "x", name: "X 直招", kind: "soon", enabled: false, schedule: "每天 9:30、15:30", onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null }
+    ];
+  }
+  function sourceSwitch(src) { return src.key === "web" ? "官网" : src.key === "x" ? "X 直招" : src.name; }
+  function quoteWords(list) { return list.map(w => `「${w}」`).join(""); }
+  function sourceSub(src) {
+    const when = src.schedule || "";
+    if (src.key === "x") return src.kind === "soon" ? "团队成员自己发的招聘帖" : `团队成员和招聘专员自己发的招聘帖 · ${when} 各搜一次`;
+    if (src.kind === "auto") return `${src.companies} 家公司，${src.auto} 家${when}自动读一次`;
+    if (!src.enabled) return `用你自己的账号，助手${when} 替你看`;
+    if (src.key === "linkedin") {
+      if (!src.places.length) return "你的地区里没有中国大陆以外的，没有要搜的";
+      return `${src.places.length > 3 ? `${src.places.length} 个地区轮流搜` : src.places.join("、")} · 3 周内发布 · 每天最多看 ${src.maxOpen} 个`;
+    }
+    if (!src.searches.length) return "你的地区里没有中国大陆的，没有要搜的";
+    return `搜${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每天最多看 ${src.maxOpen} 个`;
+  }
+  // BOSS直聘 searches one of your mainland cities each time, in turn.
+  function bossWhere(src) {
+    if (src.key !== "boss" || !src.where) return "";
+    const cities = src.where.split("、");
+    return cities.length > 3 ? ` · ${cities.length} 个城市轮流` : ` · ${src.where}`;
+  }
+  // What the helper searches there, for the 登录 popup's subtitle.
+  function sourceScope(src) {
+    if (src.key === "linkedin") return src.places.length ? `${src.places.length > 3 ? `${src.places.length} 个地区轮流搜` : src.places.join("、")} · 3 周内发布` : "";
+    return src.searches.length ? `搜${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}` : "";
+  }
+  function lastRunText(src) {
+    const r = src.lastRun;
+    if (src.key === "x") return r ? (r.status === "error" ? `上次 ${r.ago} · 没搜成` : `上次 ${r.ago} · 读了 ${r.fetched} 条，${r.jobs} 条是招聘`) : "还没搜过";
+    if (src.kind === "auto") return r ? `上次 ${r.ago}${r.failed ? ` · ${r.failed} 家没读到` : ""}` : "还没读过";
+    if (!r) return "还没看过";
+    const said = {
+      ok: r.note === "没有新岗位" ? "没有新岗位" : `看了 ${r.opened || 0} 个，${r.kept || 0} 个上看板`,
+      nothing: r.note || "没有要看的",
+      login: "要重新登录",
+      verify: "遇到验证，停下了",
+      stopped: "中途停下",
+      error: "出了点问题"
+    }[r.status] || "";
+    return `上次 ${r.ago}${said ? ` · ${said}` : ""}`;
+  }
+  // What a site's row says and offers, from the server's view of it.
+  function sourceState(src) {
+    if (src.kind === "soon") return { chip: ["即将支持", "muted"] };
+    if (src.key === "x" && src.enabled) {
+      return src.state && src.state.running ? { chip: ["正在搜", "accent"] } : { chip: ["每天自动", "ok"], actions: [["xrun", "现在搜一次"]] };
+    }
+    if (src.kind === "auto") return { chip: src.enabled ? ["自动", "ok"] : null };
+    if (!src.enabled) return { chip: null };
+    const st = src.state || {};
+    if (st.running) return { chip: ["正在看", "accent"], running: true, actions: [["stop", "停下"]] };
+    if (st.risk === "verify") return { chip: ["遇到验证", "bad"], actions: [["check", "去处理"], ["clear", "处理好了"]] };
+    if (st.risk === "login" || st.loggedIn === false) return { chip: ["要登录", "warn"], actions: [["login", "去登录"]] };
+    if (st.loggedIn === null) return { chip: ["没确认登录", "warn"], actions: [["login", "去登录"]] };
+    return { chip: ["已登录", "ok"], actions: [["run", "现在看一次"], ["logout", "退出登录"]] };
+  }
+  function renderSourceRow(src, k) {
+    const st = sourceState(src);
+    const on = !!src.enabled;
+    const max = Math.max(1, ...src.week);
+    const showStats = src.kind !== "soon" && (on || src.onBoard > 0);
+    const run = st.running ? src.state : null;
+    return `
+      <article class="src-row ${on ? "is-on" : ""}" style="--k:${k}">
+        <div class="src-main">
+          <div class="src-head">
+            <b>${esc(src.name)}</b>
+            ${st.chip ? `<span class="src-chip ${st.chip[1]}">${st.chip[1] === "accent" ? '<i class="src-pulse" aria-hidden="true"></i>' : ""}${esc(st.chip[0])}</span>` : ""}
+          </div>
+          <p class="src-sub">${esc(sourceSub(src))}</p>
+          ${run ? `
+            <div class="src-run">
+              <span class="src-bar"><i style="width:${Math.round(100 * run.done / Math.max(1, run.total))}%"></i></span>
+              <span>${esc(run.phase)} · ${run.done}/${run.total}</span>
+            </div>` : ""}
+          ${showStats ? `
+            <div class="src-stats">
+              <span class="src-num"><b>${src.onBoard}</b>个在看板</span>
+              <span class="src-spark" role="img" aria-label="近 7 天每天新上看板：${src.week.map((n, i) => `${src.days[i]} ${n} 个`).join("，")}">${src.week.map((n, i) => `<i style="--h:${n ? Math.max(14, Math.round(n / max * 100)) : 0}%" title="${src.days[i]} · ${n} 个"></i>`).join("")}</span>
+              <span class="src-last">${esc(lastRunText(src))}</span>
+            </div>` : ""}
+          ${on && st.actions ? `<div class="src-actions">${st.actions.map(([act, label]) => `<button class="pill ${act === "run" || act === "login" || act === "check" || act === "xrun" ? "pill-light" : "pill-ghost"} pill-sm" data-action="source-${act}" data-key="${src.key}">${act === "stop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>` : ""}
+          ${src.kind === "login" && !on && src.state && src.state.loggedIn === true ? `<div class="src-actions"><button class="pill pill-ghost pill-sm" data-action="source-logout" data-key="${src.key}">退出登录</button></div>` : ""}
+        </div>
+        <button class="src-switch" role="switch" aria-checked="${on}" aria-label="${esc(src.name)}" data-action="source-toggle" data-key="${src.key}" ${src.kind === "soon" ? "disabled" : ""}><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>
+      </article>`;
+  }
+  function renderSourcesSheet() {
+    const list = state.sources;
+    const onBoard = list.reduce((n, x) => n + (x.onBoard || 0), 0);
+    const opened = list.filter(x => x.enabled).length;
+    const week = list.reduce((n, x) => n + x.week.reduce((a, b) => a + b, 0), 0);
+    return `
+      <div class="sheet">
+        <div class="sheet-top">
+          <header class="sheet-head">
+            <span class="sheet-icon">${icon("plug", 19, "", 2.2)}</span>
+            <div class="sheet-id"><b>数据源</b></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
+          </header>
+        </div>
+        <div class="sheet-body">
+          <div class="rp-stats three">
+            <div><b>${onBoard}</b><span>在看板</span></div>
+            <div><b>${opened}<small>/${list.filter(x => x.kind !== "soon").length}</small></b><span>开着的来源</span></div>
+            <div><b>${week}</b><span>近 7 天新上</span></div>
+          </div>
+          <div class="src-list">${list.map(renderSourceRow).join("")}</div>
+          ${renderFollowing()}
+          ${API ? renderCompanySuggestions() : ""}
+          ${API ? renderBloggers() : ""}
+          ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网和 X 直招由管理员统一读，岗位已经在你的看板上。上面这几个网站用你自己的账号，登录加密保存，只用来替你看岗位。</span></p>`}
+        </div>
+      </div>`;
+  }
+
+  // 关注的公司 on the 数据源 page: whether the board found a careers page it can read, and how many jobs are open there.
+  function renderFollowing() {
+    const list = state.following;
+    if (!list.length) return "";
+    return `
+      <section class="set-sec follow-sec">
+        <div class="sec-head"><h3 class="sec-title">关注的公司 · ${list.length}</h3><button class="link-btn" data-action="open-prefs">在设置里改</button></div>
+        <div class="set-group">
+          ${list.map(f => `
+            <div class="follow-row">
+              <i class="fdot is-${esc(f.status)}" aria-hidden="true"></i>
+              <div class="follow-main"><b>${esc(f.name)}</b><span>${esc(f.statusText)}${f.note ? ` · ${esc(f.note)}` : ""}</span></div>
+              ${f.openJobs ? `<span class="follow-n"><b>${f.openJobs}</b>个在招</span>` : ""}
+            </div>`).join("")}
+        </div>
+      </section>`;
+  }
+
+  // X 博主 on the 数据源 page: the ones you follow (and what they recommended lately), then the ones suggested to you.
+  function renderBloggers() {
+    const mine = state.bloggers, sugg = state.bloggerSuggestions;
+    if (!mine.length && !sugg.length) return "";
+    const followers = n => (n == null ? "" : n >= 10000 ? ` · ${+(n / 10000).toFixed(1)} 万粉丝` : ` · ${n} 粉丝`);
+    return `
+      <section class="set-sec follow-sec">
+        <div class="sec-head"><h3 class="sec-title">X 博主${mine.length ? ` · ${mine.length}` : ""}</h3><button class="link-btn" data-action="open-prefs">在设置里改</button></div>
+        <div class="set-group">
+          ${mine.map(b => `
+            <div class="follow-row">
+              <i class="fdot is-reading" aria-hidden="true"></i>
+              <div class="follow-main"><b>@${esc(b.username)}</b><span>${esc(b.name)}${b.description ? ` · ${esc(b.description)}` : ""}</span></div>
+              ${b.jobs ? `<span class="follow-n"><b>${b.jobs}</b>个岗位</span>` : ""}
+            </div>`).join("")}
+          ${sugg.map(b => `
+            <div class="follow-row is-sugg">
+              <i class="fdot is-new" aria-hidden="true"></i>
+              <div class="follow-main"><b>${esc(b.name || b.username)} <em>@${esc(b.username)}${followers(b.followers)}</em></b><span>${esc(b.why || b.description)}${b.sampleUrl ? ` · <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">看一条</a>` : ""}</span></div>
+              <div class="sugg-actions">
+                <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
+                <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>
+              </div>
+            </div>`).join("")}
+        </div>
+      </section>`;
+  }
+  function decideBlogger(id, decision) {
+    const b = state.bloggerSuggestions.find(x => String(x.id) === String(id));
+    if (!b) return;
+    api("POST", `/api/blogger-suggestions/${b.id}/${decision}`).then(() => refreshBloggers()).then(() => {
+      render();
+      toast(decision === "accept" ? `已关注 @${b.username}，下次看 X 时读它的新帖` : "不再推荐这位");
+    }).catch(err => toast(err.message || "没保存上，稍后再试"));
+  }
+
+  // 登录 popup. Asks first; 去登录 shows the site's login page right here, live from the server's browser, and passes
+  // your clicks and typing through. Once you're in, the popup closes and the site switches on. The same view handles a
+  // verification the agent ran into (mode "check").
+  function renderLoginDialog() {
+    const L = state.login;
+    if (!L) return "";
+    const src = state.sources.find(x => x.key === L.key);
+    if (!src) return "";
+    const enter = state.enter === "login" ? "is-entering" : "";
+    const live = state.live && state.live.key === L.key ? state.live : null;
+    const check = L.mode === "check";
+    const title = check ? `处理${src.name}的验证` : `登录${src.name}？`;
+    let body;
+    let foot;
+    if (live) {
+      const waiting = !live.frame && live.status !== "error";
+      body = `
+        <div class="live ${live.frame ? "" : "is-empty"}">
+          ${live.frame ? `<img class="live-img" src="${live.frame}" alt="${esc(src.name)}的页面" draggable="false" />` : ""}
+          ${waiting ? `<div class="live-wait">${icon("rotate", 18, "spin", 2.2)}正在打开${esc(src.name)}…</div>` : ""}
+          ${live.status === "error" ? `<div class="live-wait">${icon("alert", 18, "", 2.2)}${esc(live.message || "页面断开了")}</div>` : ""}
+          <textarea class="live-keys" id="live-keys" aria-label="在${esc(src.name)}的页面里打字" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        </div>
+        <p class="live-tip">${check ? "在上面的页面里把验证做完，然后点「处理好了」。" : "像平时一样登录：可以用手机 App 扫码，也可以点输入框直接打字。登录好会自动关掉。"}</p>`;
+      foot = check
+        ? `<button class="pill pill-light" data-action="login-close">关闭</button><button class="pill pill-dark" data-action="check-done">处理好了</button>`
+        : `<button class="pill pill-light" data-action="login-close">取消</button>${src.loginByCookie === false ? `<button class="pill pill-dark" data-action="login-done">登录好了</button>` : ""}`;
+    } else {
+      body = `<p class="login-text">会在这里打开${esc(src.name)}的登录页，你用自己的账号登录，可以用手机 App 扫码。登录加密保存，只用来替你看岗位，别人用不了。之后助手${esc(src.schedule || "每天")} 各替你搜一次，读完带回来打分。</p>`;
+      foot = `
+        <button class="pill pill-light" data-action="login-close">先不用</button>
+        <button class="pill pill-dark" data-action="login-go">${icon("arrowUpRight", 15, "", 2.4)}去登录</button>`;
+    }
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="login-close">
+        <div class="dialog dialog-login ${live ? "is-live" : ""} ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="login-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("plug", 20, "", 2.2)}</span>
+            <div><h2 id="login-title">${esc(title)}</h2>${!check && sourceScope(src) ? `<p>${esc(sourceScope(src))}</p>` : ""}</div>
+            <button class="icon-btn icon-btn-lg" data-action="login-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          ${body}
+          ${check ? "" : `<p class="login-risk">${icon("alert", 14, "", 2.2)}<span>${esc(src.name)}不允许自动访问，账号有被限制的可能。助手只看不点，每页停 ${src.pauseSeconds || 30} 秒，遇到验证就停下等你处理。</span></p>`}
+          <div class="dialog-foot">${foot}</div>
+        </div>
+      </div>`;
+  }
+
+  /* ---------- 服务器上的浏览器 ---------- */
+  const LIVE_KEYS = new Set(["Enter", "Backspace", "Tab", "Delete", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"]);
+  function openLive(key, mode) {
+    closeLive();
+    const scheme = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${scheme}://${location.host}/api/browser/${encodeURIComponent(key)}/live?mode=${mode}`);
+    const live = { key, mode, ws, frame: null, status: "connecting", message: "" };
+    state.live = live;
+    ws.onmessage = e => {
+      if (state.live !== live) return;
+      let m;
+      try { m = JSON.parse(e.data); } catch (err) { return; }
+      if (m.type === "frame") setFrame(m.data);
+      else if (m.type === "loggedIn") finishLogin(key);
+      else if (m.type === "error") { live.status = "error"; live.message = m.message; render(); }
+    };
+    ws.onclose = () => {
+      if (state.live !== live || live.status === "error") return;
+      live.status = "error";
+      live.message = "和服务器上的浏览器断开了，关掉再打开试试";
+      render();
+    };
+  }
+  function closeLive() {
+    const live = state.live;
+    state.live = null;
+    if (live && live.ws && live.ws.readyState <= 1) live.ws.close();
+  }
+  function liveSend(msg) {
+    if (state.live && state.live.ws.readyState === 1) state.live.ws.send(JSON.stringify(msg));
+  }
+  // Frames replace the picture in place; only the first one renders the popup.
+  function setFrame(data) {
+    const live = state.live;
+    if (!live) return;
+    const first = !live.frame;
+    live.frame = `data:image/jpeg;base64,${data}`;
+    live.status = "live";
+    const img = document.querySelector(".live-img");
+    if (img && !first) img.src = live.frame;
+    else render();
+  }
+  document.addEventListener("click", e => {
+    const img = e.target.closest && e.target.closest(".live-img");
+    if (!img) return;
+    const r = img.getBoundingClientRect();
+    liveSend({ type: "click", x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height });
+    document.getElementById("live-keys")?.focus({ preventScroll: true });
+  });
+  let lastWheel = 0;
+  document.addEventListener("wheel", e => {
+    const box = e.target.closest && e.target.closest(".live");
+    if (!box) return;
+    e.preventDefault();
+    if (Date.now() - lastWheel < 40) return;
+    lastWheel = Date.now();
+    const r = box.getBoundingClientRect();
+    liveSend({ type: "wheel", x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height, dy: e.deltaY * 2 });
+  }, { passive: false });
+  document.addEventListener("keydown", e => {
+    if (!e.target.matches || !e.target.matches(".live-keys") || e.isComposing) return;
+    if (!LIVE_KEYS.has(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    liveSend({ type: "key", key: e.key });
+  }, true);
+  document.addEventListener("input", e => {
+    if (!e.target.matches || !e.target.matches(".live-keys") || e.isComposing) return;
+    const text = e.target.value;
+    e.target.value = "";
+    if (text) liveSend({ type: "text", text });
+  });
+  document.addEventListener("compositionend", e => {
+    if (!e.target.matches || !e.target.matches(".live-keys")) return;
+    e.target.value = "";
+    if (e.data) liveSend({ type: "text", text: e.data });
+  });
+
+  function startLogin(key, mode = "login", direct = false) {
+    const src = state.sources.find(x => x.key === key);
+    if (!src) return;
+    const st = src.state || {};
+    if (mode === "login" && !direct && st.loggedIn === true && !st.risk) {
+      finishLogin(key); // already logged in: no popup, just switch it on
+      return;
+    }
+    state.login = { key, mode };
+    state.enter = "login";
+    if (direct) openLive(key, mode);
+    render();
+  }
+  // Logged in: close the popup, switch the site on, then let the agent take a first look.
+  const finishing = new Set();
+  function finishLogin(key) {
+    const src = state.sources.find(x => x.key === key);
+    if (!src || finishing.has(key)) return;
+    finishing.add(key);
+    if (state.login && state.login.key === key) {
+      closeLive();
+      state.login = null;
+    }
+    const minutes = Math.max(1, Math.round(((src.searches?.length || 3) + (src.maxOpen || 10)) * ((src.pauseSeconds || 30) + 8) / 60));
+    saveSources({ ...state.settings.sources, [sourceSwitch(src)]: true }, `已开启${src.name}，助手先看一轮，大约 ${minutes} 分钟`)
+      .then(() => api("POST", `/api/agent/${key}/run`))
+      .then(() => refreshSources(false))
+      .catch(err => toast(err.message || "没开成，稍后再试"))
+      .finally(() => finishing.delete(key));
+  }
+  function closeLogin() {
+    closeLive();
+    state.login = null;
+    render();
+  }
+  function refreshSources(withJobs) {
+    if (!API) return Promise.resolve();
+    const wasRunning = state.sources.filter(x => x.state && x.state.running).map(x => x.key);
+    return api("GET", "/api/sources").then(list => {
+      if (!Array.isArray(list)) return null;
+      state.sources = list;
+      const finished = wasRunning.some(k => !(list.find(x => x.key === k)?.state?.running));
+      if (withJobs || finished) {
+        return api("GET", "/api/jobs").then(jobs => {
+          if (Array.isArray(jobs)) state.jobs = jobs;
+          relayout();
+        });
+      }
+      renderWhenIdle();
+      return null;
+    }).catch(() => {});
+  }
+  // Saves the source switches; turning a site on is saved before the agent is started, so it sees the site on.
+  function saveSources(next, message) {
+    state.settings.sources = next;
+    if (state.settingsDraft) state.settingsDraft.sources = { ...next };
+    state.sources.forEach(src => { if (src.kind !== "soon") src.enabled = src.kind === "auto" ? next[sourceSwitch(src)] !== false : next[sourceSwitch(src)] === true; });
+    relayout();
+    if (message) toast(message);
+    if (!API) return Promise.resolve();
+    return api("PUT", "/api/preferences", { settings: { sources: next } })
+      .then(() => refreshSources(true))
+      .catch(err => { toast(err.message || "没存到服务器，稍后再试"); throw err; });
+  }
+  // While the agent is looking and the 数据源 page is open, refresh its progress every few seconds.
+  let sourcesPoll = null;
+  function syncSourcesPoll() {
+    const want = API && state.sheet === "sources" && state.sources.some(x => x.state && x.state.running);
+    if (want && !sourcesPoll) sourcesPoll = setInterval(() => refreshSources(false), 3000);
+    if (!want && sourcesPoll) {
+      clearInterval(sourcesPoll);
+      sourcesPoll = null;
+    }
+  }
+
+  /* ---------- 账号 ---------- */
+  const USER = window.DEMO_USER || null;
+  const ADMIN = !API || !USER || !!USER.admin; // the plain demo file can do everything; on the server only admins can
+  const PLATFORM = API && !!USER && !!USER.admin; // the 平台 page needs the server's numbers
+  const SIGNIN = window.DEMO_SIGNIN || { email: false, github: false };
+  // What members may not do: what belongs to the whole board (X, Feishu). The sites they log in to (BOSS直聘, 脉脉,
+  // LinkedIn), the companies they follow and their 推荐新公司 are their own.
+  const MEMBER_BLOCKED = new Set(["open-feishu", "open-feishu-batch", "confirm-feishu", "source-xrun"]);
+  // 设置 → 账号: your 昵称, the ways you sign in (邮箱, GitHub, 密码), 从头定制 and 退出登录. Other accounts are run on
+  // the 平台 page.
+  function renderAccountGroup() {
+    if (!API || !USER) return "";
+    const edit = state.acctEdit;
+    const rows = [setRow("昵称", edit === "nickname" ? `
+      <div class="acct-pw">
+        <input class="field" id="acct-nickname" maxlength="20" autocomplete="nickname" placeholder="助手和管理员会这样称呼你" data-draft value="${esc(state.drafts["acct-nickname"] ?? USER.nickname ?? "")}" />
+        <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
+        <button class="pill pill-dark pill-sm" data-action="acct-nickname-save">保存</button>
+      </div>` : `
+      <span class="acct-name">${esc(USER.nickname || USER.username)}</span><span class="chip">${USER.admin ? "管理员" : "成员"}</span>
+      <span class="acct-acts">
+        <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="nickname">改昵称</button>
+        <button class="pill pill-ghost pill-sm" data-action="acct-logout">退出登录</button>
+      </span>`)];
+    const ways = [];
+    if (SIGNIN.email || USER.email) {
+      const step = state.emailStep;
+      ways.push(setRow("邮箱", edit === "email" ? `
+        <div class="acct-pw">
+          <input class="field" id="bind-email" type="email" autocomplete="email" placeholder="你的邮箱" data-draft value="${draftValue("bind-email")}" />
+          <button class="pill pill-light pill-sm" data-action="bind-email-code" ${step && step.wait ? "disabled" : ""}>${step && step.wait ? `${step.wait} 秒后重发` : step && step.sent ? "重发验证码" : "获取验证码"}</button>
+          ${step && step.sent ? `
+            <input class="field" id="bind-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码" data-draft value="${draftValue("bind-code")}" />
+            <button class="pill pill-dark pill-sm" data-action="bind-email-verify">确认</button>` : ""}
+          <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
+        </div>` : `
+        <span class="acct-name">${USER.email ? esc(USER.email) : `<span class="acct-meta">没绑定，绑定后可以用邮箱验证码登录</span>`}</span>
+        <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "换一个" : "绑定"}</button>` : ""}</span>`));
+    }
+    if (SIGNIN.github || USER.github) {
+      ways.push(setRow("GitHub", `
+        <span class="acct-name">${USER.github ? `${icon("github", 15, "acct-ic")}${esc(USER.github)}` : `<span class="acct-meta">没绑定，绑定后可以用 GitHub 登录</span>`}</span>
+        <span class="acct-acts">${SIGNIN.github && !USER.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">绑定</a>` : ""}</span>`));
+    }
+    ways.push(setRow("密码", edit === "password" ? `
+      <div class="acct-pw">
+        ${USER.hasPassword ? `<input class="field" id="pw-old" type="password" autocomplete="current-password" placeholder="原密码" data-draft value="${draftValue("pw-old")}" />` : ""}
+        <input class="field" id="pw-new" type="password" autocomplete="new-password" placeholder="新密码，至少 8 位" data-draft value="${draftValue("pw-new")}" />
+        <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
+        <button class="pill pill-dark pill-sm" data-action="acct-password-save">保存</button>
+      </div>` : `
+      <span class="acct-meta">${USER.hasPassword ? `可以用账号 ${esc(USER.username)} 和密码登录` : "还没设密码，设了以后也能用账号密码登录"}</span>
+      <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="acct-edit" data-val="password">${USER.hasPassword ? "修改密码" : "设置密码"}</button></span>`));
+    rows.push(...ways);
+    if (CHAT_APP) {
+      rows.push(setRow("从头定制", `
+        <span class="acct-meta">和助手聊几分钟，重新定一遍偏好</span>
+        <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="redo-interview">开始</button></span>`));
+    }
+    return setGroup("账号", rows);
+  }
+
+  // 设置 → 意见与建议: write to the admins, and read their replies. Ask Me passes on what you tell it about the
+  // platform too; those show here as well.
+  function renderFeedbackGroup() {
+    if (!API || !USER) return "";
+    const list = state.myFeedback || [];
+    const status = f => f.reply ? "管理员回复了" : f.status === "done" ? "处理好了" : f.status === "read" ? "管理员看过了" : "已送到";
+    const items = list.slice(0, 6).map(f => `
+      <div class="fb-item">
+        <p class="fb-text">${esc(f.text)}</p>
+        <div class="fb-meta"><span>${esc(f.ago)}${f.source === "askme" ? " · 在 Ask Me 里说的" : ""}</span><span class="fb-status ${f.reply ? "is-replied" : ""}">${status(f)}</span></div>
+        ${f.reply ? `<div class="fb-reply ${f.replySeen ? "" : "is-new"}"><b>管理员</b><p>${esc(f.reply)}</p></div>` : ""}
+      </div>`).join("");
+    const rows = [`
+      <div class="fb-compose">
+        <textarea class="field" id="fb-text" rows="3" maxlength="2000" placeholder="哪里不好用、想要什么功能，直接写。管理员会看到，回复会出现在这里。" data-draft>${draftValue("fb-text")}</textarea>
+        <div class="fb-send"><span>也可以直接告诉 Ask Me，它会转给管理员</span><button class="pill pill-dark pill-sm" data-action="feedback-send">${icon("send", 14, "", 2.2)}发送</button></div>
+      </div>`];
+    if (items) rows.push(`<div class="fb-list">${items}</div>`);
+    return setGroup("意见与建议", rows);
+  }
+  function loadMyFeedback() {
+    if (!API || !USER) return;
+    api("GET", "/api/feedback").then(list => {
+      if (!Array.isArray(list)) return;
+      state.myFeedback = list;
+      if (USER.feedbackReplies) USER.feedbackReplies = 0; // read now: the dot on 设置 goes
+      if (state.sheet === "prefs") render();
+    }).catch(() => {});
+  }
+  function sendFeedback() {
+    const text = (state.drafts["fb-text"] || "").trim();
+    if (text.length < 2) {
+      toast("多写几个字吧");
+      return;
+    }
+    api("POST", "/api/feedback", { text, context: "设置" }).then(item => {
+      state.drafts["fb-text"] = "";
+      state.myFeedback = [item, ...(state.myFeedback || [])];
+      render();
+      toast("已送到管理员那里，回复会出现在这里");
+    }).catch(err => toast(err.message || "没送出去，稍后再试"));
+  }
+  // Binding an email: a code to the address, then the code back.
+  let emailTimer = null;
+  function bindEmailCode() {
+    const email = (state.drafts["bind-email"] || "").trim();
+    if (!email) {
+      toast("先填邮箱");
+      return;
+    }
+    api("POST", "/api/me/email/code", { email }).then(res => {
+      state.emailStep = { email, sent: true, wait: res.resendIn || 60 };
+      render();
+      clearInterval(emailTimer);
+      emailTimer = setInterval(() => {
+        const st = state.emailStep;
+        if (!st || !st.wait) {
+          clearInterval(emailTimer);
+          return;
+        }
+        st.wait -= 1;
+        const btn = document.querySelector('[data-action="bind-email-code"]');
+        if (btn) {
+          btn.textContent = st.wait ? `${st.wait} 秒后重发` : "重发验证码";
+          btn.disabled = !!st.wait;
+        }
+      }, 1000);
+      toast("验证码发到邮箱了，10 分钟内有效");
+    }).catch(err => {
+      const wait = /^(\d+) 秒后可以再发/.exec(err.message || "");
+      if (wait) { // one went out less than a minute ago: it still works
+        state.emailStep = { email, sent: true, wait: 0 };
+        render();
+        toast(`刚发过验证码，用邮箱里那个就行；${wait[1]} 秒后可以再发`);
+        return;
+      }
+      toast(err.message);
+    });
+  }
+  function bindEmailVerify() {
+    const st = state.emailStep;
+    const code = (state.drafts["bind-code"] || "").trim();
+    if (!st || !code) {
+      toast("填上邮箱里的验证码");
+      return;
+    }
+    api("POST", "/api/me/email/verify", { email: st.email, code }).then(res => {
+      USER.email = res.email;
+      state.acctEdit = null;
+      state.emailStep = null;
+      state.drafts["bind-code"] = "";
+      render();
+      toast("邮箱绑好了，以后也能用它登录");
+    }).catch(err => toast(err.message));
+  }
+
+  /* ---------- 平台 (admins) ---------- */
+  // The admins' own page: what the platform spent and did today and over 14 days, the accounts, 意见与建议 to answer,
+  // and the logs of every run and every sign-in, upload and push. Numbers come from /api/admin/overview.
+  const PLAT_SERIES = [["spend", "花费", "spendByDay"], ["jobs", "新岗位", "newJobsByDay"], ["asks", "Ask Me", "asksByDay"]];
+  const RUN_STATUS = { ok: ["正常", "ok"], nothing: ["没有新的", "muted"], warn: ["有几家没读到", "warn"], error: ["出错", "bad"],
+    login: ["要登录", "warn"], verify: ["遇到验证", "bad"], stopped: ["中途停下", "muted"] };
+  function yuan(n) { return `¥${n >= 100 ? Math.round(n) : n.toFixed(2)}`; }
+  function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
+  function loadPlatform() {
+    if (!PLATFORM) return Promise.resolve();
+    return api("GET", "/api/admin/overview").then(data => {
+      if (!data) return;
+      const fresh = !state.platform;
+      state.platform = data;
+      USER.pendingAccounts = data.accountsCount.pending;
+      if (state.view === "platform") {
+        if (fresh) state.animPage = !reducedMotion;
+        renderWhenIdle();
+      }
+      if (data.newFeedback) {
+        api("POST", "/api/admin/feedback/seen").then(() => { USER.newFeedback = 0; }).catch(() => {});
+      }
+    }).catch(err => toast(err.message || "没读到平台的数据"));
+  }
+  function openPlatform(on) {
+    state.view = on ? "platform" : "board";
+    state.drawerJobId = null;
+    state.sheet = null;
+    state.filterOpen = false;
+    state.animPage = !reducedMotion;
+    try { history.replaceState(null, "", on ? "#platform" : location.pathname); } catch (e) { /* file:// */ }
+    render();
+    window.scrollTo(0, 0);
+    if (on) loadPlatform();
+  }
+
+  function kpi(label, value, note, i) {
+    return `<div class="kpi reveal" style="--i:${i}"><span>${label}</span><b>${value}</b><em>${note}</em></div>`;
+  }
+  // Columns for one day series: one hue, thin bars from a shared baseline, the peak and today labelled.
+  function dayColumns(values, days, fmt) {
+    const max = Math.max(...values, 0);
+    const peak = values.indexOf(max);
+    const last = values.length - 1;
+    const label = (v, i) => (i === last || (i === peak && max > 0)) ? `<em>${esc(fmt(v))}</em>` : "";
+    return `
+      <div class="cols" role="img" aria-label="${esc(values.map((v, i) => `${days[i]} ${fmt(v)}`).join("，"))}">
+        ${values.map((v, i) => `
+          <div class="col ${i === last ? "is-today" : ""}" tabindex="0" data-tip="${esc(days[i])} · ${esc(fmt(v))}">
+            ${label(v, i)}<i style="--h:${max ? Math.max(v ? 4 : 0, Math.round((v / max) * 100)) : 0}%"></i>
+          </div>`).join("")}
+      </div>
+      <div class="cols-axis"><span>${esc(days[0])}</span><span>${esc(days[Math.floor(last / 2)])}</span><span>今天</span></div>`;
+  }
+  function renderPlatform() {
+    const d = state.platform;
+    if (!d) {
+      return `
+        <main class="page plat">
+          <header class="hello"><h1 class="hello-title">平台</h1></header>
+          <div class="tile empty"><div class="empty-icon">${icon("rotate", 22, "spin", 2.2)}</div><div class="empty-title">正在读平台的数据…</div></div>
+        </main>`;
+    }
+    const anim = state.animPage;
+    const series = PLAT_SERIES.find(x => x[0] === state.platformTab) || PLAT_SERIES[0];
+    const fmt = series[0] === "spend" ? yuan : v => fmtNum(v);
+    const spend14 = d.spendByDay.reduce((a, b) => a + b, 0);
+    const maxPurpose = Math.max(0.01, ...d.spendByPurpose.map(x => x.cny));
+    const t = d.today;
+    const ac = d.accountsCount;
+    const newFb = d.feedback.filter(f => f.status === "new").length;
+    return `
+      <main class="page plat ${anim ? "anim-page" : ""}">
+        <header class="hello plat-hello reveal" style="--i:0">
+          <h1 class="hello-title">平台</h1>
+          <p class="plat-sub">${NOW.getMonth() + 1} 月 ${NOW.getDate()} 日 · 公司官网每 3 小时读一次，X 和招聘网站每天 9:30、15:30 各看一次</p>
+        </header>
+        <section class="kpis">
+          ${kpi("今日花费", yuan(t.spend), `本月 ${yuan(d.month.spend)}${t.failedCalls ? ` · ${t.failedCalls} 次调用失败` : ""}`, 1)}
+          ${kpi("今日活跃", `${t.activeAccounts}<small>人</small>`, `共 ${ac.active} 个账号${ac.pending ? ` · <a href="#plat-accounts" class="kpi-link">${ac.pending} 个等你通过</a>` : ""}`, 2)}
+          ${kpi("Ask Me", `${fmtNum(t.asks)}<small>条</small>`, "今天收到的消息", 3)}
+          ${kpi("新岗位", fmtNum(t.newJobs), `在库 ${fmtNum(d.openJobs)} 个 · 今天打分 ${fmtNum(t.scored)} 个`, 4)}
+        </section>
+        <section class="plat-grid reveal" style="--i:5">
+          <article class="plat-card">
+            <div class="plat-card-head">
+              <h2>近 14 天</h2>
+              <div class="seg seg-sm" data-indicator="seg-plat" role="group" aria-label="看哪一项">
+                <span class="indicator" aria-hidden="true"></span>
+                ${PLAT_SERIES.map(([k, label]) => `<button class="${series[0] === k ? "is-on" : ""}" data-action="plat-tab" data-val="${k}" aria-pressed="${series[0] === k}">${label}</button>`).join("")}
+              </div>
+            </div>
+            ${dayColumns(d[series[2]], d.days, fmt)}
+          </article>
+          <article class="plat-card">
+            <div class="plat-card-head"><h2>钱花在哪</h2><span class="plat-note">近 14 天 · ${yuan(spend14)}</span></div>
+            ${d.spendByPurpose.length ? `<div class="meters-list">${d.spendByPurpose.map(x => `
+              <div class="mrow" tabindex="0" data-tip="${esc(x.label)} · ${yuan(x.cny)}">
+                <span class="mrow-name">${esc(x.label)}</span>
+                <span class="mrow-bar"><i style="--w:${Math.max(2, Math.round((x.cny / maxPurpose) * 100))}%"></i></span>
+                <b>${yuan(x.cny)}</b>
+              </div>`).join("")}</div>` : `<p class="plat-empty">近 14 天还没有花钱</p>`}
+          </article>
+        </section>
+        ${renderPlatFeedback(d, newFb)}
+        ${renderPlatAccounts(d)}
+        <section class="plat-grid plat-logs">
+          <article class="plat-card">
+            <div class="plat-card-head"><h2>采集流水</h2><span class="plat-note">最近 ${d.runs.length} 次</span></div>
+            ${d.runs.length ? `<div class="log-list">${d.runs.map(r => {
+              const [word, tone] = RUN_STATUS[r.status] || RUN_STATUS.ok;
+              return `
+                <div class="log-row">
+                  <div class="log-main"><b>${esc(r.label)}</b><span>${esc(r.detail)}</span></div>
+                  <div class="log-side"><span class="src-chip ${tone}">${word}</span><em>${esc(r.ago)}${r.minutes ? ` · ${r.minutes} 分钟` : ""}</em></div>
+                </div>`;
+            }).join("")}</div>` : `<p class="plat-empty">还没有跑过</p>`}
+          </article>
+          <article class="plat-card">
+            <div class="plat-card-head"><h2>平台流水</h2><span class="plat-note">登录、上传、推送和改动</span></div>
+            ${d.events.length ? `<div class="log-list">${d.events.map(e => `
+              <div class="log-row">
+                <div class="log-main"><b>${esc(e.who)} ${esc(e.what)}${e.times ? ` <small>× ${e.times}</small>` : ""}</b>${e.detail ? `<span>${esc(e.detail)}</span>` : ""}</div>
+                <div class="log-side"><em>${esc(e.ago)}</em></div>
+              </div>`).join("")}</div>` : `<p class="plat-empty">还没有记录</p>`}
+          </article>
+        </section>
+        ${d.siteWishes.length ? `
+          <section class="plat-sec">
+            <div class="sec-head"><h3 class="sec-title">大家想要的招聘网站</h3><span class="plat-note">Ask Me 聊天时记下的，还没接进来</span></div>
+            <div class="set-group">${d.siteWishes.map(w => `
+              <div class="wish-row"><b>${esc(w.site)}</b><span class="chip">${w.people} 人</span><p>${esc(w.note)}</p><em>${esc(w.ago)}</em></div>`).join("")}</div>
+          </section>` : ""}
+      </main>`;
+  }
+  function renderPlatFeedback(d, newFb) {
+    const list = d.feedback;
+    return `
+      <section class="plat-sec" id="plat-feedback">
+        <div class="sec-head"><h3 class="sec-title">意见与建议 · ${list.length}</h3>${newFb ? `<span class="plat-note is-accent">${newFb} 条新的</span>` : `<span class="plat-note">成员在设置里写的，和对 Ask Me 说的</span>`}</div>
+        ${list.length ? `<div class="set-group">${list.map(f => `
+          <div class="fbx ${f.status === "new" ? "is-new" : ""} ${f.status === "done" ? "is-done" : ""}">
+            <div class="fbx-top"><b>${esc(f.user)}</b><span>${esc(f.ago)} · ${f.source === "askme" ? "对 Ask Me 说的" : "在设置里写的"}</span>${f.status === "done" ? `<span class="src-chip ok">处理好了</span>` : f.status === "new" ? `<span class="src-chip accent">新的</span>` : ""}</div>
+            <p class="fbx-text">${esc(f.text)}</p>
+            ${f.reply ? `<div class="fb-reply"><b>回复</b><p>${esc(f.reply)}</p></div>` : ""}
+            ${state.replyId === f.id ? `
+              <div class="fb-compose">
+                <textarea class="field" id="reply-${f.id}" rows="2" maxlength="2000" placeholder="写给 ${esc(f.user)}，对方会在设置里看到" data-draft>${draftValue(`reply-${f.id}`)}</textarea>
+                <div class="fb-send"><span></span><button class="pill pill-ghost pill-sm" data-action="plat-reply" data-id="">取消</button><button class="pill pill-dark pill-sm" data-action="plat-reply-send" data-id="${f.id}">${icon("send", 14, "", 2.2)}回复</button></div>
+              </div>` : `
+              <div class="fbx-acts">
+                <button class="pill pill-light pill-sm" data-action="plat-reply" data-id="${f.id}">${f.reply ? "再回复" : "回复"}</button>
+                <button class="pill pill-ghost pill-sm" data-action="plat-done" data-id="${f.id}" data-val="${f.status === "done" ? "read" : "done"}">${f.status === "done" ? "重新打开" : "处理好了"}</button>
+              </div>`}
+          </div>`).join("")}</div>` : `<div class="set-group"><p class="plat-empty">还没有人提意见</p></div>`}
+      </section>`;
+  }
+  function renderPlatAccounts(d) {
+    return `
+      <section class="plat-sec" id="plat-accounts">
+        <div class="sec-head"><h3 class="sec-title">账号 · ${d.accounts.length}</h3><span class="plat-note">花费和 Ask Me 是近 14 天的</span></div>
+        <div class="acct-table">
+          <div class="acct-tr acct-th" aria-hidden="true"><span>账号</span><span>登录方式</span><span>在看板</span><span>花费</span><span>Ask Me</span><span>最近</span><span></span></div>
+          ${d.accounts.map(a => `
+            <div class="acct-tr ${a.pending ? "is-pending" : ""}">
+              <span class="acct-who"><b>${esc(a.nickname || a.username)}</b><em>${esc(a.username)}</em>${a.pending ? `<span class="src-chip warn">等你通过</span>` : a.admin ? `<span class="chip">管理员</span>` : ""}${a.self ? `<span class="chip">你</span>` : ""}</span>
+              <span class="acct-ways" data-label="登录方式">${esc(a.ways.join("、") || "—")}</span>
+              <span class="acct-num" data-label="在看板">${fmtNum(a.onBoard)}</span>
+              <span class="acct-num" data-label="花费">${yuan(a.spend)}</span>
+              <span class="acct-num" data-label="Ask Me">${fmtNum(a.asks)}</span>
+              <span class="acct-when" data-label="最近">${a.pending ? `${esc(a.createdAgo)}创建` : a.lastLoginAgo ? `${esc(a.lastLoginAgo)}登录` : "还没登录过"}</span>
+              <span class="acct-acts">${a.self ? "" : `
+                ${a.pending ? `<button class="pill pill-dark pill-sm" data-action="acct-approve" data-id="${a.id}">通过</button>`
+                  : `<button class="pill pill-light pill-sm" data-action="acct-role" data-id="${a.id}" data-val="${a.admin ? "0" : "1"}">${a.admin ? "改回成员" : "设为管理员"}</button>`}
+                <button class="pill pill-ghost pill-sm" data-action="acct-remove" data-id="${a.id}">${state.removeId === a.id ? "确定移除" : "移除"}</button>`}</span>
+            </div>`).join("")}
+        </div>
+      </section>`;
+  }
+
+  /* ---------- 问询和 Ask Me ---------- */
+  // On the server a new account first goes through the interview: a full-screen, six-step conversation that sets up
+  // its preferences. After that the board is the home page, and Ask Me (the bubble) talks to the agent, which can
+  // change anything the board shows, as a card you confirm.
+  const PROFILE = window.DEMO_PROFILE || { summary: "", keywords: [], concerns: [], onboarded: true };
+  const CHAT_APP = API && !!USER;
+  const ACCEPT_FILES = ".pdf,.docx,.md,.markdown,.txt,.png,.jpg,.jpeg";
+  const FILE_TYPES = ["pdf", "docx", "doc", "md", "markdown", "txt", "png", "jpg", "jpeg"]; // .doc gets the server's 另存为 hint
+  const MAX_FILE_MB = 10;
+
+  // One file picker for the whole page, outside the re-rendered markup, so a reply arriving while it is open can't
+  // swallow the files you picked.
+  const filePick = CHAT_APP ? document.createElement("input") : null;
+  if (filePick) {
+    Object.assign(filePick, { type: "file", accept: ACCEPT_FILES, multiple: true, hidden: true });
+    filePick.addEventListener("change", () => {
+      const list = [...filePick.files];
+      filePick.value = "";
+      if (list.length) uploadFiles(list);
+    });
+    document.body.appendChild(filePick);
+  }
+
+  function initialView() {
+    return CHAT_APP && !PROFILE.onboarded ? "interview" : "board";
+  }
+  function openQuestion(msgs) {
+    let lastUser = -1;
+    msgs.forEach((m, i) => { if (m.role === "user") lastUser = i; });
+    for (let i = msgs.length - 1; i > lastUser; i -= 1) if (msgs[i].role === "agent" && (msgs[i].choices || msgs[i].upload)) return msgs[i];
+    return null;
+  }
+  function homePrompts() {
+    const top = curatedJobs()[0] || visibleJobs().sort(byScore)[0];
+    return [
+      top ? `为什么 ${shortName(top)} 是 ${scoreOf(top).total} 分？` : "",
+      "帮我看看偏好要不要调",
+      "我的简历还能怎么改？",
+      "以后别推 0–20 人的团队"
+    ].filter(Boolean);
+  }
+  // 14:05 today, otherwise 12月17日.
+  function whenShort(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    if (d.toDateString() === new Date().toDateString()) return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    return `${d.getMonth() + 1}月${d.getDate()}日`;
+  }
+
+  // While your jobs are being scored (after the interview, or with a new resume): a slim line above the board.
+  function renderScoring() {
+    const s = state.scoring;
+    if (!s || !s.running) return "";
+    const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
+    return `
+      <div class="scoring" role="status">
+        <div class="scoring-inner">
+          <span>${icon("rotate", 14, "spin", 2.2)}正在按你的偏好给岗位打分</span>
+          <em>${s.done}${s.total ? ` / ${s.total}` : ""}</em>
+          <i style="--p:${pct}%"></i>
+        </div>
+      </div>`;
+  }
+
+  function renderInterview() {
+    const msgs = state.conv ? state.conv.messages : [];
+    const q = [...msgs].reverse().find(m => m.step);
+    const step = q ? q.step : 1;
+    const total = q ? q.total : 6;
+    const drafted = msgs.some(m => m.draft);
+    const pct = drafted ? 100 : Math.round(((step - 1) / total) * 100);
+    return `
+      <div class="iv" data-drop>
+        <header class="iv-head">
+          <div class="iv-head-inner">
+            <div class="iv-title">
+              <b>定制你的求职偏好</b>
+              <span>${drafted ? "最后确认一下" : `第 ${step} / ${total} 步${q && q.stepTitle ? ` · ${esc(q.stepTitle)}` : ""}`}</span>
+            </div>
+            ${PROFILE.onboarded
+              ? `<button class="link-btn" data-action="go-board">先不改了</button>`
+              : `<button class="link-btn" data-action="acct-logout">退出登录</button>`}
+          </div>
+          <div class="iv-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+        </header>
+        <div class="iv-log" id="main-log" data-scroll="main-log">
+          <div class="iv-log-inner">${msgs.length ? renderLog(state.conv) : `<div class="typing" aria-label="正在准备"><i></i><i></i><i></i></div>`}</div>
+        </div>
+        ${renderComposer("interview")}
+      </div>`;
+  }
+
+  // An agent reply as text: escaped, **bold** kept, and job-12 turned into the job it names.
+  function formatText(text) {
+    return esc(text)
+      .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
+      .replace(/job-(\d+)/g, ref => {
+        const j = state.jobs.find(x => x.id === ref);
+        return j ? `<button class="msg-job" data-action="open-drawer" data-id="${ref}">${esc(shortName(j))} · ${esc(j.title)}</button>` : ref;
+      });
+  }
+
+  function renderLog(conv) {
+    const msgs = conv ? conv.messages : [];
+    const open = openQuestion(msgs);
+    const lastDraft = [...msgs].reverse().find(m => m.draft);
+    const replying = !!(conv && state.reply && state.reply.convId === conv.id);
+    return msgs.map(m => renderServerMsg(m, m === open, m === lastDraft)).join("") + (replying ? renderReply() : "");
+  }
+
+  function renderServerMsg(m, open, lastDraft) {
+    if (m.role === "user") {
+      return `
+        <div class="msg user">
+          ${m.text ? `<div class="msg-bubble">${esc(m.text)}</div>` : ""}
+          ${m.files && m.files.length ? `<div class="msg-files">${m.files.map(f => `<span class="file-chip is-ready">${icon("fileText", 13)}${esc(f.name)}</span>`).join("")}</div>` : ""}
+        </div>`;
+    }
+    const wide = m.proposal || m.draft || (m.jobRefs && m.jobRefs.length);
+    return `
+      <div class="msg agent ${wide ? "is-wide" : ""} ${m.error ? "is-error" : ""}">
+        ${m.text ? `<div class="msg-bubble">${formatText(m.text)}</div>` : ""}
+        ${open && m.choices && m.choices.length ? `
+          <div class="choices">${m.choices.map(c => `<button class="choice ${state.picks.has(c) ? "is-on" : ""}" data-action="pick-choice" data-val="${esc(c)}" aria-pressed="${state.picks.has(c)}">${state.picks.has(c) ? icon("check", 13, "", 2.8) : ""}${esc(c)}</button>`).join("")}</div>` : ""}
+        ${open && m.upload ? `<button class="pill pill-light pill-sm msg-upload" data-action="attach">${icon("paperclip", 14)}传简历</button>` : ""}
+        ${m.proposal ? renderServerProposal(m) : ""}
+        ${m.draft ? renderDraft(m, lastDraft) : ""}
+        ${m.feedback ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已转给管理员，回复会出现在设置里</div>` : ""}
+        ${m.wish && m.wish.sites ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已记下：${esc(m.wish.sites.join("、"))}</div>` : ""}
+      </div>`;
+  }
+
+  function renderReply() {
+    const r = state.reply;
+    if (!r.text) {
+      return r.status
+        ? `<div class="msg agent"><div class="msg-status">${icon("rotate", 13, "spin", 2.2)}${esc(r.status)}</div></div>`
+        : `<div class="typing" aria-label="正在回答"><i></i><i></i><i></i></div>`;
+    }
+    return `<div class="msg agent"><div class="msg-bubble" id="reply-text"><span class="reply-t">${esc(r.text)}</span><span class="caret" aria-hidden="true"></span></div></div>`;
+  }
+
+  function renderServerProposal(m) {
+    const p = m.proposal;
+    const done = p.status === "applied"
+      ? `<span class="prop-status">${icon("check", 14, "", 2.6)}已记住</span>`
+      : p.status === "dismissed" ? `<span class="prop-status is-off">没有改</span>` : "";
+    const rows = (p.changes || []).map(([label, from, to]) => `
+      <div class="prop-row">
+        <span class="prop-key">${esc(label)}</span>
+        ${from ? `<s>${esc(from)}</s>${icon("arrowRight", 12, "", 2.4)}` : `<span class="prop-plus">+</span>`}
+        <b>${esc(to)}</b>
+      </div>`).join("");
+    return `
+      <div class="prop ${p.status ? "is-done" : ""}">
+        <div class="prop-head">${icon("sliders", 14)}<span>看板</span>${p.status ? "" : `<span class="prop-tag">待确认</span>`}</div>
+        <div class="prop-title">${esc(p.title)}</div>
+        <div class="prop-rows">${rows}</div>
+        <div class="prop-check">${icon("shieldCheck", 14)}<span>${esc(p.check || "")}</span></div>
+        <div class="prop-actions">${done || `
+          <button class="pill pill-ghost pill-sm" data-action="proposal-dismiss" data-id="${m.id}">算了</button>
+          <button class="pill pill-dark pill-sm" data-action="proposal-apply" data-id="${m.id}">${icon("check", 14, "", 2.6)}记住</button>`}
+        </div>
+      </div>`;
+  }
+
+  function renderDraft(m, isLast) {
+    const d = m.draft;
+    const weights = obj => Object.entries(obj || {}).map(([w, list]) => `<span class="draft-w"><em>${esc(w)}</em>${list.map(esc).join("、")}</span>`).join("");
+    const floor = d.salaryText ? (d.salaryText === "不限" ? "薪资不限" : `${d.salaryText}起`) : d.salaryFloor ? `年薪 ${d.salaryFloor} 万起` : "薪资不限";
+    const applied = d.status === "applied";
+    const row = (label, html) => html ? `<div class="draft-row"><span class="draft-key">${label}</span><div class="draft-val">${html}</div></div>` : "";
+    return `
+      <div class="draft ${applied ? "is-done" : ""}">
+        <div class="draft-head">${icon("compass", 15)}<span>你的求职偏好</span></div>
+        ${d.summary ? `<p class="draft-sum">${esc(d.summary)}</p>` : ""}
+        <div class="draft-rows">
+          ${row("方向", weights(d.directions))}
+          ${row("地区", esc((d.cities || []).join("、") || "都不限"))}
+          ${row("签证", d.needVisa ? esc(d.visaText || "要能办工作签证") : "")}
+          ${row("公司类型", weights(d.companyTypes))}
+          ${row("关注", (d.companies || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
+          ${row("推荐公司", (d.recommended || []).map(k => {
+            const on = !state.draftDropped.has(k);
+            return isLast && !applied
+              ? `<button class="tchip pick-chip ${on ? "is-on" : ""}" data-action="toggle-draft-pick" data-val="${esc(k)}" aria-pressed="${on}">${on ? icon("check", 12, "", 2.8) : ""}${esc(k)}</button>`
+              : `<span class="chip">${esc(k)}</span>`;
+          }).join("") + (isLast && !applied && (d.recommended || []).length ? `<span class="draft-note">点掉不想看的，留下的会一起关注</span>` : ""))}
+          ${row("底线", `${floor} · WLB ${esc(d.wlbMin)} · 0–20 人团队${esc(d.smallTeams)}`)}
+          ${row("不看", (d.blocked || []).map(esc).join("、"))}
+          ${row("降权", (d.penalty || []).map(esc).join("、"))}
+          ${row("关键词", (d.keywords || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
+          ${row("在意的", (d.concerns || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
+        </div>
+        <div class="draft-actions">
+          ${applied ? `<span class="prop-status">${icon("check", 14, "", 2.6)}已生效</span>`
+            : isLast ? `<span class="draft-hint">想改哪里，直接告诉我</span><button class="pill pill-dark" data-action="confirm-draft">${icon("check", 15, "", 2.6)}就这样，开始找</button>`
+            : `<span class="draft-hint">已经按你说的改了，看下面那份</span>`}
+        </div>
+      </div>`;
+  }
+
+  function fileChip(f, i) {
+    const kinds = Object.entries(f.maskedKinds || {}).map(([k, n]) => `${k} ${n} 处`).join("、");
+    const note = f.status === "reading" ? `${icon("rotate", 12, "spin", 2.2)}打码中`
+      : f.masked ? `${icon("shieldCheck", 12)}已打码 ${f.masked} 处` : "已读好";
+    return `<span class="file-chip is-${f.status}" ${kinds ? `title="已隐去：${esc(kinds)}"` : ""}>${icon("fileText", 13)}<b>${esc(f.name)}</b><em>${note}</em>
+      <button data-action="remove-file" data-id="${i}" aria-label="去掉 ${esc(f.name)}">${icon("x", 12, "", 2.6)}</button></span>`;
+  }
+
+  function renderComposer(where) {
+    const msgs = state.conv ? state.conv.messages : [];
+    const open = openQuestion(msgs);
+    const picks = [...state.picks];
+    const placeholder = where === "interview"
+      ? (open && open.upload ? "说说你的经历，或者把简历拖进来" : "点上面的选项，或者直接说")
+      : "问点什么，或者让它改看板";
+    const note = where === "interview" && open && open.multi ? "可以多选，也可以自己补充" : "";
+    return `
+      <div class="composer-wrap is-${where}">
+        <div class="composer">
+          ${state.files.length ? `<div class="composer-files">${state.files.map(fileChip).join("")}</div>` : ""}
+          ${picks.length ? `<div class="composer-picks">${icon("check", 13, "", 2.6)}<span>${picks.map(esc).join("、")}</span></div>` : ""}
+          <div class="composer-row">
+            <button class="icon-btn" data-action="attach" title="传文件（PDF、Word、图片）" aria-label="传文件">${icon("paperclip", 18)}</button>
+            <textarea id="chat-input" data-draft rows="1" placeholder="${placeholder}" aria-label="${where === "interview" ? "回答" : "给 Ask Me 发消息"}">${esc(state.drafts["chat-input"] || "")}</textarea>
+            <button class="chat-send" data-action="send-main" ${state.sending ? "disabled" : ""} aria-label="发送">${state.sending ? icon("rotate", 16, "spin", 2.4) : icon("arrowUp", 17, "", 2.4)}</button>
+          </div>
+        </div>
+        ${note ? `<p class="composer-note">${note}</p>` : ""}
+      </div>`;
+  }
+
+  /* ----- talking to the agent ----- */
+  async function streamPost(path, body, onEvent) {
+    const resp = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    if (resp.status === 401) {
+      location.href = "/login";
+      return;
+    }
+    if (!resp.ok || !resp.body) {
+      const e = await resp.json().catch(() => ({}));
+      throw new Error(typeof e.detail === "string" ? e.detail : `HTTP ${resp.status}`);
+    }
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (line) onEvent(JSON.parse(line));
+      }
+    }
+  }
+
+  function stickToEnd() {
+    ["main-log", "chat-log"].forEach(id => {
+      const el = document.getElementById(id);
+      if (el && el.scrollHeight - el.scrollTop - el.clientHeight < 160) el.scrollTop = el.scrollHeight;
+    });
+  }
+  // Streamed text goes straight into the reply bubble; only its first piece needs a render.
+  function paintReply() {
+    const t = document.querySelector("#reply-text .reply-t");
+    if (!t) {
+      renderWhenIdle();
+      return;
+    }
+    t.textContent = state.reply.text;
+    stickToEnd();
+  }
+
+  function onAgentEvent(conv, ev) {
+    if (ev.type === "message") {
+      if (ev.message.role === "user") {
+        const i = conv.messages.findIndex(m => m.pending);
+        if (i >= 0) conv.messages.splice(i, 1, ev.message);
+        else conv.messages.push(ev.message);
+      } else {
+        conv.messages.push(ev.message);
+        state.reply = { convId: conv.id, text: "", status: "" };
+      }
+      state.chatToEnd = true;
+      renderWhenIdle();
+    } else if (ev.type === "delta") {
+      if (!state.reply) state.reply = { convId: conv.id, text: "", status: "" };
+      const fresh = !state.reply.text;
+      state.reply.text += ev.text;
+      if (fresh) {
+        state.chatToEnd = true;
+        renderWhenIdle();
+      } else {
+        paintReply();
+      }
+    } else if (ev.type === "status") {
+      state.reply = { convId: conv.id, text: "", status: ev.text };
+      state.chatToEnd = true;
+      renderWhenIdle();
+    } else if (ev.type === "error") {
+      conv.messages.push({ id: `err-${Date.now()}`, role: "agent", text: ev.message, error: true });
+      state.chatToEnd = true;
+      renderWhenIdle();
+    }
+  }
+
+  async function sendToAgent(raw) {
+    if (state.sending) return;
+    if (state.files.some(f => f.status === "reading")) {
+      toast("文件还在读，稍等一下");
+      return;
+    }
+    const picks = [...state.picks];
+    const typed = String(raw || "").trim();
+    const text = [picks.join("、"), typed].filter(Boolean).join("，");
+    const ready = state.files.filter(f => f.status === "ready");
+    if (!text && !ready.length) return;
+    state.sending = true; // before anything is awaited, so a held Enter or a double click sends once
+    try {
+      if (!state.conv) {
+        const created = await api("POST", "/api/chat/conversations");
+        state.conv = { id: created.id, kind: "chat", title: null, messages: [] };
+      }
+    } catch (err) {
+      state.sending = false;
+      toast(err.message || "没发出去，稍后再试");
+      return;
+    }
+    const conv = state.conv;
+    if (!conv.title && conv.kind === "chat") conv.title = (text || ready[0].name).slice(0, 24);
+    conv.messages.push({ id: `pending-${Date.now()}`, role: "user", text, pending: true, files: ready.map(f => ({ name: f.name })) });
+    state.picks.clear();
+    state.drafts["chat-input"] = "";
+    state.files = [];
+    state.reply = { convId: conv.id, text: "", status: "" };
+    state.chatToEnd = true;
+    render();
+    const jobId = state.askJob;
+    state.askJob = null;
+    try {
+      await streamPost("/api/chat/send", { conversation_id: conv.id, text, file_ids: ready.map(f => f.id), job_id: jobId || null },
+        ev => onAgentEvent(conv, ev));
+    } catch (err) {
+      const unsent = conv.messages.some(m => m.pending);
+      conv.messages = conv.messages.filter(m => !m.pending);
+      if (unsent && !state.drafts["chat-input"]) state.drafts["chat-input"] = typed; // keep what you wrote
+      toast(err.message || "没发出去，稍后再试");
+    } finally {
+      state.sending = false;
+      state.reply = null;
+      state.chatToEnd = true;
+      render();
+      if (conv.kind === "chat") loadConversations();
+    }
+  }
+
+  // The first upload in a visit asks you to take personal details out first, and says what is masked anyway.
+  let privacyAgreed = false;
+  try { privacyAgreed = sessionStorage.getItem("privacy-ok") === "1"; } catch (e) { privacyAgreed = false; }
+  function askBeforeUpload(files) {
+    if (privacyAgreed) {
+      if (files) uploadFiles(files);
+      else filePick?.click();
+      return;
+    }
+    state.privacy = { files: files || null };
+    state.enter = "privacy";
+    render();
+  }
+  function agreePrivacy() {
+    const files = state.privacy && state.privacy.files;
+    privacyAgreed = true;
+    try { sessionStorage.setItem("privacy-ok", "1"); } catch (e) { /* storage off: it asks again next visit */ }
+    state.privacy = null;
+    render();
+    if (files) uploadFiles(files);
+    else filePick?.click(); // still inside the click, so the browser lets the picker open
+  }
+  function renderPrivacyDialog() {
+    if (!state.privacy) return "";
+    const enter = state.enter === "privacy" ? "is-entering" : "";
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="privacy-cancel">
+        <div class="dialog dialog-privacy ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("shieldCheck", 20)}</span>
+            <div><h2 id="privacy-title">传之前，先隐去个人信息</h2><p>姓名、电话、邮箱、住址、证件号，能删的先删掉</p></div>
+          </div>
+          <div class="pv-sample" aria-hidden="true">
+            <div class="pv-line"><i class="pv-mask is-lg">姓名</i></div>
+            <div class="pv-line"><i class="pv-mask">电话</i><i class="pv-mask">邮箱</i><i class="pv-mask is-wide">住址</i></div>
+            <div class="pv-line pv-keep"><span>工作经历</span><span>技能</span><span>学历</span></div>
+          </div>
+          <p class="dialog-note">${icon("check", 15, "", 2.6)}<span>漏掉的也会先自动打码再读，照片会去掉，原文件不保存</span></p>
+          <div class="dialog-foot">
+            <button class="pill pill-ghost" data-action="privacy-cancel">取消</button>
+            <button class="pill pill-dark" data-action="privacy-ok">${state.privacy.files ? "知道了，上传" : "知道了，选文件"}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  async function uploadFiles(list) {
+    for (const file of list) {
+      if (state.files.length >= 3) {
+        toast("一次最多带 3 个文件");
+        break;
+      }
+      const ext = (file.name.split(".").pop() || "").toLowerCase();
+      if (!FILE_TYPES.includes(ext)) {
+        toast("只能传 PDF、Word、Markdown、TXT 或图片");
+        continue;
+      }
+      if (file.size > MAX_FILE_MB * 1024 * 1024) {
+        toast(`文件超过 ${MAX_FILE_MB} MB 了`);
+        continue;
+      }
+      const entry = { name: file.name, status: "reading" };
+      state.files.push(entry);
+      render();
+      try {
+        const resp = await fetch(`/api/chat/upload?name=${encodeURIComponent(file.name)}`, { method: "POST", body: file });
+        if (resp.status === 401) {
+          location.href = "/login";
+          return;
+        }
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "读不了这个文件");
+        Object.assign(entry, { id: data.id, chars: data.chars, masked: data.masked || 0, maskedKinds: data.maskedKinds || {}, status: "ready" });
+      } catch (err) {
+        state.files = state.files.filter(f => f !== entry);
+        toast(err.message || "读不了这个文件");
+      }
+      render();
+    }
+  }
+
+  function loadConversations() {
+    if (!CHAT_APP) return Promise.resolve();
+    return api("GET", "/api/chat/conversations").then(list => {
+      if (Array.isArray(list)) {
+        state.convs = list;
+        if (state.chatOpen && state.histOpen) renderWhenIdle();
+      }
+    }).catch(() => {});
+  }
+  function openConversation(id) {
+    api("GET", `/api/chat/conversations/${id}`).then(c => {
+      state.conv = c;
+      state.histOpen = false;
+      state.picks.clear();
+      state.chatToEnd = true;
+      render();
+    }).catch(err => toast(err.message));
+  }
+  function startInterview(again) {
+    api("POST", "/api/interview/start", { again: !!again }).then(c => {
+      state.conv = c;
+      state.view = "interview";
+      state.drawerJobId = null;
+      state.sheet = null;
+      state.chatOpen = false;
+      state.picks.clear();
+      state.chatToEnd = true;
+      render();
+    }).catch(err => toast(err.message));
+  }
+  function confirmInterview() {
+    const last = state.conv && [...state.conv.messages].reverse().find(m => m.draft);
+    const picked = ((last && last.draft.recommended) || []).filter(c => !state.draftDropped.has(c));
+    api("POST", "/api/interview/confirm", { picked }).then(() => {
+      toast("好了，开始按你的偏好挑岗位");
+      setTimeout(() => location.replace("/"), 700);
+    }).catch(err => toast(err.message));
+  }
+
+  // Your settings and 求职画像 after a change the agent made; the board re-folds with them.
+  function reloadMe() {
+    return api("GET", "/api/me").then(me => {
+      if (!me) return;
+      if (Array.isArray(me.following)) state.following = me.following;
+      if (Array.isArray(me.bloggers)) state.bloggers = me.bloggers;
+      state.settings = { ...cloneSettings(me.settings), following: state.following.map(f => f.name),
+        bloggers: state.bloggers.map(b => b.username) };
+      if (state.settingsDraft) state.settingsDraft = cloneSettings(state.settings);
+      Object.assign(PROFILE, me.profile, { onboarded: me.onboarded });
+      state.scoring = me.scoring;
+    });
+  }
+  function reloadJobs() {
+    return api("GET", "/api/jobs").then(list => { if (Array.isArray(list)) state.jobs = list; });
+  }
+  let mePoll = null;
+  function pollScoring() {
+    clearTimeout(mePoll);
+    const wasRunning = !!(state.scoring && state.scoring.running);
+    api("GET", "/api/me").then(me => {
+      if (!me) return;
+      state.scoring = me.scoring;
+      const running = !!(me.scoring && me.scoring.running);
+      const tick = (state.scoringTicks = (state.scoringTicks || 0) + 1);
+      // While scoring runs, show what's done every half minute; when it ends, reload once more.
+      if ((running && tick % 6 === 0) || (wasRunning && !running)) {
+        reloadJobs().then(() => renderWhenIdle());
+      } else {
+        renderWhenIdle();
+      }
+      if (running) mePoll = setTimeout(pollScoring, 5000);
+    }).catch(() => {});
+  }
+
+  function decideServerProposal(mid, decision) {
+    const m = state.conv && state.conv.messages.find(x => String(x.id) === String(mid));
+    if (!m || !m.proposal || m.proposal.status) return;
+    api("POST", `/api/chat/messages/${mid}/${decision}`).then(res => {
+      m.proposal.status = decision === "apply" ? "applied" : "dismissed";
+      if (decision !== "apply") {
+        render();
+        return null;
+      }
+      return Promise.all([reloadMe(), reloadJobs()]).then(() => {
+        relayout();
+        toast(res && res.resume ? "简历换好了，正在重新打分" : res && res.rescore ? "记住了，正在给岗位打分" : "记住了，看板已经按新的来");
+        if (res && res.rescore) setTimeout(pollScoring, 1500);
+      });
+    }).catch(err => toast(err.message));
+  }
+
+  /* ---------- 偏好 ---------- */
+  function renderSuggestion(s, k) {
+    return `
+      <div class="sugg" style="--k:${k}">
+        <div class="sugg-main"><b>${esc(s.title)}</b><span>${icon(s.kind === "note" ? "message" : "eyeOff", 12)}${esc(s.from)}</span></div>
+        <div class="sugg-actions">
+          <button class="pill pill-ghost pill-sm" data-action="ignore-pref" data-id="${s.id}">忽略</button>
+          <button class="pill pill-dark pill-sm" data-action="accept-pref" data-id="${s.id}">采纳</button>
+        </div>
+      </div>`;
+  }
+
+  // Settings controls. All edits go to state.settingsDraft; nothing changes on the board until 保存.
+  // Directions, company types and regions are your own lists: tap a chip to change it, × to take it out, type to add.
+  function weightChip(field, key, v) {
+    return `<span class="wchip w${v}"><button class="chip-main" data-action="set-weight" data-field="${field}" data-key="${esc(key)}" title="${WEIGHTS[v]} · 点一下切换" aria-label="${esc(key)}：${WEIGHTS[v]}">${esc(key)}<span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span></button>${removeX(field, key)}</span>`;
+  }
+  function toggleChip(field, key, on) {
+    return `<span class="tchip ${on ? "is-on" : ""}"><button class="chip-main" data-action="set-flag" data-field="${field}" data-key="${esc(key)}" aria-pressed="${on}" title="${on ? "想去 · 点一下改成不看" : "不看 · 点一下改成想去"}">${on ? icon("check", 13, "", 2.8) : ""}${esc(key)}</button>${removeX(field, key)}</span>`;
+  }
+  function removeX(field, key) {
+    return `<button class="chip-x" data-action="remove-own" data-field="${field}" data-key="${esc(key)}" title="去掉" aria-label="去掉 ${esc(key)}">${icon("x", 10, "", 3)}</button>`;
+  }
+  function ownInput(field, placeholder) {
+    const list = field === "cities" && PLACES.length ? 'list="place-list"' : "";
+    return `<input class="tag-input" id="own-${field}" data-own-field="${field}" ${list} placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />`;
+  }
+  function ownRow(field, s, placeholder) {
+    const entries = Object.entries(s[field] || {});
+    const chips = entries.map(([k, v]) => (field === "cities" ? toggleChip(field, k, v) : weightChip(field, k, v))).join("");
+    return chips + (entries.length < OWN_MAX[field] ? ownInput(field, placeholder) : "");
+  }
+  // 关注的公司: the board looks for each one's careers page and reads it; the dot says how that went.
+  function followCtrl(names) {
+    const info = name => state.following.find(f => f.name.toLowerCase() === name.toLowerCase());
+    return `
+      <div class="tags">
+        ${names.map(n => {
+          const f = info(n);
+          const tip = f ? `${f.statusText}${f.note ? ` · ${f.note}` : ""}` : "保存后去找它的招聘页";
+          return `<span class="tag follow-tag" title="${esc(tip)}"><i class="fdot is-${f ? f.status : "new"}" aria-hidden="true"></i>${esc(n)}<button data-action="remove-own" data-field="following" data-key="${esc(n)}" aria-label="不再关注 ${esc(n)}">${icon("x", 12, "", 2.6)}</button></span>`;
+        }).join("")}
+        ${names.length < OWN_MAX.following ? ownInput("following", "加公司") : ""}
+      </div>`;
+  }
+  // X 博主 you follow: their new posts are read twice a day, and the openings they recommend come to your board.
+  function bloggerCtrl(handles) {
+    return `
+      <div class="tags">
+        ${handles.map(h => `<span class="tag">@${esc(h)}<button data-action="remove-own" data-field="bloggers" data-key="${esc(h)}" aria-label="不再关注 @${esc(h)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
+        ${handles.length < OWN_MAX.bloggers ? ownInput("bloggers", "加博主 @账号") : ""}
+      </div>`;
+  }
+  function placeList() {
+    return PLACES.length ? `<datalist id="place-list">${PLACES.map(p => `<option value="${esc(p.label)}"></option>`).join("")}</datalist>` : "";
+  }
+  function choiceCtrl(key, field, opts, value) {
+    return `
+      <div class="seg seg-sm" data-indicator="${key}" role="group">
+        <span class="indicator" aria-hidden="true"></span>
+        ${opts.map(([v, label]) => `<button class="${value === v ? "is-on" : ""}" data-action="set-choice" data-field="${field}" data-val="${v}" aria-pressed="${value === v}">${label}</button>`).join("")}
+      </div>`;
+  }
+  // A whole settings row that flips a switch: label on the left, switch on the right.
+  function switchRow(field, key, on, label) {
+    return `<button class="set-row set-switch" role="switch" aria-checked="${on}" data-action="set-switch" data-field="${field}" ${key ? `data-key="${esc(key)}"` : ""}><span class="set-label">${esc(label)}</span><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>`;
+  }
+  function tagsCtrl(field, list, placeholder) {
+    return `
+      <div class="tags">
+        ${list.map(t => `<span class="tag">${esc(t)}<button data-action="remove-tag" data-field="${field}" data-val="${esc(t)}" aria-label="删除 ${esc(t)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
+        <input class="tag-input" id="tag-${field}" data-tag-field="${field}" placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />
+      </div>`;
+  }
+  // The floor in your own unit: the number, then the unit as a small dropdown.
+  function salaryCtrl(s) {
+    const u = unitOf(s);
+    const v = Math.min(s.salaryFloor || 0, u.max);
+    const marks = [0, 1, 2, 3].map(i => (i ? moneyShort((u.max * i) / 3, u) : "不限"));
+    const unitPick = UNITS.length > 1 ? `
+      <span class="unit-pick">
+        <select data-select="salaryUnit" aria-label="薪资单位">${UNITS.map(x => `<option value="${x.key}" ${x.key === u.key ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>
+        ${icon("chevronDown", 12, "", 2.4)}
+      </span>` : `<span class="unit-pick">${esc(u.label)}</span>`;
+    return `
+      <div class="range">
+        <div class="range-top"><span class="range-val"><b id="set-salary-val">${s.salaryFloor ? s.salaryFloor.toLocaleString("en-US") : "不限"}</b>${unitPick}</span><span>薪资未公开的岗位保留</span></div>
+        <input type="range" id="set-salary" min="0" max="${u.max}" step="${u.step}" value="${v}" style="--pct:${(v / u.max) * 100}%" aria-label="薪资下限，${esc(u.label)}" />
+        <div class="range-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
+      </div>`;
+  }
+  function homeCtrl(home) {
+    const list = COUNTRIES.includes(home) ? COUNTRIES : [home, ...COUNTRIES];
+    return `
+      <span class="select-wrap select-inline">
+        <select class="field select" data-select="homeCountry" aria-label="你现在所在的国家或地区">${list.map(c => `<option value="${esc(c)}" ${c === home ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+        ${icon("chevronDown", 15, "select-caret", 2.2)}
+      </span>`;
+  }
+  function setRow(label, ctrl) {
+    return `<div class="set-row"><div class="set-label">${label}</div><div class="set-ctrl">${ctrl}</div></div>`;
+  }
+  function setGroup(title, rows, extra = "") {
+    return `
+      <section class="set-sec">
+        <div class="sec-head"><h3 class="sec-title">${title}</h3>${extra}</div>
+        <div class="set-group">${rows.join("")}</div>
+      </section>`;
+  }
+
+  function setFootInner(draft) {
+    const changes = describeChanges(state.settings, draft);
+    if (!changes.length) return "";
+    const delta = prefHidden(draft).length - prefHidden(state.settings).length;
+    const effect = delta > 0 ? `，将收起 ${delta} 个岗位` : delta < 0 ? `，将恢复 ${-delta} 个岗位` : "";
+    return `
+      <div class="set-foot-text"><b>改了 ${changes.length} 处</b>${effect}</div>
+      <button class="pill pill-ghost pill-sm" data-action="reset-settings">撤销</button>
+      <button class="pill pill-dark pill-sm" data-action="save-settings">${icon("check", 14, "", 2.6)}保存</button>`;
+  }
+  // The salary slider repaints only the footer so dragging stays smooth.
+  function paintSetFoot() {
+    const foot = document.getElementById("set-foot");
+    if (!foot || !state.settingsDraft) return;
+    const dirty = describeChanges(state.settings, state.settingsDraft).length > 0;
+    foot.innerHTML = setFootInner(state.settingsDraft);
+    foot.classList.toggle("is-entering", dirty && !state.footShown);
+    foot.classList.toggle("is-on", dirty);
+    state.footShown = dirty;
+  }
+
+  function renderPrefsSheet() {
+    const s = state.settingsDraft || state.settings;
+    const pending = state.prefSuggestions;
+    const dirty = describeChanges(state.settings, s).length > 0;
+    const footEnter = dirty && !state.footShown;
+    state.footShown = dirty;
+    const legend = `<span class="wlegend" aria-hidden="true">${[3, 2, 1, 0].map(w => `<span class="w${w}"><span class="wdots"><i></i><i></i><i></i></span>${WEIGHTS[w]}</span>`).join("")}</span>`;
+    return `
+      <div class="sheet">
+        <div class="sheet-top">
+          <header class="sheet-head">
+            <span class="sheet-icon">${icon("sliders", 19, "", 2.2)}</span>
+            <div class="sheet-id"><b>设置</b></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
+          </header>
+        </div>
+        <div class="sheet-body">
+          ${pending.length ? setGroup(`建议 · ${pending.length}`, pending.map(renderSuggestion)) : ""}
+          ${setGroup("想看什么", [
+            setRow("方向", ownRow("directions", s, "加方向")),
+            setRow("公司类型", ownRow("companyTypes", s, "加类型")),
+            setRow("地区", ownRow("cities", s, "加城市或国家")),
+            setRow("关注的公司", followCtrl(s.following || [])),
+            setRow("关注的博主", bloggerCtrl(s.bloggers || [])),
+            setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
+          ], legend)}
+          ${setGroup("底线", [
+            setRow("薪资下限", salaryCtrl(s)),
+            setRow("WLB", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin)),
+            COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
+            switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位要能办签证`)
+          ])}
+          ${setGroup("屏蔽", [
+            setRow("不看", tagsCtrl("blocked", s.blocked, "加关键词或公司")),
+            setRow("降权", tagsCtrl("penalty", s.penalty, "加关键词")),
+            switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头和中介")
+          ])}
+          ${renderAccountGroup()}
+          ${renderFeedbackGroup()}
+          ${placeList()}
+        </div>
+        <div class="set-foot ${dirty ? "is-on" : ""} ${footEnter ? "is-entering" : ""}" id="set-foot">${dirty ? setFootInner(s) : ""}</div>
+      </div>`;
+  }
+
+  /* ---------- 添加岗位 ---------- */
+  const SOURCE_DETECT = ["BOSS 直聘", "脉脉", "X", "LinkedIn", "官网"];
+  function detectSource(url) {
+    const u = String(url || "").trim().toLowerCase();
+    if (!u) return null;
+    if (u.includes("zhipin.com")) return "BOSS 直聘";
+    if (u.includes("maimai.cn")) return "脉脉";
+    if (/(^|\/\/|\.)(x|twitter)\.com/.test(u)) return "X";
+    if (u.includes("linkedin.com")) return "LinkedIn";
+    return "官网";
+  }
+  function draftValue(id) { return esc(state.drafts[id] || ""); }
+
+  function renderAddDialog() {
+    if (!state.addOpen) return "";
+    const enter = state.enter === "add" ? "is-entering" : "";
+    const src = detectSource(state.drafts["manual-url"]);
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="close-add">
+        <div class="dialog dialog-add ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="add-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("plus", 20, "", 2.4)}</span>
+            <div><h2 id="add-title">添加岗位</h2><p>整页粘进来，公司、岗位和城市会自动认出来</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-add" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="form">
+            <label class="field-icon">${icon("link", 16)}<input class="field" id="manual-url" data-draft value="${draftValue("manual-url")}" placeholder="粘贴岗位链接" autocomplete="off" aria-label="岗位链接" /></label>
+            <div class="det-chips" aria-label="识别到的来源">${SOURCE_DETECT.map(s => `<span class="det-chip ${src === s ? "is-on" : ""}" data-source-chip="${s}">${s}</span>`).join("")}</div>
+            <div class="form-2">
+              <label class="form-row"><span>公司</span><input class="field" id="manual-company" data-draft value="${draftValue("manual-company")}" placeholder="不填就自动认" autocomplete="off" /></label>
+              <label class="form-row"><span>岗位</span><input class="field" id="manual-title" data-draft value="${draftValue("manual-title")}" placeholder="不填就自动认" autocomplete="off" /></label>
+            </div>
+            <label class="form-row">
+              <span>城市</span>
+              <span class="select-wrap">
+                <select class="field select" data-select="manualCity" aria-label="城市">
+                  <option value="">自动认</option>
+                  ${myRegions().map(c => `<option value="${esc(c)}" ${state.manualCity === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
+                </select>
+                ${icon("chevronDown", 15, "select-caret", 2.2)}
+              </span>
+            </label>
+            <label class="form-row"><span>岗位内容</span><textarea class="field" id="manual-jd" data-draft rows="5" placeholder="在岗位页面按 ⌘A 全选、⌘C 复制，粘到这里">${draftValue("manual-jd")}</textarea></label>
+          </div>
+          <div class="dialog-foot">
+            <button class="pill pill-light" data-action="close-add">取消</button>
+            <button class="pill pill-dark" data-action="submit-manual">打分并加入看板</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* ---------- Feishu dialog ---------- */
+  function renderFeishu() {
+    if (!state.feishuIds) return "";
+    const items = state.feishuIds.map(id => state.jobs.find(j => j.id === id)).filter(Boolean);
+    const fresh = items.filter(j => !state.pushed.has(j.id));
+    const enter = state.enter === "dialog" ? "is-entering" : "";
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="close-feishu">
+        <div class="dialog ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="feishu-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("send", 20, "", 2.2)}</span>
+            <div><h2 id="feishu-title">推送到飞书</h2><p>${API ? "写进你的求职多维表格" : "多维表格「求职投递进度」"}</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="close-feishu" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="dialog-list">
+            ${items.map(j => {
+              const s = scoreOf(j).total;
+              return `
+                <div class="dialog-item">
+                  <div class="dialog-item-main"><b>${esc(j.title)}</b><span>${esc(shortName(j))} · ${esc(j.city)}</span></div>
+                  ${state.pushed.has(j.id) ? `<span class="chip">已在表中</span>` : `<span class="score">${s}</span>`}
+                </div>`;
+            }).join("")}
+          </div>
+          <div class="dialog-note">${icon("shieldCheck", 16)}<span>只新增还没入库的岗位，不会改你手动维护的「当前状态」列</span></div>
+          <div class="dialog-foot">
+            <button class="pill pill-light" data-action="close-feishu">取消</button>
+            <button class="pill pill-dark" data-action="confirm-feishu" ${fresh.length ? "" : "disabled"}>${fresh.length ? `写入 ${fresh.length} 条` : "都已在表中"}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* ---------- Chat with the agent ---------- */
+  // PROTOTYPE: replies come from a few keyword rules below, not a model. Changes it proposes still need your confirmation.
+  let chatSeq = 0;
+  let composing = false; // an IME is mid-word: async replies wait so the pinyin isn't cut off
+  let renderPending = false;
+
+  function pushChat(m) {
+    state.chat.push({ id: `m${++chatSeq}`, isNew: true, ...m });
+    state.chatToEnd = true;
+  }
+
+  function seedChat() {
+    const curated = curatedJobs();
+    const main = curated.filter(isPick).length;
+    const spot = spotlightJob();
+    state.chat = [];
+    if (!API) {
+      pushChat({ role: "day", text: "12-14" });
+      pushChat({ role: "user", text: "X 上第三方猎头发的帖子别再推给我了" });
+      pushChat({ role: "agent", text: "好。以后 X 直招只认团队本人和公司自己的招聘专员。" });
+      pushChat({ role: "memo", text: "已记到偏好里" });
+      pushChat({ role: "day", text: "今天" });
+    }
+    pushChat(spot ? {
+      role: "agent",
+      text: `早。今天推荐了 ${curated.length} 个岗位，${main} 个精选，最值得看的是 ${shortName(spot)}。\n想调整什么直接说，我会记住。`,
+      links: [[`看 ${shortName(spot)}`, "open-drawer", spot.id]]
+    } : {
+      role: "agent",
+      text: "今天还没有符合偏好的岗位。可以在设置里放宽一点，或者告诉我多去哪里找找。"
+    });
+    state.chat.forEach(m => { m.isNew = false; });
+    state.chatToEnd = false;
+  }
+
+  function quickPrompts() {
+    const manus = API ? spotlightJob() : state.jobs.find(j => j.id === "job-6");
+    const mailTo = API ? manus : { companyShort: "Sea AI Lab" };
+    return [
+      manus ? `为什么 ${shortName(manus)} 是 ${scoreOf(manus).total} 分？` : "",
+      "以后别推 0–20 人的团队",
+      "X 上多搜 RLVR 相关的帖子",
+      mailTo ? `帮我给 ${shortName(mailTo)} 的负责人写封邮件` : ""
+    ].filter(Boolean);
+  }
+
+  const NAME_STOP = new Set(["ai", "lab", "labs", "cloud", "hq", "apac", "singapore", "research", "asia", "the"]);
+  const NAME_EXTRA = API ? {} : { "微软": "job-4", "kimi": "job-3", "sail": "job-1" };
+  function findJob(text) {
+    const t = text.toLowerCase();
+    const hit = name => (/^[a-z0-9 .\-]+$/.test(name)
+      ? new RegExp(`(^|[^a-z0-9])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9]|$)`).test(t)
+      : t.includes(name));
+    for (const [alias, id] of Object.entries(NAME_EXTRA)) {
+      if (hit(alias)) return state.jobs.find(j => j.id === id) || null;
+    }
+    return state.jobs.find(j => {
+      const names = [shortName(j), j.company, ...j.company.split(/[\s()（）/]+/)]
+        .map(s => s.toLowerCase().trim())
+        .filter(s => (s.length >= 3 && !NAME_STOP.has(s)) || /[一-鿿]{2,}/.test(s));
+      return names.some(hit);
+    }) || null;
+  }
+
+  function agentReply(text) {
+    const t = text.toLowerCase();
+    const job = findJob(text);
+    if (job && /邮件|写封|写一封|email|私信|cold/.test(t)) return replyEmail(job);
+    if (/抓|扒|爬|来源|招聘页|渠道|关键词|搜|订阅|网站|careers|rss|https?:\/\//.test(t)) return replyScraper(text, job);
+    if (/以后|别推|不要|少推|多推|优先|不看|记住|只看|不考虑|别给我|不想/.test(t)) return replyPref(text);
+    if (job) return replyExplain(job);
+    if (/^(你好|hi|hello|在吗|早)/.test(t.trim())) return { text: "在。想聊哪个岗位、改什么偏好，或者让我去哪里多找找，直接说。" };
+    return { text: "原型里我先会这几件事：解释打分、写联系邮件、记住你的偏好、改抓取规则。接上模型以后，别的也能聊。" };
+  }
+
+  function replyExplain(job) {
+    const sc = scoreOf(job);
+    const dims = DIMS.map(([k, label]) => [label, sc.dims[k]]).sort((a, b) => a[1] - b[1]);
+    const [lo1, lo2] = dims;
+    const top = dims[dims.length - 1];
+    const prep = job.rewritesByResume[bestResumeId(job)]?.gaps?.[0];
+    return {
+      text: `${shortName(job)} 是 ${sc.total} 分。扣分主要在${lo1[0]}（${lo1[1]}）和${lo2[0]}（${lo2[1]}），${top[0]}最强（${top[1]}）。\n\n${job.analysis.fitSummary}${prep ? `\n\n要投的话，先准备：${prep}` : ""}`,
+      links: [["看完整分析", "open-drawer", job.id]]
+    };
+  }
+
+  const EMAIL_POINTS = {
+    "cn-posttrain": {
+      en: ["built a GRPO/DPO post-training pipeline with synthetic reasoning data", "set up code-execution evals and kept multi-GPU runs stable"],
+      zh: ["搭过 GRPO/DPO 后训练管线和推理数据合成", "做过代码评测基准，调过多卡训练稳定性"]
+    },
+    "en-harness": {
+      en: ["built trace-driven harness iteration for coding agents", "designed sandboxed execution evals and tool-use post-training"],
+      zh: ["做过 trace 驱动的 Agent Harness 迭代", "搭过沙箱执行评测和工具调用后训练"]
+    }
+  };
+  function replyEmail(job) {
+    const rid = bestResumeId(job);
+    const p = EMAIL_POINTS[rid] || EMAIL_POINTS["cn-posttrain"];
+    const first = authorParts(job).handle.replace("@", "").split("_")[0];
+    const name = first.length >= 3 && !/dev|talent|hr|team|manus/.test(first) ? first[0].toUpperCase() + first.slice(1) : "";
+    const email = job.city === "北京"
+      ? `主题：应聘「${job.title}」\n\n您好，\n\n看到${shortName(job)}在招这个岗位。我最近的工作和它比较对口：\n· ${p.zh[0]}\n· ${p.zh[1]}\n\n方便的话想约 20 分钟聊聊，简历在附件。\n\n祝好\n[你的名字]`
+      : `Subject: ${job.title}\n\nHi ${name || "there"},\n\nI saw ${job.directKind ? "your post" : "the opening"} for the ${job.title} role at ${shortName(job)}. Two things from my recent work that line up:\n· I ${p.en[0]}\n· I ${p.en[1]}\n\nWould you be open to a 20-minute chat? Resume attached.\n\nBest,\n[Your name]`;
+    return { text: `写好了，按你的${resumeShort(resumeById(rid))}挑了最对口的两点。发之前改一下署名。`, email };
+  }
+
+  function replyScraper(text, job) {
+    const t = text.toLowerCase();
+    const url = (text.match(/https?:\/\/[^\s，。]+/) || [])[0];
+    const onX = /(^|[^a-z])x([^a-z]|$)|推特|twitter|帖/.test(t);
+    const words = (text.match(/[A-Za-z][A-Za-z0-9+.\-]{1,}/g) || []).filter(w => !/^(x|twitter|https?|www|com)$/i.test(w) && !(url && url.includes(w)));
+    if (onX && words.length) {
+      const n = 7 + (words.join("").length % 6);
+      return {
+        text: `可以。X 上加搜 ${words.join("、")}，还是只看团队本人和公司招聘专员发的帖。`,
+        proposal: {
+          kind: "scraper",
+          title: `X 搜索加上 ${words.join(" / ")}`,
+          changes: [["X 搜索关键词", "", words.join("、")]],
+          check: `试跑过去 7 天：多出 ${n} 条帖，${n - 3} 条是团队本人发的，3 条猎头帖已被过滤`,
+          doneText: "已更新抓取规则，下次同步生效"
+        }
+      };
+    }
+    let name = (text.match(/把\s*([^\s，。的]+)\s*的?(?:招聘页|官网|careers)/) || [])[1];
+    if (url) {
+      try { name = new URL(url).hostname.replace(/^www\./, "").split(".")[0]; } catch (e) { /* keep the name from the sentence */ }
+    }
+    if (name && !job) {
+      const label = name.charAt(0).toUpperCase() + name.slice(1);
+      return {
+        text: `好，把 ${label} 的招聘页加进来。页面改版时我会自己修好。`,
+        proposal: {
+          kind: "scraper",
+          title: `追踪 ${label} 的招聘页`,
+          changes: [["追踪招聘页", "", label], ...(url ? [["地址", "", url]] : [])],
+          check: "试跑：解析出 6 个岗位，标题、地点、JD 都齐全",
+          doneText: "已加入追踪，下次同步开始抓"
+        }
+      };
+    }
+    if (job) return { text: `${shortName(job)} 已经在追踪了，来源是${sourceLabel(job)}，${SYNC.syncedAgo}同步过。`, links: [["看这个岗位", "open-drawer", job.id]] };
+    const counts = {};
+    state.jobs.forEach(j => { const k = SOURCE_KEY[j.sourceType]; if (k) counts[k] = (counts[k] || 0) + 1; });
+    return {
+      text: `现在从这几处找：${Object.entries(counts).map(([k, v]) => `${k} ${v} 个`).join("、")}。想多搜什么词、加哪家公司的招聘页，直接告诉我。`,
+      links: [["来源设置", "open-prefs"]]
+    };
+  }
+
+  const DIR_WORDS = [
+    [/后训练|post-?training/, "后训练"],
+    [/自进化|harness/, "自进化 Harness"],
+    [/强化学习|rlvr|(^|[^a-z])rl([^a-z]|$)/, "强化学习"],
+    [/评测|eval/, "模型评测"],
+    [/推理|infra|serving/, "推理与平台"],
+    [/安全|对齐|alignment|safety/, "安全与对齐"],
+    [/算法/, "大模型算法"]
+  ];
+  // Turns a sentence into a settings change. The proposal shows plain before → after rows, no file names or YAML.
+  function replyPref(text) {
+    const t = text.toLowerCase();
+    const cur = state.settings;
+    const neg = /别|不要|不看|少推|不考虑|不想|排除/.test(t);
+    const soft = /少推|少一点|降低|降权/.test(t);
+    const regions = Object.keys(cur.cities);
+    const cities = regions.filter(c => t.includes(c));
+    const dirs = DIR_WORDS.filter(([re]) => re.test(t)).map(([, k]) => k);
+    const optLabel = (opts, v) => (opts.find(o => o[0] === v) || [v, v])[1];
+    const effect = {};
+    let title;
+    let changes;
+    if (/0\s*[–\-~到至]\s*20|小团队|早期|初创|创业公司/.test(t)) {
+      const v = neg ? (soft ? "downrank" : "hide") : "keep";
+      effect.smallTeams = v;
+      title = { hide: "0–20 人的团队不再推荐", downrank: "0–20 人的团队降权", keep: "0–20 人的团队正常推荐" }[v];
+      changes = [["0–20 人团队", optLabel(SMALL_TEAM_OPTS, cur.smallTeams), optLabel(SMALL_TEAM_OPTS, v)]];
+    } else if (cities.length) {
+      const only = /只看|只要|只找/.test(t);
+      const next = { ...cur.cities };
+      regions.forEach(c => { if (only) next[c] = cities.includes(c); else if (cities.includes(c)) next[c] = !neg; });
+      effect.cities = next;
+      title = only ? `只看${cities.join("、")}的岗位` : neg ? `不再看${cities.join("、")}的岗位` : `${cities.join("、")}的岗位恢复推荐`;
+      changes = regions.filter(c => cur.cities[c] !== next[c]).map(c => [c, cur.cities[c] ? "看" : "不看", next[c] ? "看" : "不看"]);
+    } else if (/签证|visa|(^|[^a-z])ep([^a-z]|$)/.test(t)) {
+      effect.needVisa = !/不需要|不用/.test(t);
+      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位要能办签证` : "不再要求签证担保";
+      changes = [["签证担保", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
+    } else if (/wlb|加班|996|卷|work.?life/.test(t)) {
+      effect.wlbMin = /只看好|很好|必须好/.test(t) ? "good" : "mid";
+      title = effect.wlbMin === "good" ? "只看 WLB 好的公司" : "WLB 太差的公司不再推荐";
+      changes = [["WLB 底线", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
+    } else if (dirs.length) {
+      const v = neg ? (soft ? 1 : 0) : 3;
+      effect.directions = Object.fromEntries(dirs.map(d => [d, v]));
+      title = `${dirs.join("、")}：${WEIGHTS[v]}`;
+      changes = dirs.map(d => [d, WEIGHTS[cur.directions[d] ?? 2], WEIGHTS[v]]);
+    } else if (/猎头|中介|外包/.test(t)) {
+      const words = ["猎头", "中介", "外包"].filter(w => t.includes(w));
+      effect.agencyFilter = true;
+      effect.blockedAdd = words;
+      title = `屏蔽${words.join("、")}`;
+      changes = [["不看", "", words.join("、")]];
+    } else {
+      const note = text.replace(/^(请|帮我)?(记住|以后)[，,：:\s]*/, "").trim() || text.trim();
+      effect.notesAdd = [note];
+      title = `记住：${note}`;
+      changes = [["记住", "", note]];
+    }
+    const next = applyEffect(effect, cloneSettings(cur));
+    const was = new Set(prefHidden(cur).map(j => j.id));
+    const gone = prefHidden(next).filter(j => !was.has(j.id));
+    const back = state.jobs.filter(j => was.has(j.id) && prefVisibleWith(j, next));
+    const check = gone.length ? `会收起 ${gone.length} 个岗位：${gone.map(j => shortName(j)).join("、")}`
+      : back.length ? `会恢复 ${back.length} 个岗位：${back.map(j => shortName(j)).join("、")}`
+      : "不影响现在看板上的岗位，下次同步开始生效";
+    return { text: "好，确认后我就记住：", proposal: { kind: "pref", title, changes, check, effect } };
+  }
+
+  function renderProposal(m) {
+    const p = m.proposal;
+    const done = p.status === "applied"
+      ? `<span class="prop-status">${icon("check", 14, "", 2.6)}${esc(p.doneText)}</span>`
+      : p.status === "dismissed" ? `<span class="prop-status is-off">没有改</span>` : "";
+    const rows = p.changes.length
+      ? p.changes.map(([label, from, to]) => `
+          <div class="prop-row">
+            <span class="prop-key">${esc(label)}</span>
+            ${from ? `<s>${esc(from)}</s>${icon("arrowRight", 12, "", 2.4)}` : `<span class="prop-plus">+</span>`}
+            <b>${esc(to)}</b>
+          </div>`).join("")
+      : `<div class="prop-row"><b>和现在的设置一样</b></div>`;
+    return `
+      <div class="prop ${p.status ? "is-done" : ""}">
+        <div class="prop-head">${icon(p.kind === "pref" ? "sliders" : "search", 14)}<span>${p.kind === "pref" ? "偏好" : "抓取规则"}</span>${p.status ? "" : `<span class="prop-tag">待确认</span>`}</div>
+        <div class="prop-title">${esc(p.title)}</div>
+        <div class="prop-rows">${rows}</div>
+        <div class="prop-check">${icon("shieldCheck", 14)}<span>${esc(p.check)}</span></div>
+        <div class="prop-actions">${done || `
+          <button class="pill pill-ghost pill-sm" data-action="dismiss-proposal" data-id="${m.id}">算了</button>
+          <button class="pill pill-dark pill-sm" data-action="apply-proposal" data-id="${m.id}">${icon("check", 14, "", 2.6)}${p.kind === "pref" ? "记住" : "确认修改"}</button>`}
+        </div>
+      </div>`;
+  }
+
+  function renderMsg(m) {
+    const fresh = m.isNew ? "is-new" : "";
+    if (m.role === "day") return `<div class="chat-day">${esc(m.text)}</div>`;
+    if (m.role === "memo") return `<div class="memo ${fresh}">${icon("check", 13, "", 2.6)}${esc(m.text)}</div>`;
+    if (m.role === "user") return `<div class="msg user ${fresh}"><div class="msg-bubble">${esc(m.text)}</div></div>`;
+    return `
+      <div class="msg agent ${m.proposal || m.email ? "is-wide" : ""} ${fresh}">
+        ${m.text ? `<div class="msg-bubble">${esc(m.text)}</div>` : ""}
+        ${m.email ? `<div class="msg-email"><pre>${esc(m.email)}</pre><button class="pill pill-light pill-sm" data-action="copy-msg" data-id="${m.id}">${icon("copy", 14)}复制</button></div>` : ""}
+        ${m.proposal ? renderProposal(m) : ""}
+        ${m.links?.length ? `<div class="msg-links">${m.links.map(([label, action, id]) => `<button class="pill pill-light pill-sm" data-action="${action}" ${id ? `data-id="${id}"` : ""}>${esc(label)}${icon("arrowRight", 13, "", 2.4)}</button>`).join("")}</div>` : ""}
+      </div>`;
+  }
+
+  function renderChat() {
+    const modal = state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.privacy;
+    const left = state.bubble.side === "left";
+    if (!state.chatOpen) {
+      if (modal) return "";
+      const { x, y } = bubbleXY();
+      const enter = state.enter === "fab" || (firstRender && !reducedMotion);
+      return `<button class="chat-bubble ${left ? "on-left" : ""} ${enter ? "is-entering" : ""}" style="--bx:${x}px;--by:${y}px" data-action="open-chat" aria-label="Ask Me（可以拖到屏幕两侧）" title="点一下聊天，按住可以拖动">Ask Me</button>`;
+    }
+    if (CHAT_APP) return renderAskMe(left);
+    return `
+      <section class="chat ${left ? "on-left" : ""} ${state.enter === "chat" ? "is-entering" : ""}" role="dialog" aria-label="和 agent 聊天">
+        <header class="chat-head">
+          <span class="chat-avatar">${icon("compass", 16)}</span>
+          <div class="chat-id">
+            <b>Agent</b>
+            <button class="chat-mem" data-action="open-prefs">记得你的偏好${icon("arrowRight", 12, "", 2.4)}</button>
+          </div>
+          <button class="icon-btn" data-action="close-chat" title="收起（Esc）" aria-label="收起聊天">${icon("chevronDown", 18, "", 2.2)}</button>
+        </header>
+        <div class="chat-log" id="chat-log" data-scroll="chat-log">
+          ${state.chat.map(renderMsg).join("")}
+          ${state.chatTyping ? `<div class="typing" aria-label="agent 正在输入"><i></i><i></i><i></i></div>` : ""}
+        </div>
+        <div class="chat-chips">${quickPrompts().map(q => `<button class="chat-chip" data-action="quick-chat" data-text="${esc(q)}">${esc(q)}</button>`).join("")}</div>
+        <div class="chat-compose">
+          <textarea id="chat-input" data-draft rows="1" placeholder="问点什么，或者告诉它以后怎么找" aria-label="给 agent 发消息">${esc(state.drafts["chat-input"] || "")}</textarea>
+          <button class="chat-send" data-action="send-chat" aria-label="发送">${icon("arrowUp", 17, "", 2.4)}</button>
+        </div>
+      </section>`;
+  }
+
+  // Ask Me on the server: one conversation at a time, past ones a click away, files by the paperclip or dropped on
+  // the panel.
+  function renderAskMe(left) {
+    const conv = state.conv;
+    const msgs = conv ? conv.messages : [];
+    const busy = state.sending ? "disabled" : "";
+    const sub = state.histOpen ? "以前的对话" : conv && conv.title ? conv.title : "新对话";
+    let body;
+    if (state.histOpen) {
+      body = `
+        <div class="chat-hist" data-scroll="chat-hist">
+          ${state.convs.length ? state.convs.map(c => `
+            <button class="chat-hist-item ${conv && conv.id === c.id ? "is-on" : ""}" data-action="open-conv" data-id="${c.id}">
+              <b>${esc(c.title)}</b><span>${esc(whenShort(c.updatedAt))}</span>
+            </button>`).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
+        </div>`;
+    } else {
+      const empty = !msgs.length && !(conv && state.reply && state.reply.convId === conv.id);
+      body = `
+        <div class="chat-log" id="chat-log" data-scroll="chat-log">
+          ${empty ? `<p class="chat-hint">问岗位、问简历，或者让它改看板上的任何东西。改动会先给你看，点了「记住」才生效。</p>` : renderLog(conv)}
+        </div>
+        ${empty ? `<div class="chat-chips">${homePrompts().map(q => `<button class="chat-chip" data-action="quick-main" data-text="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : ""}
+        ${renderComposer("side")}`;
+    }
+    return `
+      <section class="chat chat-app ${left ? "on-left" : ""} ${state.enter === "chat" ? "is-entering" : ""}" data-drop role="dialog" aria-label="Ask Me">
+        <header class="chat-head">
+          <span class="chat-avatar">${icon("compass", 16)}</span>
+          <div class="chat-id"><b>Ask Me</b><span class="chat-sub">${esc(sub)}</span></div>
+          <button class="icon-btn ${state.histOpen ? "is-on" : ""}" data-action="toggle-history" title="以前的对话" aria-label="以前的对话" aria-pressed="${state.histOpen}" ${busy}>${icon("clock", 18)}</button>
+          <button class="icon-btn" data-action="new-chat" title="新对话" aria-label="新对话" ${busy}>${icon("plus", 18, "", 2.2)}</button>
+          <button class="icon-btn" data-action="close-chat" title="收起（Esc）" aria-label="收起">${icon("chevronDown", 18, "", 2.2)}</button>
+        </header>
+        ${body}
+      </section>`;
+  }
+
+  /* ---------- Ask Me bubble: drag it anywhere, it docks to the nearer side ---------- */
+  const BUBBLE = 64;
+  let bubbleDrag = null; // live drag: { el, id, ox, oy, sx, sy, x, y, moved }
+  let bubbleJustDragged = false; // swallows the click that follows a drag
+
+  function viewW() { return document.documentElement.clientWidth || window.innerWidth; }
+  function bubbleMargin() { return viewW() <= 680 ? 12 : 20; }
+  function clampBubbleY(y) {
+    const top = viewW() <= 680 ? 72 : 84; // stay below the topbar
+    return Math.min(Math.max(y, top), window.innerHeight - BUBBLE - bubbleMargin());
+  }
+  function bubbleXY() {
+    const m = bubbleMargin();
+    return {
+      x: state.bubble.side === "left" ? m : viewW() - BUBBLE - m,
+      y: clampBubbleY(state.bubble.y ?? window.innerHeight - BUBBLE - m - 8)
+    };
+  }
+  function placeBubble(el) {
+    const { x, y } = bubbleXY();
+    el.style.setProperty("--bx", `${x}px`);
+    el.style.setProperty("--by", `${y}px`);
+    el.classList.toggle("on-left", state.bubble.side === "left");
+  }
+
+  /* ---------- Clock ---------- */
+  // The year has a span of its own: narrow phones leave it out to make room for the buttons.
+  function clockParts(d = new Date()) {
+    return {
+      date: `<span class="clock-year">${d.getFullYear()} 年 </span>${d.getMonth() + 1} 月 ${d.getDate()} 日`,
+      time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
+    };
+  }
+  function renderClock() {
+    const c = clockParts();
+    return `<div class="clock" id="clock" aria-label="当前时间"><span class="clock-date">${c.date}</span><span class="clock-time">${c.time}</span></div>`;
+  }
+  // Ticks on each second boundary and only touches the text, so it never triggers a re-render.
+  function tickClock() {
+    const c = clockParts();
+    const date = document.querySelector("#clock .clock-date");
+    const time = document.querySelector("#clock .clock-time");
+    if (date && date.innerHTML !== c.date) date.innerHTML = c.date;
+    if (time) time.textContent = c.time;
+    setTimeout(tickClock, 1000 - (Date.now() % 1000) + 10);
+  }
+
+  /* ---------- Topbar & toast ---------- */
+  function renderTopbar() {
+    const themeLabel = state.theme === "dark" ? "切换到浅色" : "切换到深色";
+    const replies = USER ? USER.feedbackReplies || 0 : 0;
+    const pending = state.prefSuggestions.length + replies;
+    const platformNews = USER && USER.admin ? (USER.pendingAccounts || 0) + (USER.newFeedback || 0) : 0;
+    const onPlatform = state.view === "platform";
+    const settingsTip = replies ? `设置 · 管理员回复了你的意见` : pending ? `设置 · ${pending} 条建议待确认` : "设置";
+    return `
+      <header class="topbar">
+        <div class="topbar-inner">
+          ${renderClock()}
+          <div class="topbar-end">
+            <button class="pill pill-light" data-action="open-report" title="打开今天的日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
+            <button class="pill pill-light ${pending ? "has-dot" : ""}" data-action="open-prefs" title="${settingsTip}">${icon("sliders", 15)}<span class="hide-sm">设置</span></button>
+            <button class="pill pill-light" data-action="open-sources" title="岗位从哪里来">${icon("plug", 15)}<span class="hide-sm">数据源</span></button>
+            ${PLATFORM ? `<button class="pill ${onPlatform ? "pill-dark" : "pill-light"} ${platformNews && !onPlatform ? "has-dot" : ""}" data-action="toggle-platform" aria-pressed="${onPlatform}" title="${platformNews ? `平台 · ${USER.pendingAccounts ? `${USER.pendingAccounts} 个账号等你通过` : ""}${USER.pendingAccounts && USER.newFeedback ? "，" : ""}${USER.newFeedback ? `${USER.newFeedback} 条新意见` : ""}` : "平台：花费、账号和各项流水"}">${icon("chart", 15, "", 2.2)}<span class="hide-sm">平台</span></button>` : ""}
+            <button class="pill pill-light" data-action="open-add" title="添加一个岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>
+            <button class="icon-btn icon-btn-lg" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${icon(state.theme === "dark" ? "sun" : "moon", 18)}</button>
+            ${ADMIN ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="把收藏的岗位推送到飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
+          </div>
+        </div>
+      </header>`;
+  }
+
+  function toastHtml() {
+    return state.toast ? `<div class="toast">${icon("check", 16, "", 2.4)}<span>${esc(state.toast)}</span></div>` : "";
+  }
+
+  /* ---------- Motion helpers ---------- */
+  const indicatorMemory = {};
+
+  // Slide each segmented control's pill from where it was to the active button.
+  function placeIndicators() {
+    document.querySelectorAll("[data-indicator]").forEach(group => {
+      const key = group.dataset.indicator;
+      const ind = group.querySelector(":scope > .indicator");
+      const active = group.querySelector(":scope > button.is-on");
+      if (!ind) return;
+      if (!active) {
+        ind.style.opacity = "0";
+        delete indicatorMemory[key];
+        return;
+      }
+      const next = { x: active.offsetLeft, w: active.offsetWidth };
+      const prev = indicatorMemory[key] || next;
+      ind.style.transition = "none";
+      ind.style.width = `${prev.w}px`;
+      ind.style.transform = `translateX(${prev.x}px)`;
+      ind.style.opacity = "1";
+      void ind.offsetWidth;
+      ind.style.transition = "";
+      if (prev.x !== next.x || prev.w !== next.w) {
+        ind.style.width = `${next.w}px`;
+        ind.style.transform = `translateX(${next.x}px)`;
+      }
+      indicatorMemory[key] = next;
+    });
+  }
+
+  // FLIP: cards glide from their old spot to the new one; new cards rise in.
+  function captureRects() {
+    const rects = new Map();
+    document.querySelectorAll("[data-flip]").forEach(el => rects.set(el.dataset.flip, el.getBoundingClientRect()));
+    return rects;
+  }
+  function playFlip(before) {
+    let fresh = 0;
+    document.querySelectorAll("[data-flip]").forEach(el => {
+      if (!el.animate) return;
+      const prev = before.get(el.dataset.flip);
+      const now = el.getBoundingClientRect();
+      if (prev) {
+        const dx = prev.left - now.left;
+        const dy = prev.top - now.top;
+        if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+          el.animate([{ transform: `translate(${dx}px, ${dy}px)` }, { transform: "none" }], { duration: 480, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)" });
+        }
+      } else {
+        el.animate([{ opacity: 0, transform: "translateY(14px) scale(0.97)" }, { opacity: 1, transform: "none" }], { duration: 460, delay: Math.min(fresh++, 8) * 45, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", fill: "backwards" });
+      }
+    });
+  }
+
+  function runCounters() {
+    document.querySelectorAll("[data-count]").forEach(el => {
+      const to = Number(el.dataset.count);
+      const delay = Number(el.dataset.delay || 0);
+      const dur = 1100;
+      el.textContent = "0";
+      const start = performance.now() + delay;
+      const step = now => {
+        const t = Math.max(0, Math.min(1, (now - start) / dur));
+        el.textContent = String(Math.round(to * (1 - Math.pow(1 - t, 3))));
+        if (t < 1) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  /* ---------- Render ---------- */
+  let firstRender = true;
+
+  function render() {
+    if (firstRender) state.animPage = !reducedMotion;
+    const keepY = window.scrollY;
+    const scrolls = {};
+    document.querySelectorAll("[data-scroll]").forEach(el => { scrolls[el.dataset.scroll] = el.scrollTop; });
+    const before = state.flip && !reducedMotion ? captureRects() : null;
+    // Whatever field you were typing in keeps focus and caret across the full re-render.
+    const active = document.activeElement;
+    const focusId = active && /^(INPUT|TEXTAREA)$/.test(active.tagName) && active.id ? active.id : null;
+    let caret = null;
+    try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
+
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.privacy);
+    document.documentElement.dataset.theme = state.theme;
+    document.body.classList.toggle("is-locked", modal);
+    document.body.classList.toggle("chat-open", state.chatOpen);
+    document.body.classList.toggle("is-interview", state.view === "interview");
+    document.getElementById("app").innerHTML = `
+      ${state.view === "interview" ? renderInterview() : state.view === "platform" ? `${renderTopbar()}${renderPlatform()}${renderChat()}` : `${renderTopbar()}${renderScoring()}${renderBoard()}${renderChat()}`}
+      ${renderDrawer()}
+      ${renderAddDialog()}
+      ${renderLoginDialog()}
+      ${renderFeishu()}
+      ${renderPrivacyDialog()}
+      <div class="toast-slot" id="toast-slot" role="status" aria-live="polite">${toastHtml()}</div>`;
+
+    document.querySelectorAll("[data-scroll]").forEach(el => {
+      const y = scrolls[el.dataset.scroll];
+      if (y != null) el.scrollTop = y;
+    });
+    const log = document.getElementById("chat-log");
+    if (log && (state.chatToEnd || state.enter === "chat")) log.scrollTop = log.scrollHeight;
+    const mainLog = document.getElementById("main-log");
+    if (mainLog && state.chatToEnd) mainLog.scrollTop = mainLog.scrollHeight;
+    if (!firstRender && Math.abs(window.scrollY - keepY) > 1) window.scrollTo(0, keepY);
+
+    placeIndicators();
+    if (before) playFlip(before);
+    if (!reducedMotion) runCounters();
+    const chatInput = document.getElementById("chat-input");
+    if (chatInput) autoGrow(chatInput);
+    const target = focusId && document.getElementById(focusId);
+    if (target && (!modal || target.closest(".drawer, .dialog"))) {
+      target.focus({ preventScroll: true });
+      try { if (caret && caret[0] != null) target.setSelectionRange(caret[0], caret[1]); } catch (e) { /* range inputs have no caret */ }
+    }
+    if (state.enter === "add") document.getElementById("manual-url")?.focus({ preventScroll: true });
+    if (state.enter === "chat" && !modal) chatInput?.focus({ preventScroll: true });
+
+    firstRender = false;
+    state.animPage = false;
+    state.flip = false;
+    state.enter = null;
+    state.popId = null;
+    state.chatToEnd = false;
+    state.chat.forEach(m => { m.isNew = false; });
+    syncSourcesPoll();
+  }
+
+  // Async updates (agent replies) wait for an IME to finish the current word.
+  function renderWhenIdle() {
+    if (composing) renderPending = true;
+    else render();
+  }
+
+  function autoGrow(el) {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }
+
+  // Re-render the job list with the FLIP glide.
+  function relayout() {
+    state.flip = true;
+    render();
+  }
+
+  function toast(msg) {
+    state.toast = msg;
+    paintToast();
+    clearTimeout(state.toastTimer);
+    state.toastTimer = setTimeout(() => {
+      state.toast = "";
+      paintToast();
+    }, 2600);
+  }
+  function paintToast() {
+    const slot = document.getElementById("toast-slot");
+    if (slot) slot.innerHTML = toastHtml();
+  }
+
+  // The new theme grows as a circle from the toggle button where View Transitions exist.
+  function switchTheme(button) {
+    const apply = () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      render();
+    };
+    if (!document.startViewTransition || reducedMotion) {
+      apply();
+      return;
+    }
+    const r = button.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    const y = r.top + r.height / 2;
+    const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+    const transition = document.startViewTransition(apply);
+    transition.ready.then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 600, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", pseudoElement: "::view-transition-new(root)" }
+      );
+    }).catch(() => {});
+  }
+
+  // Accepting a suggestion writes it into the settings right away (and into an open draft, so the sheet shows it).
+  function resolvePref(id, accept, button) {
+    const apply = () => {
+      const s = state.prefSuggestions.find(x => x.id === id);
+      if (!s) return;
+      state.prefSuggestions = state.prefSuggestions.filter(x => x.id !== id);
+      if (accept) {
+        applyEffect(s.effect, state.settings);
+        if (state.settingsDraft) applyEffect(s.effect, state.settingsDraft);
+        toast("已采纳，设置已更新");
+      } else {
+        toast("已忽略这条建议");
+      }
+      relayout();
+    };
+    const card = button.closest(".sugg");
+    if (card && !reducedMotion) {
+      card.classList.add("is-leaving");
+      setTimeout(apply, 220);
+    } else {
+      apply();
+    }
+  }
+
+  function editDraft() {
+    if (!state.settingsDraft) state.settingsDraft = cloneSettings(state.settings);
+    return state.settingsDraft;
+  }
+
+  // Adds to your own lists in the open draft: a direction or company type (starts at 优先), a region (a place the
+  // board knows: 上海, Tokyo, 日本), or a company to follow.
+  function addOwn(field, raw) {
+    const v = String(raw || "").replace(/\s+/g, " ").trim();
+    if (!v) return;
+    const d = editDraft();
+    const n = Array.isArray(d[field]) ? d[field].length : Object.keys(d[field] || {}).length;
+    if (n >= OWN_MAX[field]) { toast(`最多 ${OWN_MAX[field]} 个`); return; }
+    if (field === "cities") {
+      const label = placeLabel(v);
+      if (!label) { toast(`没找到「${v}」，换成城市或国家的中文名试试`); return; }
+      d.cities = { ...d.cities, [label]: true };
+    } else if (field === "bloggers") {
+      const m = v.match(/(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})/i);
+      const handle = (m ? m[1] : v).replace(/^@/, "").toLowerCase();
+      if (!/^[a-z0-9_]{1,15}$/.test(handle)) { toast("X 账号只能有字母、数字和下划线，比如 @ai_jobs"); return; }
+      d.bloggers = d.bloggers || [];
+      if (!d.bloggers.includes(handle)) d.bloggers.push(handle);
+    } else if (field === "following") {
+      if (v.length < 2 || v.length > 60) { toast("公司名 2–60 个字"); return; }
+      d.following = d.following || [];
+      if (!d.following.some(x => x.toLowerCase() === v.toLowerCase())) d.following.push(v);
+    } else {
+      if (v.length > 20) { toast("20 个字以内"); return; }
+      if (!(v in d[field])) d[field] = { ...d[field], [v]: 3 };
+    }
+    const input = document.getElementById(`own-${field}`);
+    if (input) input.value = "";
+    render();
+  }
+
+  function addTag(field, raw) {
+    const v = String(raw || "").trim();
+    if (!v) return;
+    const d = editDraft();
+    if (!d[field].includes(v)) d[field].push(v);
+    render();
+  }
+
+  function saveSettings() {
+    const draft = state.settingsDraft;
+    const changes = draft ? describeChanges(state.settings, draft) : [];
+    if (!changes.length) return;
+    const before = prefHidden().length;
+    const followedBefore = state.settings.following || [];
+    const bloggersBefore = state.settings.bloggers || [];
+    state.settings = cloneSettings(draft);
+    const delta = prefHidden().length - before;
+    state.footShown = false;
+    relayout();
+    const saved = `已保存${delta > 0 ? `，收起了 ${delta} 个岗位` : delta < 0 ? `，恢复了 ${-delta} 个岗位` : ""}`;
+    if (!API) { toast(saved); return; }
+    const { following = [], bloggers = [], ...settings } = state.settings;
+    const same = (a, b) => a.toLowerCase() === b.toLowerCase();
+    const added = following.filter(n => !followedBefore.some(x => same(x, n)));
+    const removed = followedBefore.filter(n => !following.some(x => same(x, n)));
+    const blogAdded = bloggers.filter(h => !bloggersBefore.includes(h));
+    const blogRemoved = bloggersBefore.filter(h => !bloggers.includes(h));
+    const problems = [];
+    // Followed companies are saved one by one, then the board reloads: new regions or names bring new jobs.
+    let chain = api("PUT", "/api/preferences", { settings });
+    let res = null;
+    chain = chain.then(r => { res = r; });
+    added.forEach(name => { chain = chain.then(() => api("POST", "/api/following", { name }).catch(() => null)); });
+    removed.forEach(name => { chain = chain.then(() => api("DELETE", `/api/following/${encodeURIComponent(name)}`).catch(() => null)); });
+    blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(err => { problems.push(err.message); })); });
+    blogRemoved.forEach(h => { chain = chain.then(() => api("DELETE", `/api/bloggers/${encodeURIComponent(h)}`).catch(() => null)); });
+    chain.then(() => Promise.all([refreshFollowing(), refreshBloggers(), reloadJobs()])).then(() => {
+      relayout();
+      if (problems.length) { toast(problems[0]); return; } // e.g. no such account on X
+      if (res && res.renamed) toast("已保存，正在按新的方向和公司类型重新打分");
+      else if (res && res.rescore) toast("已保存，正在给新进来的岗位打分");
+      else toast(added.length ? `${saved}，正在找 ${added.length} 家公司的招聘页` : saved);
+      if (res && res.rescore) setTimeout(pollScoring, 1500);
+    }).catch(() => toast("设置没存到服务器，稍后再试"));
+  }
+  function refreshBloggers() {
+    return api("GET", "/api/bloggers").then(out => {
+      if (!out || !Array.isArray(out.followed)) return;
+      state.bloggers = out.followed;
+      state.bloggerSuggestions = out.suggestions || [];
+      state.settings.bloggers = out.followed.map(b => b.username);
+    });
+  }
+  function refreshFollowing() {
+    return api("GET", "/api/following").then(list => {
+      if (!Array.isArray(list)) return;
+      state.following = list;
+      state.settings.following = list.map(f => f.name);
+    });
+  }
+
+  /* ---------- Server (only when served by the backend) ---------- */
+  function api(method, path, body) {
+    if (!API) return Promise.resolve(null);
+    return fetch(path, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    }).then(r => {
+      if (r.status === 401) {
+        location.href = "/login"; // signed out (elsewhere, or the session ran out)
+        return new Promise(() => {});
+      }
+      return r.ok
+        ? r.json()
+        : r.json().catch(() => ({})).then(e => Promise.reject(new Error(typeof e.detail === "string" ? e.detail : `HTTP ${r.status}`)));
+    });
+  }
+  function saveAction(id, kind, on) {
+    api("POST", `/api/jobs/${id}/actions`, { kind, on }).catch(() => toast("没存到服务器，稍后再试"));
+  }
+
+  // Closing the 设置 sheet drops unsaved edits; say so instead of losing them silently.
+  function closeDrawer() {
+    const dropped = state.sheet === "prefs" && state.settingsDraft && describeChanges(state.settings, state.settingsDraft).length > 0;
+    state.drawerJobId = null;
+    state.sheet = null;
+    state.settingsDraft = null;
+    state.footShown = false;
+    render();
+    if (dropped) toast("没保存的改动已丢弃");
+  }
+
+  function sendChat(raw) {
+    if (CHAT_APP) {
+      sendToAgent(raw);
+      return;
+    }
+    const text = String(raw || "").trim();
+    if (!text || state.chatTyping) return;
+    pushChat({ role: "user", text });
+    state.drafts["chat-input"] = "";
+    state.chatTyping = true;
+    render();
+    const reply = agentReply(text);
+    setTimeout(() => {
+      state.chatTyping = false;
+      pushChat({ role: "agent", ...reply });
+      renderWhenIdle();
+    }, reducedMotion ? 120 : 650 + Math.min(text.length * 18, 900));
+  }
+
+  function applyProposal(id, accept) {
+    const m = state.chat.find(x => x.id === id);
+    if (!m?.proposal || m.proposal.status) return;
+    const p = m.proposal;
+    p.status = accept ? "applied" : "dismissed";
+    if (accept && p.kind === "pref") {
+      applyEffect(p.effect, state.settings);
+      if (state.settingsDraft) applyEffect(p.effect, state.settingsDraft);
+      p.doneText = "已记住";
+      pushChat({ role: "memo", text: "已记到偏好里" });
+      relayout();
+      return;
+    }
+    if (accept) pushChat({ role: "memo", text: p.doneText });
+    render();
+  }
+
+  function copyText(text, okMsg) {
+    const fallback = () => {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+      ta.remove();
+      toast(ok ? okMsg : "浏览器不允许复制，请手动选中复制");
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast(okMsg), fallback);
+    else fallback();
+  }
+
+  function toggleHide(id, button) {
+    const hiding = !state.hidden.has(id);
+    const apply = () => {
+      if (hiding) {
+        state.hidden.add(id);
+        state.bookmarked.delete(id);
+        state.liked.delete(id);
+        if (state.drawerJobId === id) state.drawerJobId = null;
+        toast("已隐藏，会用来更新偏好建议");
+      } else {
+        state.hidden.delete(id);
+        toast("已恢复显示");
+      }
+      saveAction(id, "hide", hiding);
+      relayout();
+    };
+    const card = button.closest(".card");
+    if (card && !reducedMotion) {
+      card.classList.add("is-leaving");
+      setTimeout(apply, 210);
+    } else {
+      apply();
+    }
+  }
+
+  // A list the browser agent pastes in: [{"url": "...", "text": "<whole page>"}, ...]
+  function pastedBatch(text) {
+    if (!/^\s*\[/.test(text)) return null;
+    try {
+      const list = JSON.parse(text);
+      return Array.isArray(list) && list.length && list.every(x => x && typeof x === "object") ? list : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function clearAddDraft() {
+    ["manual-url", "manual-company", "manual-title", "manual-jd"].forEach(k => { state.drafts[k] = ""; });
+    state.manualCity = null;
+    state.addOpen = false;
+  }
+  function importBatch(items) {
+    state.adding = true;
+    toast(`正在读 ${items.length} 个岗位并打分…`);
+    const host = u => String(u || "").toLowerCase();
+    const body = { items: items.slice(0, 100).map(x => ({
+      source: x.source || (host(x.url).includes("zhipin.com") ? "boss" : host(x.url).includes("maimai.cn") ? "maimai" : host(x.url).includes("linkedin.com") ? "linkedin" : "manual"),
+      url: x.url || null, text: String(x.text || x.jd || ""), company: x.company || "", title: x.title || "", city: x.city || "", salary: x.salary || ""
+    })) };
+    api("POST", "/api/jobs/import", body)
+      .then(res => {
+        const known = new Set(state.jobs.map(j => j.id));
+        res.jobs.filter(j => !known.has(j.id)).forEach(j => state.jobs.unshift(j));
+        clearAddDraft();
+        relayout();
+        toast(`带回 ${res.received} 个，新的 ${res.new} 个，${res.jobs.length} 个上了看板`);
+      })
+      .catch(err => toast(err.message || "导入失败，稍后再试"))
+      .finally(() => { state.adding = false; });
+  }
+
+  function addManualJob() {
+    const d = state.drafts;
+    const company = (d["manual-company"] || "").trim();
+    const title = (d["manual-title"] || "").trim();
+    const jd = (d["manual-jd"] || "").trim();
+    const city = state.manualCity;
+    const batch = API ? pastedBatch(jd) : null;
+    if (batch) {
+      if (!state.adding) importBatch(batch);
+      return;
+    }
+    const readsPage = API && jd.length >= 30;
+    if ((!company || !title) && !readsPage) {
+      toast(API ? "填上公司和岗位，或者把岗位页面整页粘进来" : "至少填写公司和岗位");
+      return;
+    }
+    const finish = job => {
+      state.jobs.unshift(job);
+      clearAddDraft();
+      state.sheet = null;
+      state.drawerJobId = job.id;
+      state.enter = "drawer";
+      relayout();
+      toast(`已加入看板：${job.companyShort || job.company} · ${job.title}`);
+    };
+    if (API) {
+      if (state.adding) return;
+      state.adding = true;
+      toast(company && title && city ? "正在打分，大约 10 秒…" : "正在认公司和岗位，再打分，大约 20 秒…");
+      api("POST", "/api/jobs", { company, title, city, url: (d["manual-url"] || "").trim() || null, jd })
+        .then(finish)
+        .catch(err => toast(err.message || "添加失败，稍后再试"))
+        .finally(() => { state.adding = false; });
+      return;
+    }
+    const job = {
+      id: `job-manual-${Date.now()}`,
+      company,
+      companyLogo: company.replace(/\s+/g, "").slice(0, 2).toUpperCase(),
+      companyType: "模型公司",
+      companySize: "规模待核实",
+      companyDiscovery: "手动添加",
+      title,
+      city: city || "北京",
+      remote: `${city || "北京"}线下`,
+      visa: (city || "北京") !== "北京",
+      level: "高级",
+      directions: ["大模型算法", "后训练"],
+      sourceType: "手动添加",
+      sourceDetail: detectSource(d["manual-url"]),
+      directKind: null,
+      applyUrl: (d["manual-url"] || "").trim() || "https://example.com/job",
+      postedAgo: "刚刚",
+      postedHours: 0,
+      dailyCurated: false,
+      verdict: "可试",
+      wlbTag: "WLB 待核查",
+      wlbLevel: "mid",
+      salaryHint: "暂无公开薪资数据",
+      oneLine: jd ? jd.slice(0, 88) : "你刚手动添加的岗位，已完成初评。",
+      scoresByResume: {
+        "cn-posttrain": { total: 84, dims: { direction: 88, skills: 84, seniority: 82, companyWlb: 78, constraints: 90 } },
+        "en-harness": { total: 81, dims: { direction: 84, skills: 80, seniority: 82, companyWlb: 78, constraints: 86 } }
+      },
+      analysis: {
+        companyMoves: "已加入公司追踪队列，下次同步会补上近期论文、开源和融资动态。",
+        jdSubtext: jd || "补充 JD 正文后，会抽取真实考察点。",
+        wlbCheck: "正在检索公开口碑。",
+        compInterview: "暂时没有可靠的公开薪资数据，系统不会编造。",
+        fitSummary: "已和你的简历做了初步对照。补充完整 JD 后会生成逐条改写建议。"
+      },
+      rewritesByResume: {
+        "cn-posttrain": { strategy: "把和这个岗位最相关的训练、评测量化成果放到第一屏。", items: [], gaps: ["补充完整 JD 后再生成逐条改写。"] },
+        "en-harness": { strategy: "Lead with reproducible evaluation and agent runtime metrics.", items: [], gaps: [] }
+      }
+    };
+    state.jobs.unshift(job);
+    clearAddDraft();
+    state.sheet = null;
+    state.drawerJobId = job.id;
+    state.enter = "drawer";
+    relayout();
+    toast(`已加入看板：${company} · ${title}`);
+  }
+
+  /* ---------- Events ---------- */
+  document.addEventListener("click", e => {
+    // The click that ends a bubble drag is not a tap.
+    if (bubbleJustDragged && e.target.closest(".chat-bubble")) {
+      bubbleJustDragged = false;
+      return;
+    }
+    // Clicking anywhere outside the filter popover closes it.
+    if (state.filterOpen && !e.target.closest(".filter-pop, .filter-btn")) {
+      state.filterOpen = false;
+      render();
+    }
+
+    const el = e.target.closest("[data-action]");
+    if (!el) return;
+    const id = el.dataset.id;
+    if (!ADMIN && MEMBER_BLOCKED.has(el.dataset.action)) {
+      toast("只有管理员能用");
+      return;
+    }
+
+    switch (el.dataset.action) {
+      case "noop":
+        return;
+      case "toggle-theme":
+        switchTheme(el);
+        break;
+      case "set-seg":
+        state.seg = el.dataset.val;
+        relayout();
+        break;
+      case "set-sort":
+        state.sortBy = el.dataset.val;
+        relayout();
+        break;
+      case "toggle-direct":
+        state.fSource = state.fSource === "x" ? "" : "x";
+        relayout();
+        break;
+      case "toggle-new":
+        state.fCond = state.fCond === "new" ? "" : "new";
+        relayout();
+        break;
+      case "toggle-filter":
+        state.filterOpen = !state.filterOpen;
+        if (state.filterOpen) state.enter = "pop";
+        render();
+        break;
+      case "reset-filters":
+        state.seg = "all";
+        state.fCity = "";
+        state.fSource = "";
+        state.fCond = "";
+        state.sortBy = "match";
+        state.search = "";
+        relayout();
+        break;
+      case "show-all":
+        state.showAll = !state.showAll;
+        relayout();
+        break;
+      case "open-drawer":
+        state.drawerJobId = id;
+        state.sheet = null;
+        state.enter = "drawer";
+        render();
+        break;
+      case "open-report":
+        state.drawerJobId = null;
+        state.sheet = "report";
+        state.enter = "drawer";
+        render();
+        break;
+      case "open-prefs":
+        loadMyFeedback();
+        state.acctEdit = null;
+        state.drawerJobId = null;
+        state.sheet = "prefs";
+        state.settingsDraft = cloneSettings(state.settings);
+        state.footShown = false;
+        state.enter = "drawer";
+        render();
+        break;
+      case "open-sources":
+        state.drawerJobId = null;
+        state.sheet = "sources";
+        state.enter = "drawer";
+        render();
+        refreshSources(false);
+        break;
+      case "source-toggle": {
+        const src = state.sources.find(x => x.key === el.dataset.key);
+        if (!src || src.kind === "soon") break;
+        const name = sourceSwitch(src);
+        if (src.kind === "auto") {
+          const on = state.settings.sources[name] === false;
+          saveSources({ ...state.settings.sources, [name]: on }, on ? "已开启公司官网" : "已关闭公司官网：每天不再读，看板上也不再显示").catch(() => {});
+        } else if (!src.enabled) {
+          startLogin(src.key);
+        } else {
+          saveSources({ ...state.settings.sources, [name]: false }, `已关闭${src.name}：助手不再去看，看板上也不再显示它的岗位`).catch(() => {});
+          if (src.state && src.state.running) api("POST", `/api/agent/${src.key}/stop`).catch(() => {});
+        }
+        break;
+      }
+      case "source-login":
+        startLogin(el.dataset.key, "login", true);
+        break;
+      case "source-check":
+        startLogin(el.dataset.key, "check", true);
+        break;
+      case "source-xrun":
+        api("POST", "/api/x/run").then(() => { toast("开始搜 X，读完和打完分大约要两三分钟"); refreshSources(false); }).catch(err => toast(err.message));
+        break;
+      case "source-run":
+        api("POST", `/api/agent/${el.dataset.key}/run`).then(() => { toast("助手开始看了，每页停几十秒，看完会自动刷新"); refreshSources(false); }).catch(err => toast(err.message));
+        break;
+      case "source-stop":
+        api("POST", `/api/agent/${el.dataset.key}/stop`).then(() => toast("好，助手看完这一页就停")).catch(err => toast(err.message));
+        break;
+      case "source-logout": {
+        const src = state.sources.find(x => x.key === el.dataset.key);
+        api("POST", `/api/agent/${el.dataset.key}/logout`).then(() => {
+          toast(`已退出${src ? src.name : ""}，助手不再用你的账号去看`);
+          return refreshSources(true);
+        }).catch(err => toast(err.message));
+        break;
+      }
+      case "source-clear":
+        api("POST", `/api/agent/${el.dataset.key}/clear`).then(() => { toast("好的，助手之后照常去看"); refreshSources(false); }).catch(err => toast(err.message));
+        break;
+      case "login-go":
+        if (state.login) {
+          openLive(state.login.key, state.login.mode);
+          render();
+        }
+        break;
+      case "login-done":
+        if (state.login) {
+          const key = state.login.key;
+          api("POST", `/api/agent/${key}/loggedin`).then(() => finishLogin(key)).catch(err => toast(err.message));
+        }
+        break;
+      case "check-done":
+        if (state.login) {
+          const key = state.login.key;
+          api("POST", `/api/agent/${key}/clear`).then(() => { closeLogin(); toast("好的，助手之后照常去看"); refreshSources(false); }).catch(err => toast(err.message));
+        }
+        break;
+      case "login-close":
+        closeLogin();
+        break;
+      case "acct-edit":
+        state.acctEdit = el.dataset.val || null;
+        if (state.acctEdit !== "email") state.emailStep = null;
+        if (state.acctEdit === "nickname") state.drafts["acct-nickname"] = USER.nickname || "";
+        render();
+        document.getElementById(state.acctEdit === "nickname" ? "acct-nickname" : state.acctEdit === "email" ? "bind-email" : USER.hasPassword ? "pw-old" : "pw-new")?.focus({ preventScroll: true });
+        break;
+      case "acct-nickname-save": {
+        const nickname = (state.drafts["acct-nickname"] || "").trim();
+        if (!nickname) {
+          toast("起个昵称吧");
+          break;
+        }
+        api("PUT", "/api/me", { nickname }).then(res => {
+          USER.nickname = res.nickname;
+          state.acctEdit = null;
+          render();
+          toast("昵称改好了");
+        }).catch(err => toast(err.message));
+        break;
+      }
+      case "bind-email-code":
+        bindEmailCode();
+        break;
+      case "bind-email-verify":
+        bindEmailVerify();
+        break;
+      case "feedback-send":
+        sendFeedback();
+        break;
+      case "acct-password-save": {
+        const oldPw = state.drafts["pw-old"] || "";
+        const newPw = state.drafts["pw-new"] || "";
+        if ((USER.hasPassword && !oldPw) || newPw.length < 8) {
+          toast(USER.hasPassword && !oldPw ? "先填原密码" : "新密码至少 8 位");
+          break;
+        }
+        api("POST", "/api/auth/password", { old: oldPw, new: newPw }).then(() => {
+          state.drafts["pw-old"] = "";
+          state.drafts["pw-new"] = "";
+          const first = !USER.hasPassword;
+          USER.hasPassword = true;
+          state.acctEdit = null;
+          render();
+          toast(first ? `密码设好了，以后也能用账号 ${USER.username} 登录` : "密码改好了，其他地方的登录都已退出");
+        }).catch(err => toast(err.message));
+        break;
+      }
+      case "acct-logout":
+        api("POST", "/api/auth/logout").finally(() => { location.href = "/login"; });
+        break;
+      case "acct-approve":
+        api("POST", `/api/accounts/${id}/approve`).then(() => { toast("已通过，对方现在可以登录了"); loadPlatform(); }).catch(err => toast(err.message));
+        break;
+      case "acct-remove":
+        if (String(state.removeId) !== String(id)) {
+          state.removeId = Number(id);
+          render();
+          break;
+        }
+        api("POST", `/api/accounts/${id}/remove`).then(() => { state.removeId = null; toast("已移除，连同这个账号的数据"); loadPlatform(); }).catch(err => toast(err.message));
+        break;
+      case "acct-role": {
+        const admin = el.dataset.val === "1";
+        api("POST", `/api/accounts/${id}/role`, { admin }).then(() => { toast(admin ? "已设为管理员" : "已改回成员"); loadPlatform(); }).catch(err => toast(err.message));
+        break;
+      }
+      case "toggle-platform":
+        openPlatform(state.view !== "platform");
+        break;
+      case "plat-tab":
+        state.platformTab = el.dataset.val;
+        render();
+        break;
+      case "plat-reply":
+        state.replyId = id ? Number(id) : null;
+        render();
+        if (id) document.getElementById(`reply-${id}`)?.focus({ preventScroll: true });
+        break;
+      case "plat-reply-send": {
+        const text = (state.drafts[`reply-${id}`] || "").trim();
+        if (!text) {
+          toast("写点什么再回复");
+          break;
+        }
+        api("POST", `/api/admin/feedback/${id}/reply`, { text }).then(item => {
+          state.drafts[`reply-${id}`] = "";
+          state.replyId = null;
+          if (state.platform) state.platform.feedback = state.platform.feedback.map(f => f.id === item.id ? { ...f, ...item } : f);
+          render();
+          toast("已回复，对方会在设置里看到");
+        }).catch(err => toast(err.message));
+        break;
+      }
+      case "plat-done": {
+        const status = el.dataset.val;
+        api("POST", `/api/admin/feedback/${id}/status`, { status }).then(item => {
+          if (state.platform) state.platform.feedback = state.platform.feedback.map(f => f.id === item.id ? { ...f, ...item } : f);
+          render();
+        }).catch(err => toast(err.message));
+        break;
+      }
+      case "close-drawer":
+        closeDrawer();
+        break;
+      case "detail-tab":
+        state.detailTab = el.dataset.tab;
+        render();
+        break;
+      case "toggle-fact":
+        toggleSet(state.openFacts, el.dataset.key);
+        render();
+        break;
+      case "select-resume":
+        state.resumeByJob[id] = el.dataset.resume;
+        render();
+        break;
+      case "toggle-book":
+        if (state.bookmarked.has(id)) {
+          state.bookmarked.delete(id);
+          toast("已取消收藏");
+          saveAction(id, "bookmark", false);
+        } else {
+          state.bookmarked.add(id);
+          state.hidden.delete(id);
+          state.popId = id;
+          toast("已收藏");
+          saveAction(id, "bookmark", true);
+        }
+        render();
+        break;
+      case "toggle-like":
+        if (state.liked.has(id)) {
+          state.liked.delete(id);
+          toast("已取消「很匹配」");
+          saveAction(id, "like", false);
+        } else {
+          state.liked.add(id);
+          state.hidden.delete(id);
+          toast("已标记很匹配，会用来更新偏好建议");
+          saveAction(id, "like", true);
+        }
+        render();
+        break;
+      case "toggle-hide":
+        toggleHide(id, el);
+        break;
+      case "open-feishu":
+        state.feishuIds = [id];
+        state.enter = "dialog";
+        render();
+        break;
+      case "open-feishu-batch":
+        if (!state.bookmarked.size) {
+          toast("先收藏至少 1 个岗位");
+          return;
+        }
+        state.feishuIds = [...state.bookmarked];
+        state.enter = "dialog";
+        render();
+        break;
+      case "close-feishu":
+        state.feishuIds = null;
+        render();
+        break;
+      case "confirm-feishu": {
+        const fresh = state.feishuIds.filter(x => !state.pushed.has(x));
+        if (API) {
+          if (state.pushing) return;
+          state.pushing = true;
+          el.disabled = true;
+          api("POST", "/api/feishu/push", { ids: fresh })
+            .then(res => {
+              fresh.forEach(x => state.pushed.add(x));
+              state.feishuIds = null;
+              render();
+              toast(res.skipped ? `已写入飞书 ${res.created} 条，${res.skipped} 条表里已有` : `已写入飞书 ${res.created} 条`);
+            })
+            .catch(err => { el.disabled = false; toast(err.message || "写入飞书失败，稍后再试"); })
+            .finally(() => { state.pushing = false; });
+          return;
+        }
+        fresh.forEach(x => state.pushed.add(x));
+        state.feishuIds = null;
+        render();
+        toast(`已写入飞书 ${fresh.length} 条（演示）`);
+        break;
+      }
+      case "set-weight": {
+        const d = editDraft()[el.dataset.field];
+        d[el.dataset.key] = ((d[el.dataset.key] ?? 2) + 3) % 4; // 优先 → 可以 → 少推 → 不看 → 优先
+        render();
+        break;
+      }
+      case "set-flag": {
+        const d = editDraft()[el.dataset.field];
+        d[el.dataset.key] = !d[el.dataset.key];
+        render();
+        break;
+      }
+      case "set-choice":
+        editDraft()[el.dataset.field] = el.dataset.val;
+        render();
+        break;
+      case "set-switch": {
+        const d = editDraft();
+        if (el.dataset.key) d[el.dataset.field][el.dataset.key] = !d[el.dataset.field][el.dataset.key];
+        else d[el.dataset.field] = !d[el.dataset.field];
+        render();
+        break;
+      }
+      case "remove-tag": {
+        const d = editDraft();
+        d[el.dataset.field] = d[el.dataset.field].filter(x => x !== el.dataset.val);
+        render();
+        break;
+      }
+      case "remove-own": {
+        const d = editDraft();
+        const field = el.dataset.field;
+        if (field === "following" || field === "bloggers") d[field] = (d[field] || []).filter(x => x !== el.dataset.key);
+        else {
+          d[field] = { ...d[field] };
+          delete d[field][el.dataset.key];
+        }
+        render();
+        break;
+      }
+      case "reset-settings":
+        state.settingsDraft = cloneSettings(state.settings);
+        render();
+        break;
+      case "save-settings":
+        saveSettings();
+        break;
+      case "new-chat":
+        if (state.sending) break;
+        state.conv = null;
+        state.histOpen = false;
+        state.picks.clear();
+        state.files = [];
+        render();
+        document.getElementById("chat-input")?.focus({ preventScroll: true });
+        break;
+      case "toggle-history":
+        if (state.sending) break;
+        state.histOpen = !state.histOpen;
+        if (state.histOpen) loadConversations();
+        render();
+        break;
+      case "open-conv":
+        openConversation(id);
+        break;
+      case "go-board":
+        // Leaving an interview started again from 设置: nothing changes until 就这样.
+        state.view = "board";
+        state.conv = null;
+        state.picks.clear();
+        state.files = [];
+        state.animPage = !reducedMotion;
+        render();
+        window.scrollTo(0, 0);
+        break;
+      case "attach":
+        askBeforeUpload(null);
+        break;
+      case "privacy-ok":
+        agreePrivacy();
+        break;
+      case "privacy-cancel":
+        state.privacy = null;
+        render();
+        break;
+      case "remove-file":
+        state.files.splice(Number(id), 1);
+        render();
+        break;
+      case "pick-choice": {
+        const msgs = state.conv ? state.conv.messages : [];
+        const open = openQuestion(msgs);
+        const val = el.dataset.val;
+        if (!open) break;
+        if (!open.multi) {
+          state.picks.clear();
+          state.picks.add(val);
+          sendToAgent(state.drafts["chat-input"]);
+          break;
+        }
+        toggleSet(state.picks, val);
+        render();
+        break;
+      }
+      case "send-main":
+        sendToAgent(state.drafts["chat-input"]);
+        break;
+      case "quick-main":
+        sendToAgent(el.dataset.text);
+        break;
+      case "proposal-apply":
+        decideServerProposal(id, "apply");
+        break;
+      case "proposal-dismiss":
+        decideServerProposal(id, "dismiss");
+        break;
+      case "confirm-draft":
+        confirmInterview();
+        break;
+      case "redo-interview":
+        startInterview(true);
+        break;
+      case "open-chat":
+        state.chatOpen = true;
+        state.enter = "chat";
+        render();
+        break;
+      case "close-chat":
+        state.chatOpen = false;
+        state.enter = "fab";
+        render();
+        break;
+      case "send-chat":
+        sendChat(state.drafts["chat-input"]);
+        break;
+      case "quick-chat":
+        sendChat(el.dataset.text);
+        break;
+      case "apply-proposal":
+        applyProposal(id, true);
+        break;
+      case "accept-company":
+        decideCompany(id, "accept");
+        break;
+      case "accept-blogger":
+        decideBlogger(id, "accept");
+        break;
+      case "dismiss-blogger":
+        decideBlogger(id, "dismiss");
+        break;
+      case "toggle-draft-pick":
+        toggleSet(state.draftDropped, el.dataset.val);
+        render();
+        break;
+      case "dismiss-company":
+        decideCompany(id, "dismiss");
+        break;
+      case "dismiss-proposal":
+        applyProposal(id, false);
+        break;
+      case "copy-msg": {
+        const m = state.chat.find(x => x.id === id);
+        if (m?.email) copyText(m.email, "已复制邮件");
+        break;
+      }
+      case "ask-about": {
+        const job = state.jobs.find(j => j.id === id);
+        if (!job) return;
+        state.drawerJobId = null;
+        state.sheet = null;
+        state.chatOpen = true;
+        state.enter = "chat";
+        if (CHAT_APP) {
+          if (state.sending) {
+            render();
+            toast("上一条还在回答，等它写完");
+            break;
+          }
+          state.conv = null; // a fresh conversation about this job
+          state.histOpen = false;
+          state.askJob = job.id;
+        }
+        sendChat(`为什么 ${shortName(job)} 是 ${scoreOf(job).total} 分？还能怎么准备？`);
+        break;
+      }
+      case "accept-pref":
+        resolvePref(id, true, el);
+        break;
+      case "ignore-pref":
+        resolvePref(id, false, el);
+        break;
+      case "open-add":
+        state.addOpen = true;
+        state.enter = "add";
+        render();
+        break;
+      case "close-add":
+        state.addOpen = false;
+        render();
+        break;
+      case "manual-city":
+        state.manualCity = state.manualCity === el.dataset.val ? null : el.dataset.val; // tap again to let the page decide
+        render();
+        break;
+      case "submit-manual":
+        addManualJob();
+        break;
+    }
+  });
+
+  // Search re-renders the board. Skip while an IME is composing so pinyin input isn't cut off.
+  function rerenderSearch() {
+    const cur = document.getElementById("job-search");
+    const pos = cur ? cur.selectionStart : null;
+    relayout();
+    const next = document.getElementById("job-search");
+    if (next) {
+      next.focus({ preventScroll: true });
+      if (pos != null) next.setSelectionRange(pos, pos);
+    }
+  }
+
+  document.addEventListener("input", e => {
+    const t = e.target;
+    if (t.id === "job-search") {
+      state.search = t.value;
+      if (!e.isComposing) rerenderSearch();
+      return;
+    }
+    if (t.dataset && "draft" in t.dataset) state.drafts[t.id] = t.value;
+    if (t.id === "chat-input") autoGrow(t);
+    if (t.id === "set-salary") {
+      const v = Number(t.value);
+      const d = editDraft();
+      d.salaryFloor = v;
+      t.style.setProperty("--pct", `${(v / unitOf(d).max) * 100}%`);
+      const label = document.getElementById("set-salary-val");
+      if (label) label.textContent = v ? v.toLocaleString("en-US") : "不限";
+      paintSetFoot();
+      return;
+    }
+    // A region picked from the suggestions is added right away; a typed one waits for Enter.
+    if (t.dataset && t.dataset.ownField === "cities" && (!(e instanceof InputEvent) || e.inputType === "insertReplacementText")
+        && PLACES.some(x => x.label === t.value.trim())) {
+      addOwn("cities", t.value);
+      return;
+    }
+    if (t.id === "manual-url") {
+      // Light up the detected source chip without re-rendering, so typing isn't interrupted.
+      const src = detectSource(t.value);
+      document.querySelectorAll("[data-source-chip]").forEach(chip => chip.classList.toggle("is-on", chip.dataset.sourceChip === src));
+    }
+  });
+
+  // The 筛选 dropdowns (and the city of 添加 a job).
+  document.addEventListener("change", e => {
+    const sel = e.target.closest && e.target.closest("select[data-select]");
+    if (!sel) return;
+    const key = sel.dataset.select;
+    if (key === "manualCity") {
+      state.manualCity = sel.value || null;
+      return;
+    }
+    if (key === "salaryUnit") { // keep about the same floor in the new unit
+      const d = editDraft();
+      const from = unitOf(d);
+      const to = UNITS.find(u => u.key === sel.value) || from;
+      const cny = (d.salaryFloor || 0) * from.cnyYear;
+      d.salaryUnit = to.key;
+      d.salaryFloor = cny ? Math.min(to.max, Math.max(to.step, Math.round(cny / to.cnyYear / to.step) * to.step)) : 0;
+      render();
+      return;
+    }
+    if (key === "homeCountry") {
+      editDraft().homeCountry = sel.value;
+      render();
+      return;
+    }
+    state[key] = sel.value;
+    relayout();
+  });
+
+  document.addEventListener("compositionstart", () => { composing = true; });
+  document.addEventListener("compositionend", e => {
+    composing = false;
+    if (e.target.id === "job-search") {
+      state.search = e.target.value;
+      rerenderSearch();
+      return;
+    }
+    if (renderPending) {
+      renderPending = false;
+      render();
+    }
+  });
+
+  document.addEventListener("keydown", e => {
+    const active = document.activeElement;
+    const tag = active?.tagName;
+    const typing = tag === "INPUT" || tag === "TEXTAREA" || active?.isContentEditable;
+    // Enter sends a chat message or adds a tag; Shift+Enter and IME confirmation are left alone.
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+      if (active?.id === "chat-input") {
+        e.preventDefault();
+        sendChat(active.value);
+        return;
+      }
+      if (active?.dataset?.tagField) {
+        e.preventDefault();
+        addTag(active.dataset.tagField, active.value);
+        return;
+      }
+      if (active?.dataset?.ownField) {
+        e.preventDefault();
+        addOwn(active.dataset.ownField, active.value);
+        return;
+      }
+    }
+    if (e.key === "Escape") {
+      if (state.privacy) {
+        state.privacy = null;
+        render();
+      } else if (state.login) {
+        closeLogin();
+      } else if (state.addOpen) {
+        state.addOpen = false;
+        render();
+      } else if (state.feishuIds) {
+        state.feishuIds = null;
+        render();
+      } else if (state.drawerJobId || state.sheet) {
+        closeDrawer();
+      } else if (state.filterOpen) {
+        state.filterOpen = false;
+        render();
+      } else if (state.chatOpen && state.histOpen) {
+        state.histOpen = false;
+        render();
+      } else if (state.chatOpen) {
+        state.chatOpen = false;
+        state.enter = "fab";
+        render();
+      } else if (typing) {
+        active.blur();
+      }
+      return;
+    }
+    if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-action]')) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+
+  // Files dropped on the interview or on the Ask Me panel go with the next message. Dropped anywhere else they are
+  // ignored, instead of the browser leaving the board to open them.
+  const dragsFiles = e => Array.from(e.dataTransfer?.types || []).includes("Files");
+  function dropZone(e) { return e.target instanceof Element ? e.target.closest("[data-drop]") : null; }
+  function clearDrop(except) { document.querySelectorAll("[data-drop].is-over").forEach(z => { if (z !== except) z.classList.remove("is-over"); }); }
+  document.addEventListener("dragover", e => {
+    if (!CHAT_APP || !dragsFiles(e)) return;
+    e.preventDefault();
+    const zone = dropZone(e);
+    e.dataTransfer.dropEffect = zone ? "copy" : "none";
+    clearDrop(zone);
+    if (zone) zone.classList.add("is-over");
+  });
+  document.addEventListener("dragleave", e => {
+    if (!CHAT_APP) return;
+    const zone = dropZone(e);
+    if (zone && !zone.contains(e.relatedTarget)) zone.classList.remove("is-over");
+  });
+  document.addEventListener("drop", e => {
+    if (!CHAT_APP || !dragsFiles(e)) return;
+    e.preventDefault();
+    const zone = dropZone(e);
+    clearDrop(null);
+    if (zone && e.dataTransfer.files.length) askBeforeUpload([...e.dataTransfer.files]);
+  });
+
+  // Ask Me bubble: follow the pointer while dragging, then spring to the nearer screen edge.
+  document.addEventListener("pointerdown", e => {
+    const el = e.target.closest(".chat-bubble");
+    if (!el || e.button !== 0) return;
+    const r = el.getBoundingClientRect();
+    bubbleDrag = { el, id: e.pointerId, ox: e.clientX - r.left, oy: e.clientY - r.top, sx: e.clientX, sy: e.clientY, x: r.left, y: r.top, moved: false };
+    bubbleJustDragged = false;
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events have no live pointer */ }
+  });
+  document.addEventListener("pointermove", e => {
+    const d = bubbleDrag;
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 5) return;
+    d.moved = true;
+    const w = viewW();
+    d.x = Math.min(Math.max(e.clientX - d.ox, 4), w - BUBBLE - 4);
+    d.y = Math.min(Math.max(e.clientY - d.oy, 4), window.innerHeight - BUBBLE - 4);
+    d.el.classList.add("is-dragging");
+    d.el.classList.remove("is-entering");
+    d.el.classList.toggle("on-left", d.x + BUBBLE / 2 < w / 2);
+    d.el.style.setProperty("--bx", `${d.x}px`);
+    d.el.style.setProperty("--by", `${d.y}px`);
+  });
+  function endBubbleDrag(e) {
+    const d = bubbleDrag;
+    if (!d || e.pointerId !== d.id) return;
+    bubbleDrag = null;
+    if (!d.moved) return; // a plain tap: the click handler opens the chat
+    bubbleJustDragged = true;
+    setTimeout(() => { bubbleJustDragged = false; }, 0);
+    state.bubble = { side: d.x + BUBBLE / 2 < viewW() / 2 ? "left" : "right", y: clampBubbleY(d.y) };
+    d.el.classList.remove("is-dragging");
+    placeBubble(d.el);
+  }
+  document.addEventListener("pointerup", endBubbleDrag);
+  document.addEventListener("pointercancel", endBubbleDrag);
+
+  window.addEventListener("resize", () => {
+    // Keep the sliding pills aligned when the layout reflows.
+    Object.keys(indicatorMemory).forEach(k => delete indicatorMemory[k]);
+    placeIndicators();
+    const bubble = document.querySelector(".chat-bubble");
+    if (bubble && !bubbleDrag) placeBubble(bubble);
+  });
+
+  seedChat();
+  state.view = initialView();
+  if (location.hash === "#sources") state.sheet = "sources";
+  if (location.hash === "#platform" && PLATFORM && state.view === "board") state.view = "platform";
+  const bound = new URLSearchParams(location.search).get("bound"); // back from binding GitHub in 设置
+  if (bound) {
+    try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) { /* file:// */ }
+    if (bound === "github") state.sheet = "prefs";
+  }
+  render();
+  tickClock();
+  if (state.sheet === "sources") refreshSources(false);
+  if (state.sheet === "prefs") loadMyFeedback();
+  if (state.view === "platform") loadPlatform();
+  if (bound) toast(bound === "github" ? "GitHub 绑好了，以后也能用它登录" : "这个 GitHub 账号已经绑在别的账号上了");
+  if (CHAT_APP) {
+    if (state.view === "interview") startInterview(false);
+    else pollScoring();
+  }
+})();

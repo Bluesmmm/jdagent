@@ -1,0 +1,55 @@
+{
+ "requisitionList": [
+  {
+   "id": "18e209fc-5d0e-4b61-94ce-e73ec974de2c",
+   "name": "Forward Deployed Engineer（AI Agent）",
+   "title": "",
+   "summary": "**【この求人を一言でいうと】**\n大手企業のコンタクトセンターに、Recho（レコー）が自社開発する音声AI Agent（電話を伴う業務をAI Agentが自然な対話で代行）を導入するエンジニアのポジションです。導入先企業の業務やシステムを深く理解したうえで、AI Agentの応対内容の設計や、顧客管理システムをはじめとする社内システムとの連携を担い、各社の業務目的に応じて設定した成果を達成するまで、技術的な改善を重ねるミッションを持ちます。あわせて、個別プロジェクトで開発した機能のうち汎用性の高いものを見極め、AI Agentのプロダクト基盤へ展開する役割も担います。お客様先に常駐する働き方ではなく、プロジェクトマネージャーを含むチーム制で導入を推進します。想定年収は500万〜1,000万円程度（応相談）で、勤務地は東京・半蔵門（一部リモート可）です。\n\n**■こんな経歴の方に向いています**\n- SIer・ITコンサル・事業会社で、要件定義から実装まで一貫して担い、複数システムの連携・統合を手がけてきたエンジニアの方\n- CRM・CTIなど業務システムとのAPI連携の経験をお持ち…",
+   "careerPageId": "4YBvb04Yvhp0",
+   "coverImageId": "bee3cb86-989f-4f22-a8d8-c725df05bd49",
+   "formOfEmployment": "正社員",
+   "location": "半蔵門WeWork（東京都千代田区麹町2-3-2 半蔵門PREX North）\n出社推奨（一部リモートワーク可能）",
+   "textType": "text/markdown",
+   "careerPageGroupNameList": [
+    {
+     "id": "6d3d5133-4a27-4299-9c02-5e85fabc3cf8",
+     "name": "PROJECT"
+    }
+   ]
+  },
+  {
+   "id": "2b7c009f-3c2a-4840-940e-889a5defd999",
+   "name": "Senior AI Inference Engineer (LLM & Speech Models)",
+   "title": "",
+   "summary": "## In short\n\nYou'll design and build Recho's inference framework for speech models and LLMs, and you'll own its throughput and GPU cost. This is a hands-on senior role: you'll architect the system and write much of the code yourself.\n\n- **Team language:** English (Japanese not required)\n- **Salary:** ¥10M–¥20M per year, plus stock options\n- **Location:** Tokyo (Hanzomon), hybrid. Candidates based outside Japan are welcome. We offer visa sponsorship and relocation support, and we're open to discu…",
+   "careerPageId": "tx6phR-kUlW5",
+   "coverImageId": "25d7ce34-5fab-4c3d-892d-98654b89d112",
+   "formOfEmployment": "Employment type: Full-time, permanent. Starting with a paid contract engagement first is also an option.",
+   "location": "WeWork Hanzomon (Hanzomon PREX North, 2-3-2 Kojimachi, Chiyoda-ku, Tokyo)\nHybrid: mostly in the office, with some remote work. For candidates based outside Japan, remote arrangements are open to discussion.",
+   "textType": "text/markdown",
+   "careerPageGroupNameList": [
+    {
+     "id": "46f18e23-80a9-4653-8388-b219497752e6",
+     "name": "R&D"
+    }
+   ]
+  },
+  {
+   "id": "3ccd8ac2-b71f-40ca-82f2-b3dc70f0101a",
+   "name": "LLMデータエンジニア（シニア / 学習データ / 評価設計）",
+   "title": "",
+   "summary": "**【この求人を一言でいうと】**\nRecho（レコー）のAIを賢くするための“教材”（学習データ・評価データ）を、実際の業務データから一貫して設計・構築するLLMデータエンジニアのポジションです。通話ログや業務システムから、モデルに何を学ばせるかを考えてデータを作り、品質を担保する仕組み化を担います。今は案件ごとに属人的な工程を、再現性のある標準フローに変えるフェーズです。チーム内の公用語は英語ですが、本ポジションは日本語TTSの品質を扱う性質上、日本語でのコミュニケーション（N2レベルを目安）が必須です。年収は1,000万～2,000万円（応相談）。勤務地は原則として、半蔵門オフィス（ハイブリッド前提）です。ただし、海外居住者や遠方の方からのご応募、フルリモート・ビザ取得サポート等についても柔軟に相談に応じます。\n\n**■こんな経歴の方に向いています**\n- 基盤モデル企業で、ポストトレーニング用データ（SFT・選好・合成データ）を構築してきた方\n- CS・対話AI企業で、実際の業務ログや業務システムと向き合い、学習データを設計してきた方\n- データエンジニア／MLエンジニアとして…",
+   "careerPageId": "IGRjOt08b5LT",
+   "coverImageId": "9aad19cb-4f0c-45e6-9941-894cd0bbe1b9",
+   "formOfEmployment": "正社員",
+   "location": "半蔵門WeWork（東京都千代田区麹町2-3-2 半蔵門PREX North）\n出社推奨（一部リモートワーク可能）",
+   "textType": "text/markdown",
+   "careerPageGroupNameList": [
+    {
+     "id": "46f18e23-80a9-4653-8388-b219497752e6",
+     "name": "R&D"
+    }
+   ]
+  }
+ ]
+}

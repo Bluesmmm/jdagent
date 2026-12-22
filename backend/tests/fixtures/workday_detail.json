@@ -1,0 +1,74 @@
+{
+ "Hong Kong": {
+  "jobPostingInfo": {
+   "title": "Sales Operation Specialist",
+   "jobDescription": "<p>NVIDIA is the world leader in Visual Computing. Our team manages all orders from customers. We work with sales leaders, regional sales operations teams, business operations, and Product Management to align business and financial goals. We are seeking an energetic Sales Operation Specialist in Hon</p>",
+   "postedOn": "Posted 7 Days Ago",
+   "startDate": "2026-12-10",
+   "jobReqId": "JR2031252",
+   "timeType": "Full time",
+   "jobRequisitionLocation": {
+    "descriptor": "Hong Kong, STP",
+    "country": {
+     "descriptor": "Hong Kong",
+     "id": "d4afdeb461d446e4babd204bd102dba8",
+     "alpha2Code": "HK"
+    }
+   },
+   "location": "Hong Kong, STP",
+   "country": {
+    "descriptor": "Hong Kong",
+    "id": "d4afdeb461d446e4babd204bd102dba8"
+   },
+   "externalUrl": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/Hong-Kong-STP/Sales-Operation-Specialist_JR2031252"
+  }
+ },
+ "Singapore": {
+  "jobPostingInfo": {
+   "title": "Research Intern, Robotics - 2027",
+   "jobDescription": "<p><span style=\"color:#212121\">NVIDIA Research is seeking research interns in Singapore to advance fundamental and applied robotics research, with a particular focus on agentic robotics.</span></p><p><span style=\"color:#212121\">We are interested in exploring how AI agents can autonomously develop, r</p>",
+   "postedOn": "Posted 8 Days Ago",
+   "startDate": "2026-12-09",
+   "jobReqId": "JR2031197",
+   "timeType": "Full time",
+   "jobRequisitionLocation": {
+    "descriptor": "Singapore, Pasir Panjang",
+    "country": {
+     "descriptor": "Singapore",
+     "id": "80938777cac5440fab50d729f9634969",
+     "alpha2Code": "SG"
+    }
+   },
+   "location": "Singapore, Pasir Panjang",
+   "country": {
+    "descriptor": "Singapore",
+    "id": "80938777cac5440fab50d729f9634969"
+   },
+   "externalUrl": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/Singapore-Pasir-Panjang/Research-Intern--Robotics---2027_JR2031197"
+  }
+ },
+ "Beijing": {
+  "jobPostingInfo": {
+   "title": "Software Engineer Intern - NVEX, 2027",
+   "jobDescription": "<p>NVIDIA has been transforming computer graphics, PC gaming, and accelerated computing for more than 25 years. It’s a unique legacy of innovation that’s fueled by great technology and amazing people. Today, we’re tapping into the unlimited potential of AI to define the next era of computing. An era</p>",
+   "postedOn": "Posted 30+ Days Ago",
+   "startDate": "2026-10-23",
+   "jobReqId": "JR2028186",
+   "timeType": "Full time",
+   "jobRequisitionLocation": {
+    "descriptor": "China, Beijing",
+    "country": {
+     "descriptor": "China",
+     "id": "6cb77610a8a543aea2d6bc10457e35d4",
+     "alpha2Code": "CN"
+    }
+   },
+   "location": "China, Beijing",
+   "country": {
+    "descriptor": "China",
+    "id": "6cb77610a8a543aea2d6bc10457e35d4"
+   },
+   "externalUrl": "https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite/job/China-Beijing/Software-Engineer-Intern---NVEX--2027_JR2028186"
+  }
+ }
+}

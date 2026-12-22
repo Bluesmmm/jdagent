@@ -1,0 +1,194 @@
+{
+ "status": 200,
+ "error": {
+  "message": "",
+  "body": ""
+ },
+ "data": {
+  "positions": [
+   {
+    "id": 1970393557107250,
+    "displayJobId": "200069132",
+    "name": "Software Engineer 2 - Voice Agent",
+    "locations": [
+     "China, Beijing, Beijing"
+    ],
+    "standardizedLocations": [
+     "Beijing, Beijing, CN"
+    ],
+    "postedTs": 1796572800,
+    "solrScore": null,
+    "stars": 0,
+    "department": "Software Engineering",
+    "creationTs": 1796014930,
+    "isHot": 0,
+    "workLocationOption": "onsite",
+    "locationFlexibility": null,
+    "atsJobId": "200069132",
+    "positionUrl": "/careers/job/1970393557107250"
+   },
+   {
+    "id": 1970393557130770,
+    "displayJobId": "200070160",
+    "name": "Senior Software Engineer - Azure Intelligent Container Platform team",
+    "locations": [
+     "China, Beijing, Beijing"
+    ],
+    "standardizedLocations": [
+     "Beijing, Beijing, CN"
+    ],
+    "postedTs": 1796659200,
+    "solrScore": null,
+    "stars": 0,
+    "department": "Software Engineering",
+    "creationTs": 1796665004,
+    "isHot": 0,
+    "workLocationOption": "onsite",
+    "locationFlexibility": null,
+    "atsJobId": "200070160",
+    "positionUrl": "/careers/job/1970393557130770"
+   }
+  ],
+  "filterDef": {
+   "facets": {
+    "locations": [
+     [
+      "Remote",
+      999999
+     ],
+     [
+      "Redmond, WA, United States",
+      789
+     ]
+    ]
+   },
+   "smartFilters": [
+    {
+     "type": "toggle",
+     "filterName": "include_remote",
+     "title": "Include eligible remote jobs",
+     "options": null,
+     "tooltip": "When selected, the results will include remote job opportunities",
+     "extraData": {},
+     "displayCount": 10,
+     "translateOptions": false,
+     "allowFreeText": false
+    },
+    {
+     "type": "single_select",
+     "filterName": "distance",
+     "title": "Distance",
+     "options": [
+      {
+       "label": "Within 8 km",
+       "value": "8"
+      },
+      {
+       "label": "Within 16 km",
+       "value": "16"
+      },
+      {
+       "label": "Within 40 km",
+       "value": "40"
+      },
+      {
+       "label": "Within 80 km",
+       "value": "80"
+      },
+      {
+       "label": "Within 160 km",
+       "value": "160"
+      }
+     ],
+     "tooltip": null,
+     "extraData": {},
+     "displayCount": 10,
+     "translateOptions": false,
+     "allowFreeText": false
+    }
+   ],
+   "allFilters": [
+    {
+     "type": "multi_select",
+     "filterName": "roletype",
+     "title": "Role type",
+     "options": [
+      {
+       "label": "INDIVIDUAL CONTRIBUTOR",
+       "value": "individual contributor"
+      },
+      {
+       "label": "PEOPLE MANAGER",
+       "value": "people manager"
+      }
+     ],
+     "tooltip": null,
+     "extraData": {},
+     "displayCount": 50,
+     "translateOptions": true,
+     "allowFreeText": false
+    },
+    {
+     "type": "multi_select",
+     "filterName": "employment_type",
+     "title": "Employment type",
+     "options": [
+      {
+       "label": "FULL-TIME",
+       "value": "full-time"
+      },
+      {
+       "label": "INTERNSHIP",
+       "value": "internship"
+      },
+      {
+       "label": "PART-TIME",
+       "value": "part-time"
+      },
+      {
+       "label": "POST DOC RESEARCH",
+       "value": "post doc research"
+      },
+      {
+       "label": "TEMP/CONTRACT",
+       "value": "temp/contract"
+      }
+     ],
+     "tooltip": null,
+     "extraData": {},
+     "displayCount": 50,
+     "translateOptions": true,
+     "allowFreeText": false
+    }
+   ]
+  },
+  "count": 20,
+  "sortBy": "di",
+  "appliedFilters": {
+   "distance": [
+    "160"
+   ],
+   "includeRemote": [
+    "1"
+   ],
+   "includeRelocation": [
+    "0"
+   ],
+   "employmentType": [
+    "full-time"
+   ],
+   "profession": [
+    "software engineering"
+   ]
+  },
+  "debug": {},
+  "savedSearchMetadata": {
+   "savedSearchParamsHash": null,
+   "isSavedSearchActive": false
+  },
+  "resultsMetaData": {
+   "usedFuzzSearch": false
+  }
+ },
+ "metadata": null
+}

@@ -1,0 +1,195 @@
+"""Shapes database rows into the objects the board (prototype_web_demo/app.js) renders, for one account:
+window.DEMO_JOBS, DEMO_RESUMES, DEMO_PREFS, DEMO_SYNC, DEMO_STATE (your bookmarks, hides, likes) and DEMO_PROFILE.
+Jobs are shared; scores, insights, preferences and actions are each account's own."""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from datetime import datetime, timedelta, timezone
+
+from . import bloggers, db, following
+from .agent import sources_overview
+from .normalize import ago, parse_time as _parse_time
+from .places import COUNTRIES, PLACES
+from .prefs import DEFAULT_SETTINGS, pay_cny_year, salary_units
+from .userprefs import get_profile, get_sources, onboarded, set_sources, user_settings  # noqa: F401
+
+SOURCE_LABELS = {
+    "greenhouse": ("官网直采", "Greenhouse"),
+    "lever": ("官网直采", "Lever"),
+    "ashby": ("官网直采", "Ashby"),
+    "microsoft": ("官网直采", "微软招聘"),
+    "tencent": ("官网直采", "腾讯招聘"),
+    "alibaba": ("官网直采", "阿里招聘"),
+    "boss": ("BOSS直聘", "BOSS直聘"),
+    "maimai": ("脉脉", "脉脉"),
+    "linkedin": ("LinkedIn", "LinkedIn"),
+    "x": ("X 团队直招", "X"),
+    "manual": ("手动添加", "手动添加"),
+}
+CURATED_DAYS = 3
+
+
+
+
+def logo_for(name: str) -> str:
+    name = (name or "?").strip()
+    if re.match(r"[一-鿿]", name):
+        return name[:2]
+    words = re.findall(r"[A-Za-z0-9]+", name)
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    return (words[0][:2] if words else name[:2]).upper()
+
+
+_settings = user_settings  # older name, still used around the code
+
+
+def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
+    source_type, source_detail = SOURCE_LABELS.get(row["source"], ("官网直采", row["source"].title()))
+    posted_label, posted_hours = ago(row["posted_at"] or row["first_seen_at"])
+    reasons = json.loads(row["reasons"] or "[]")
+    city = row["city"] or row["location_raw"] or "其他"
+    short = row["short_name"] or row["company_name"]
+    return {
+        "id": f"job-{row['id']}",
+        "company": row["company_name"],
+        "companyShort": short,
+        "companyLogo": logo_for(short),
+        "companyType": row["insight_type"] or row["company_type"] or "未分类",  # the kind this account cares about
+        "companySize": row["company_size"] or "规模待核实",
+        "companyDiscovery": "新发现" if row["origin"] == "discovered" else "已追踪",
+        "title": row["title"],
+        "city": city,
+        "country": row["country"] or "",
+        "remote": "可远程" if row["remote"] else f"{city}线下",
+        "visa": row["visa"] == "yes",
+        "level": row["level"] or "不确定",
+        "directions": json.loads(row["directions"] or "[]"),
+        "sourceType": source_type,
+        "sourceDetail": source_detail,
+        "directKind": row["direct_kind"],
+        "directUrl": row["direct_url"] or "",
+        "applyUrl": row["apply_url"] or "",
+        "postedAgo": posted_label,
+        "postedHours": posted_hours,
+        "dailyCurated": row["id"] in curated,
+        "verdict": row["verdict"] or "观望",
+        "wlbTag": "WLB 待核查",
+        "wlbLevel": "mid",
+        "salaryHint": row["salary_raw"] or "暂无公开薪资数据",
+        "payCny": list(pay) if (pay := pay_cny_year(row["salary_raw"])) else None,  # 万元人民币 a year, roughly
+        "oneLine": row["one_line"] or "",
+        "scoresByResume": scores,
+        "analysis": {
+            "companyMoves": "",
+            "jdSubtext": "；".join(reasons),
+            "wlbCheck": "",
+            "compInterview": "",
+            "fitSummary": row["fit_summary"] or "",
+        },
+        "rewritesByResume": {rid: {"strategy": "", "items": [], "gaps": []} for rid in scores},
+    }
+
+
+def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: list[int] | None = None,
+               daily_count: int | None = None) -> list[dict]:
+    """One account's board: scored open jobs their preferences keep, plus jobs they hid (for the 已隐藏 tab) and
+    jobs they added."""
+    where = """j.status = 'open'
+               AND (u.filter_reason IS NULL OR (j.source = 'manual' AND COALESCE(j.owner_id, 1) = :uid)
+                    OR EXISTS (SELECT 1 FROM user_actions a WHERE a.user_id = :uid AND a.job_id = j.id AND a.kind = 'hide'))"""
+    params: dict = {"uid": user_id}
+    if job_ids:
+        marks = ",".join(f":j{i}" for i in range(len(job_ids)))
+        where = f"j.id IN ({marks})"
+        params.update({f"j{i}": v for i, v in enumerate(job_ids)})
+    rows = conn.execute(
+        f"""SELECT j.*, c.name AS company_name, c.short_name, c.company_type, c.company_size, c.origin,
+                   i.directions, i.level, i.visa, i.one_line, i.fit_summary, i.reasons, i.verdict,
+                   i.company_type AS insight_type,
+                   (SELECT MAX(s.total) FROM scores s JOIN resumes r ON r.id = s.resume_id
+                    WHERE s.job_id = j.id AND r.user_id = :uid) AS best_total
+            FROM jobs j JOIN companies c ON c.id = j.company_id
+            JOIN insights i ON i.job_id = j.id AND i.user_id = :uid
+            LEFT JOIN user_jobs u ON u.job_id = j.id AND u.user_id = :uid
+            WHERE {where}
+            ORDER BY best_total DESC""",
+        params,
+    ).fetchall()
+    hidden = {r["job_id"] for r in conn.execute("SELECT job_id FROM user_actions WHERE user_id = ? AND kind = 'hide'", (user_id,))}
+    since = datetime.now(timezone.utc) - timedelta(days=CURATED_DAYS)
+    fresh = [r for r in rows if r["id"] not in hidden and r["verdict"] in ("主投", "可试")
+             and (_parse_time(r["first_seen_at"]) or since) >= since]
+    count = daily_count or DEFAULT_SETTINGS["dailyCount"]
+    curated = {r["id"] for r in fresh[:count]}
+    jobs = []
+    for r in rows:
+        scores = {s["resume_id"]: {"total": s["total"], "dims": json.loads(s["dims"])}
+                  for s in conn.execute("""SELECT s.resume_id, s.total, s.dims FROM scores s JOIN resumes r ON r.id = s.resume_id
+                                           WHERE s.job_id = ? AND r.user_id = ?""", (r["id"], user_id))}
+        jobs.append(_job(r, scores, curated))
+    return jobs
+
+
+def company_suggestions(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, limit: int = 8) -> list[dict]:
+    from .collectors import _MODULES
+
+    return [
+        {"id": r["id"], "name": r["name"], "regions": json.loads(r["regions"]), "companyType": r["company_type"] or "",
+         "why": r["why"] or "", "evidence": json.loads(r["evidence"]), "verified": bool(r["verified"]),
+         "careersUrl": r["careers_url"] or "", "supported": (r["ats"] or "") in _MODULES}
+        for r in conn.execute("""SELECT * FROM company_suggestions WHERE status = 'new' AND user_id = ?
+                                 ORDER BY verified DESC, id DESC LIMIT ?""", (user_id, limit))
+    ]
+
+
+def site_wishes(conn: sqlite3.Connection) -> list[dict]:
+    """Job sites people asked Ask Me for, most asked first: {site, people, note, ago}."""
+    rows = conn.execute(
+        """SELECT site, COUNT(DISTINCT user_id) AS people, MAX(created_at) AS last_at,
+                  (SELECT note FROM site_wishes w2 WHERE w2.site = w.site AND w2.note != '' ORDER BY w2.id DESC LIMIT 1) AS note
+           FROM site_wishes w GROUP BY site ORDER BY people DESC, last_at DESC LIMIT 30""").fetchall()
+    return [{"site": r["site"], "people": r["people"], "note": r["note"] or "", "ago": ago(r["last_at"])[0]} for r in rows]
+
+
+def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool = False) -> dict:
+    user = user or {"id": db.OWNER_ID, "role": "admin"}
+    uid = user["id"]
+    settings = _settings(conn, uid)
+    resumes = [
+        {"id": r["id"], "name": r["name"], "lang": r["lang"], "focus": "临时简历" if r["placeholder"] else "",
+         "pages": 1, "evidenceCount": 0, "updatedAt": (r["updated_at"] or "")[:10], "summary": r["text"][:200]}
+        for r in conn.execute("SELECT * FROM resumes WHERE user_id = ? ORDER BY id", (uid,))
+    ]
+    last = conn.execute("SELECT finished_at FROM runs WHERE kind = 'collect' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1").fetchone()
+    state: dict[str, list[str]] = {"bookmarked": [], "hidden": [], "liked": [], "pushed": []}
+    kind_to_key = {"bookmark": "bookmarked", "hide": "hidden", "like": "liked", "pushed": "pushed"}
+    for a in conn.execute("SELECT job_id, kind FROM user_actions WHERE user_id = ?", (uid,)):
+        state[kind_to_key[a["kind"]]].append(f"job-{a['job_id']}")
+    return {
+        "DEMO_API": True,
+        "DEMO_RESUMES": resumes,
+        "DEMO_JOBS": board_jobs(conn, uid, daily_count=settings.get("dailyCount")),
+        "DEMO_SYNC": {
+            "syncedAgo": ago(last["finished_at"])[0] if last else "还没有同步过",
+            "repaired": [],
+            "trackedCompanies": conn.execute("SELECT COUNT(*) AS n FROM companies WHERE active = 1 AND ats != 'manual'").fetchone()["n"],
+            "xPosts": 0,
+        },
+        "DEMO_PREFS": {"settings": settings, "suggestions": []},
+        "DEMO_STATE": state,
+        "DEMO_PROFILE": {**{k: v for k, v in get_profile(conn, uid).items() if k != "interview"},
+                         "onboarded": onboarded(conn, user) if "username" in user else True},
+        "DEMO_COMPANY_SUGGESTIONS": company_suggestions(conn, uid),
+        "DEMO_SOURCES": sources_overview(conn, settings, x_ready=x_ready, user_id=uid, admin=user.get("role") == "admin",
+                                         keywords=get_profile(conn, uid)["keywords"]),
+        "DEMO_SITE_WISHES": site_wishes(conn) if user.get("role") == "admin" else [],
+        "DEMO_FOLLOWING": following.followed(conn, uid),
+        "DEMO_BLOGGERS": bloggers.followed(conn, uid),
+        "DEMO_BLOGGER_SUGGESTIONS": bloggers.suggestions(conn, uid),
+        "DEMO_PLACES": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],
+        "DEMO_COUNTRIES": list(COUNTRIES),
+        "DEMO_UNITS": salary_units(),
+    }

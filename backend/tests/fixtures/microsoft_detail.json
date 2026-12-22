@@ -1,0 +1,57 @@
+{
+ "status": 200,
+ "error": {
+  "message": "",
+  "body": ""
+ },
+ "data": {
+  "id": 1970393557074949,
+  "displayJobId": "200067715",
+  "name": "Services Customer Operations Manager",
+  "locations": [
+   "China, Beijing, Beijing"
+  ],
+  "standardizedLocations": [
+   "Beijing, Beijing, CN"
+  ],
+  "postedTs": 1795107299,
+  "stars": 0,
+  "department": "Business Program Management",
+  "creationTs": 1794936252,
+  "jobDescription": "<b>Overview</b><br><p style=\"margin: 0cm 0cm 8pt; line-height: 115%; font-size: 12pt; font-family: Aptos, sans-serif;\"><strong>Overview</strong></p><p style=\"margin: 0cm 0cm 8pt; line-height: 115%; font-size: 12pt; font-family: Aptos, sans-serif;\">If you love the pursuit of excellence and are inspir…(trimmed)",
+  "location": "China, Beijing, Beijing",
+  "isHot": 0,
+  "workLocationOption": "onsite",
+  "locationFlexibility": null,
+  "atsJobId": "200067715",
+  "positionUrl": "/careers/job/1970393557074949",
+  "publicUrl": "https://apply.careers.microsoft.com/careers/job/1970393557074949",
+  "efcustomTextWorkSite": [
+   "3 days / week in-office"
+  ],
+  "efcustomTextRequiredTravel": [
+   "Less than 25%"
+  ],
+  "efcustomTextCurrentProfession": [
+   "Business Operations"
+  ],
+  "efcustomTextTaDisciplineName": [
+   "Business Program Management"
+  ],
+  "efcustomTextRoletype": [
+   "Individual Contributor"
+  ],
+  "efcustomTextEmploymentType": [
+   "Full-Time"
+  ],
+  "jdHighlight": [],
+  "positionExtraDetails": null,
+  "positionUserActions": {
+   "isSaved": false,
+   "applyAction": {
+    "status": "log_in"
+   }
+  }
+ },
+ "metadata": null
+}

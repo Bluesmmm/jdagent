@@ -1,0 +1,12 @@
+[
+  {"name": "OpenAI", "careers_url": "https://jobs.ashbyhq.com/openai", "ats": "ashby", "slug": "openai",
+   "company_type": "模型公司", "company_size": "1000人或以上", "notes": "verified 2026-12-17"},
+  {"name": "Anthropic", "careers_url": "https://job-boards.greenhouse.io/anthropic", "ats": "greenhouse", "slug": "anthropic",
+   "company_type": "模型公司", "company_size": "1000人或以上", "notes": "verified 2026-12-17"},
+  {"name": "Microsoft", "careers_url": "https://jobs.careers.microsoft.com/global/en/search", "ats": "microsoft", "slug": null,
+   "company_type": "大厂研究院", "company_size": "1000人或以上", "notes": "includes MSRA"},
+  {"name": "腾讯", "careers_url": "https://careers.tencent.com/search.html", "ats": "tencent", "slug": null,
+   "company_type": "大厂研究院", "company_size": "1000人或以上", "notes": "社招 · 技术研发类"},
+  {"name": "阿里巴巴", "careers_url": "https://talent.alibaba.com/off-campus/position-list", "ats": "alibaba", "slug": null,
+   "company_type": "大厂研究院", "company_size": "1000人或以上", "notes": "社招 · 技术/数据类"}
+]

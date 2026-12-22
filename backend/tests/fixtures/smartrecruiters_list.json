@@ -1,0 +1,166 @@
+{
+ "offset": 0,
+ "limit": 5,
+ "totalFound": 63,
+ "content": [
+  {
+   "id": "744000167088490",
+   "name": "Head of Marketplace Experience ",
+   "uuid": "c60c4484-9253-4f93-b649-9c721ec8afac",
+   "jobAdId": "f33cfdca-c948-48e4-bbba-b0eda1dc0feb",
+   "defaultJobAd": true,
+   "refNumber": "JR0090999",
+   "company": {
+    "identifier": "DeliveryHero",
+    "name": "Delivery Hero"
+   },
+   "releasedDate": "2026-12-15T05:47:34.031Z",
+   "location": {
+    "city": "Singapore",
+    "country": "sg",
+    "remote": false,
+    "hybrid": false,
+    "fullLocation": "Singapore, , Singapore"
+   },
+   "industry": {
+    "id": "internet",
+    "label": "Internet"
+   },
+   "department": {},
+   "function": {
+    "id": "management",
+    "label": "Management"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "customField": [
+    {
+     "fieldId": "6564ae9ddd552072c3a97453",
+     "fieldLabel": "Time Type",
+     "valueId": "421938a4e1d40118e396324490147300",
+     "valueLabel": "Full time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000167088490",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000167081219",
+   "name": "Manager, Marketing Strategy & Performance",
+   "uuid": "bde81bc5-393c-4014-aa67-f7aaf5eb8421",
+   "jobAdId": "b1e21808-412e-4987-8356-6b7daec90d9e",
+   "defaultJobAd": true,
+   "refNumber": "JR0086229",
+   "company": {
+    "identifier": "DeliveryHero",
+    "name": "Delivery Hero"
+   },
+   "releasedDate": "2026-12-15T03:10:51.784Z",
+   "location": {
+    "city": "Singapore",
+    "country": "sg",
+    "remote": false,
+    "hybrid": false,
+    "fullLocation": "Singapore, , Singapore"
+   },
+   "industry": {
+    "id": "internet",
+    "label": "Internet"
+   },
+   "department": {},
+   "function": {
+    "id": "marketing",
+    "label": "Marketing"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "customField": [
+    {
+     "fieldId": "6564ae9ddd552072c3a97453",
+     "fieldLabel": "Time Type",
+     "valueId": "421938a4e1d40118e396324490147300",
+     "valueLabel": "Full time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000167081219",
+   "creator": {
+    "name": "Ho Yin Jim"
+   },
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  },
+  {
+   "id": "744000167078839",
+   "name": "Key Account Manager",
+   "uuid": "147a1908-0488-4a3a-bf4d-ec503f0392d2",
+   "jobAdId": "2d229f07-de06-4446-9843-2d07da50c365",
+   "defaultJobAd": true,
+   "refNumber": "JR0090891",
+   "company": {
+    "identifier": "DeliveryHero",
+    "name": "Delivery Hero"
+   },
+   "releasedDate": "2026-12-15T02:15:10.117Z",
+   "location": {
+    "city": "Singapore",
+    "country": "sg",
+    "remote": false,
+    "hybrid": true,
+    "fullLocation": "Singapore, , Singapore"
+   },
+   "industry": {
+    "id": "internet",
+    "label": "Internet"
+   },
+   "department": {},
+   "function": {
+    "id": "sales",
+    "label": "Sales"
+   },
+   "typeOfEmployment": {
+    "id": "permanent",
+    "label": "Full-time"
+   },
+   "experienceLevel": {
+    "id": "mid_senior_level",
+    "label": "Mid-Senior Level"
+   },
+   "customField": [
+    {
+     "fieldId": "6564ae9ddd552072c3a97453",
+     "fieldLabel": "Time Type",
+     "valueId": "421938a4e1d40118e396324490147300",
+     "valueLabel": "Full time"
+    }
+   ],
+   "visibility": "PUBLIC",
+   "ref": "https://api.smartrecruiters.com/v1/companies/DeliveryHero/postings/744000167078839",
+   "language": {
+    "code": "en",
+    "label": "English",
+    "labelNative": "English (US)"
+   }
+  }
+ ]
+}

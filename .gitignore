@@ -1,0 +1,29 @@
+# Secrets: model keys live in these files locally and in /root/app.env on the server.
+apikey*.md
+*.env
+
+# Local data and environments
+backend/data/
+backend/.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store
+
+# Build output
+prototype_web_demo/dist/
+
+# More safety nets before the repo goes to GitHub: any key or secret file, local databases and logs.
+apikey*
+*.env.*
+.env
+*.pem
+*.key
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+
+# The real deployment values the public copy replaces (tools/publish_public.py): kept here, never published.
+*.local.json

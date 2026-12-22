@@ -1,0 +1,108 @@
+{
+ "code": 0,
+ "codeType": 0,
+ "data": {
+  "jobStats": {
+   "orgId": "moonshot",
+   "total": 76
+  },
+  "jobs": [
+   {
+    "attributeId": 121934,
+    "campusSites": [],
+    "commitment": "全职",
+    "createdAt": "2026-12-11T22:04:43",
+    "deptId": 4090141,
+    "hireMode": 1,
+    "id": "e68dfcba-b80c-42bc-bfe5-94fbd01d59d8",
+    "jobDescription": "<p>岗位职责</p><ol><li>负责 IDC 机房资源寻源、供应商接洽及商务评估，收集机柜、电力、制冷、网络、交付周期和报价等信息。</li><li>根据技术团队提出的需求，组织机房资源筛选和方案比选，推进现场勘察及商务澄清。</li><li>负责机房合作谈判，明确租金、电费、PUE、计费方式、扩容、SLA、违约责任及退出机制。</li><li>推进合同审批、签署及履约，协调处理账单、费用、变更和商务争议。</li><li>协调技术、交付 PMO、采购、财务和法务，推动机房建设及设备进场，但不负责具体技术设计和施工管理。</li><li>维护运营商及 IDC 服务商关系，持续优化机房资源、价格和合作条件。</li></ol><p>任职要求</p><ol><li>本科及以上学历，3 年以上 IDC、运营商或数据中心相关商务经验。</li><li>了解机柜、电力、制冷、网络、PUE 等基…</ol>",
+    "locations": [
+     {
+      "cityId": 110108,
+      "cityName": "海淀区",
+      "country": "中国",
+      "id": 610836,
+      "provinceId": 110000,
+      "provinceName": "北京市"
+     }
+    ],
+    "openedAt": "2026-12-11T00:00",
+    "orgId": "moonshot",
+    "prior": 1,
+    "publishedAt": "2026-12-14T22:14:39",
+    "showIsCampus": false,
+    "status": "open",
+    "title": "IDC 机房商务经理（算力方向）",
+    "updatedAt": "2026-12-14T22:14:39",
+    "zhineng": {
+     "id": 190968,
+     "name": "运营类/Operation"
+    }
+   },
+   {
+    "attributeId": 121934,
+    "campusSites": [],
+    "commitment": "全职",
+    "createdAt": "2026-12-11T22:02:06",
+    "deptId": 4090141,
+    "hireMode": 1,
+    "id": "0ca6bc3c-6a3c-4403-9f28-7275990a14f1",
+    "jobDescription": "<p>岗位职责</p><ol><li>负责CPU、GPU 服务器配件、交换机、存储、内存、硬盘等 IT 硬件的寻源、询价、比价及采购。</li><li>负责硬件配件采购，跟进价格、交期、质保及售后。</li><li>参与国产算力项目相关设备采购及机房商务谈判，包括机柜、电力、扩容、付款和退出条款等。</li><li>负责维保供应商的筛选与商务沟通，明确维保范围、备件、响应时效、维修责任及费用。</li><li>协调 Infra、PMO、财务和法务，完成技术需求确认、合同审批、订单、到货及付款闭环。</li><li>维护供应商和采购台账，持续优化采购成本、交付周期及供应风险。</li></ol><p>任职要求</p><ol><li>本科及以上学历，3 年以上 IT 硬件或数据中心相关采购经验。</li><li>熟悉 CPU、交换机、存储及服务器常见配件，能够理解技术规格并与技术团队顺畅沟通。…</ol>",
+    "locations": [
+     {
+      "cityId": 110108,
+      "cityName": "海淀区",
+      "country": "中国",
+      "id": 610836,
+      "provinceId": 110000,
+      "provinceName": "北京市"
+     }
+    ],
+    "openedAt": "2026-12-11T00:00",
+    "orgId": "moonshot",
+    "prior": 1,
+    "publishedAt": "2026-12-14T22:14:30",
+    "showIsCampus": false,
+    "status": "open",
+    "title": "IT 硬件采购（算力方向）",
+    "updatedAt": "2026-12-14T22:14:29",
+    "zhineng": {
+     "id": 190968,
+     "name": "运营类/Operation"
+    }
+   },
+   {
+    "attributeId": 121934,
+    "campusSites": [],
+    "commitment": "全职",
+    "createdAt": "2026-12-14T20:33:25",
+    "deptId": 3458980,
+    "hireMode": 1,
+    "id": "ba3ddca0-bf19-4a4f-910b-c4c548b0f450",
+    "jobDescription": "<p>面对一个复杂、模糊、无序的问题，有人看到的是一团乱麻，有人看到的是一组可以清晰定义、独立验证、自动流转的简单单元——如果你属于后者，这个岗位是你的。</p><p><br></p><p>在 Kimi，无论是打磨大规模用户使用的 Agent 产品体验，还是构建支撑团队高效交付的研发系统，我们面临的核心挑战都不是「会不会用某个框架」，而是能否穿透表象拆解本质，并把人、模型与工具编排成可持续运行、自我进化的工作流。</p><p><br></p><p><strong>你将亲手打造：</strong></p><ul><li>复杂系统的结构化拆解：深入产品与工程一线，将模糊的需求、零散的用户反馈或复杂的交互逻辑，拆解为边界清晰、职责单一、可独立测试与验证的原子单元（数据契约、状态机、交互规则或服务接口）。</li><li>可持续运行的工作流编排：将原子单元与模型能力、外部工具（API / MCP …</ol>",
+    "locations": [
+     {
+      "cityId": 110108,
+      "cityName": "海淀区",
+      "country": "中国",
+      "id": 610836,
+      "provinceId": 110000,
+      "provinceName": "北京市"
+     }
+    ],
+    "openedAt": "2026-12-14T00:00",
+    "orgId": "moonshot",
+    "prior": 1,
+    "publishedAt": "2026-12-14T21:29:15",
+    "showIsCampus": false,
+    "status": "open",
+    "title": "Agent研发工程师（主站）",
+    "updatedAt": "2026-12-15T00:15:26",
+    "zhineng": {
+     "id": 190965,
+     "name": "技术类/Technical"
+    }
+   }
+  ]
+ }
+}
