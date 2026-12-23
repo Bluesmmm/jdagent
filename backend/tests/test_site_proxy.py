@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import db
-from app.browser import BrowserError, context_params
+from app.browser import DOWN, BrowserError, context_params, plain_error
 from app.config import load_settings, site_proxies
 from tests.test_hk_relay import HK, ROOT, code_lines, cr, probe
 
@@ -89,6 +89,13 @@ def test_the_live_login_view_opens_maimai_through_its_proxy(signed_in, monkeypat
         with client.websocket_connect(f"/api/browser/{site}/live?mode=login") as live:
             assert live.receive_json() == {"type": "error", "message": "测试里没有浏览器"}
     assert made == [{"disposeOnDetach": False, "proxyServer": RELAY_PROXY}, {"disposeOnDetach": False}]
+
+
+def test_the_login_view_never_shows_the_browsers_own_words():
+    """Method names and net::ERR_… are for the log; the page gets a plain sentence."""
+    assert plain_error(BrowserError("Target.createTarget: Failed to open a new tab")) == DOWN
+    assert plain_error(BrowserError("页面无法打开：net::ERR_TUNNEL_CONNECTION_FAILED")) == DOWN
+    assert plain_error(BrowserError("页面连接已中断")) == "页面连接已中断"
 
 
 # ---------- the settings in the repo agree with each other ----------
