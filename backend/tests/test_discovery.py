@@ -75,6 +75,31 @@ def test_a_guessed_board_must_carry_the_companys_name():
     assert slug_candidates("某某（AI Lab）") == []  # nothing there names the company
 
 
+def test_whose_board_it_is_is_told_from_what_is_open_there(tmp_path):
+    from app.llm import LLMError
+
+    class Says:
+        def __init__(self, *answers):
+            self.answers, self.asked = list(answers), []
+
+        def chat_json(self, *, messages, **kw):
+            self.asked.append(messages[-1]["content"])
+            answer = self.answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json=ASHBY_SAKANA)))
+    ask = lambda llm, board=("ashby", "sakana"): Discovery(db.connect(tmp_path / "w.db"), http, llm, None, "a", "b").is_theirs(  # noqa: E731
+        "Sakana AI", board, "https://sakana.ai/careers")
+    llm = Says({"theirs": True})
+    assert ask(llm) and "「Sakana AI」" in llm.asked[0] and "标识：sakana" in llm.asked[0]
+    assert "- Research Engineer, Post-training（Tokyo, Japan）" in llm.asked[0]
+    assert not ask(Says({"theirs": False})) and not ask(Says({}, {"theirs": "yes"}))
+    assert ask(Says(LLMError("busy"), {"theirs": True})) and not ask(Says(LLMError("busy"), LLMError("busy")))  # in doubt, no
+    assert ask(Says(), board=("tencent", None))  # one company's own system: nothing to ask
+
+
 def test_discovery_keeps_only_checked_companies(tmp_path):
     conn = db.connect(tmp_path / "d.db")
     conn.execute("INSERT INTO companies (name, origin, ats, active, created_at) VALUES ('OpenAI', 'list', 'ashby', 1, 'x')")

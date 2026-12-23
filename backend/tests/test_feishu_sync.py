@@ -92,10 +92,13 @@ def test_job_row_leaves_out_values_the_table_does_not_offer(conn):
 
 # ---------- 关注: the first account's companies are kept in Feishu, and only there ----------
 class Finder:
-    """Knows the careers site of some companies."""
+    """Knows the careers site of some companies; the ones in `partners` lead to someone else's."""
 
-    def __init__(self, sites):
-        self.sites, self.asked = sites, []
+    def __init__(self, sites, partners=()):
+        self.sites, self.partners, self.asked = sites, partners, []
+
+    def is_theirs(self, name, board, page):
+        return name not in self.partners
 
     def careers_urls(self, name):
         self.asked.append(name)
@@ -239,3 +242,15 @@ def test_ask_me_adds_to_the_feishu_list_and_sends_people_there_to_remove(people)
     assert askme.clean_effect(conn, owner, {"companiesRemove": ["OpenAI"]}) == {}  # a card for it would change nothing
     assert askme.preview(conn, owner, {"companiesAdd": ["Alpha"]}) == "这些公司将写入飞书名单，系统将检索其招聘页面并同步岗位"
     assert askme.preview(conn, member, {"companiesAdd": ["Alpha"]}) == "系统将检索这些公司的招聘页面并同步岗位"
+
+
+def test_a_careers_page_that_leads_to_someone_elses_jobs_is_left_alone(people):
+    """On 2026-12-23 a try gave an institute the jobs of the university its page links to."""
+    from app import following
+
+    conn, base, _ = people
+    base.rows += [{"record_id": "x", "fields": {"公司名称": "Some Institute"}}]
+    sync_companies(conn, base, "tbl", MAPPINGS)
+    finder = Finder({"Some Institute": "https://uni.wd3.myworkdayjobs.com/Careers"}, partners=("Some Institute",))
+    assert "Some Institute" in following.resolve(conn, finder)["missing"]
+    assert conn.execute("SELECT ats FROM companies WHERE name = 'Some Institute'").fetchone()["ats"] == "unmapped"

@@ -22,7 +22,7 @@ import httpx
 
 from . import taste
 from .collectors import _MODULES, detect_ats, get_collector, listing_only
-from .db import now_iso
+from .db import everyone_regions, now_iso
 from .llm import GLMClient, LLMError
 from .normalize import regions_wanted
 from .places import locate, place
@@ -36,6 +36,7 @@ BATCH_SIZE = 6
 MIN_BATCH = 3  # what is left over after a batch makes another when it is this many
 CHECKED_AT_ONCE = 6
 TITLES_READ = 50  # openings per company shown to the model
+TITLES_CHECKED = 15  # and when it only has to tell whose they are
 # Hiring systems that can list a candidate's jobs in a few requests (listing_only).
 VERIFY_ATS = {"greenhouse", "lever", "ashby", "recruitee", "workable", "workday", "smartrecruiters", "oracle", "phenom",
               "successfactors", "feishu", "moka", "beisen", "herp"}
@@ -283,6 +284,35 @@ class Discovery:
         jobs = data if isinstance(data, list) else data.get("jobs")
         return bool(jobs)
 
+    def is_theirs(self, name: str, board: tuple[str, str | None], page: str | None) -> bool:
+        """Whether a hiring system found for a company is its own. A careers page may link to partners' (an institute's to
+        its university's), and names are shared; what is open there tells. When in doubt, no: someone else's jobs under
+        a company's name are worse than none."""
+        if board[0] not in VERIFY_ATS:  # one company's own system
+            return True
+        try:
+            with regions_wanted(everyone_regions(self.conn)), listing_only():
+                jobs = get_collector(board[0]).fetch(self.http, board[1])[:TITLES_CHECKED]
+        except (httpx.HTTPError, ValueError, KeyError, RuntimeError):
+            jobs = []
+        lines = "\n".join(f"- {j.title}（{j.location_raw or '地点未写'}）" for j in jobs)
+        prompt = f"""求职者的公司名单里有「{name}」。系统为它找到一个招聘页，请判断这个招聘页是不是它自己的。
+招聘页：{page or "（按名字找到，没有网址）"}
+招聘系统：{board[0]}，标识：{board[1]}
+上面正在招的部分岗位：
+{lines or "（没有列出）"}
+
+算它自己的：这家公司或机构自己的招聘页，或者它的母公司、所属集团统一的招聘页。
+不算：同名的另一家公司；它的页面链接到的合作机构、高校、被投企业或招聘平台。
+只输出 JSON：{{"theirs": true 或 false}}"""
+        for model in (self.model, self.fallback_model):
+            try:
+                return self.llm.chat_json(purpose="careers-url", model=model, reasoning_effort="low", max_tokens=1024,
+                                          messages=[{"role": "user", "content": prompt}])["theirs"] is True
+            except (LLMError, KeyError, TypeError):
+                continue
+        return False
+
     def openings(self, board: tuple[str, str | None], regions: list[str]) -> list[dict] | None:
         """What a board has open in these regions: {title, url, region}. None when it can't be listed."""
         if board[0] not in VERIFY_ATS:
@@ -332,7 +362,7 @@ class Discovery:
 想做的方向：{"、".join(words)}
 
 下面是几家公司在他想去的地方正在招的岗位。挑出他可能愿意投的：做的事和他的方向、背景对得上。不要实习和校招，也不要明显不对口的职能。
-每家最多 5 个，最合适的在前；没有就给空列表。如果一家的岗位明显不是这家公司的，而是同名的另一家公司的，把它的编号写进 other。
+每家最多 5 个，最合适的在前；没有就给空列表。如果一家的岗位明显不是这家公司的，而是同名的另一家公司或者它的合作机构的，把它的编号写进 other。
 只输出 JSON：{{"fit": {{"1": [3, 1], "2": []}}, "other": []}}
 
 {lines}"""
