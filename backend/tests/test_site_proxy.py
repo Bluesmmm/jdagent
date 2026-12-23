@@ -101,6 +101,7 @@ def test_maimai_goes_to_the_relay_the_singapore_server_trusts_on_the_port_its_pr
     assert re.search(r"^PORT=(\d+)$", script, re.M).group(1) == port
     assert re.search(r"^SINGAPORE=([\d.]+)$", script, re.M).group(1) == probe.SINGAPORE
     assert not re.search(r"^\s*SITE_PROXY_(BOSS|LINKEDIN):", compose, re.M)  # those have servers abroad
+    assert re.search(r"^\s*HK_PROXY:\s*(\S+)\s*$", compose, re.M).group(1) == proxy  # careers sites: the same way out
 
 
 # ---------- the Hong Kong side ----------

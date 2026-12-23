@@ -14,8 +14,6 @@ from __future__ import annotations
 import json
 import sys
 
-import httpx
-
 from . import db
 from .config import Settings, load_settings
 from .discovery import Discovery
@@ -23,15 +21,10 @@ from .feishu import FeishuError
 from .feishu_sync import feishu_from_settings, sync_companies
 from .following import resolve as resolve_following
 from .llm import GLMClient
+from .net import web_client
 from .pipeline import collect, prune_old_jobs, refresh_filters, score_pending, scoring_users
 from .userprefs import user_settings as _settings
 from .x_source import run_x
-
-USER_AGENT = {"User-Agent": "job-board-collector/0.1"}
-
-
-def _http(settings: Settings) -> httpx.Client:
-    return httpx.Client(timeout=settings.http_timeout, follow_redirects=True, headers=USER_AGENT)
 
 
 def score_everyone(conn, settings: Settings, llm: GLMClient) -> dict:
@@ -49,7 +42,7 @@ def run_web(conn, settings: Settings) -> dict:
     report: dict = {}
     prefs = _settings(conn)
     web_on = prefs["sources"].get("官网") is not False  # 公司官网 can be switched off on the 数据源 page
-    with _http(settings) as http:
+    with web_client(settings) as http:
         target = feishu_from_settings(settings, http)
         if target:
             try:
@@ -69,7 +62,7 @@ def run_web(conn, settings: Settings) -> dict:
 def run_x_search(conn, settings: Settings) -> dict:
     prefs = _settings(conn)
     llm = GLMClient(settings, conn)
-    with _http(settings) as http:
+    with web_client(settings) as http:
         report = {"x": run_x(conn, settings, prefs, http, llm)}
     if report["x"].get("new"):
         report["score"] = score_everyone(conn, settings, llm)
@@ -89,7 +82,7 @@ def run_discover(conn, settings: Settings) -> dict:
 
     board = _settings(conn)["sources"]
     out: dict = {}
-    with _http(settings) as http:
+    with web_client(settings) as http:
         for uid in scoring_users(conn):
             llm = for_user(GLMClient(settings, conn), uid)
             report: dict = {}

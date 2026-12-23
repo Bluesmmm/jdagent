@@ -61,6 +61,12 @@ class Settings:
     github_client_secret: str | None = None
     public_url: str | None = None  # e.g. https://example.com; otherwise taken from the request
     site_proxies: dict = field(default_factory=dict)  # site key -> proxy its browser contexts use (site_proxies())
+    hk_proxy: str | None = None  # http://host:port in Hong Kong, for careers sites this server can't reach (net.py)
+
+
+def _http_proxy(value: str | None) -> str | None:
+    value = (value or "").strip()
+    return value if value.startswith("http://") and _PROXY.match(value) else None
 
 
 def load_settings() -> Settings:
@@ -91,4 +97,5 @@ def load_settings() -> Settings:
         github_client_secret=os.environ.get("GITHUB_CLIENT_SECRET") or _read_key_file(os.environ.get("GITHUB_SECRET_FILE")),
         public_url=(os.environ.get("PUBLIC_URL") or "").rstrip("/") or None,
         site_proxies=site_proxies(),
+        hk_proxy=_http_proxy(os.environ.get("HK_PROXY")),
     )

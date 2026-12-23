@@ -12,8 +12,6 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta, timezone
 
-import httpx
-
 from .db import OWNER_ID, now_iso
 
 MAX_FOLLOWED = 30
@@ -192,13 +190,13 @@ def start_in_background(settings, user_id: int) -> bool:
         from . import db
         from .discovery import Discovery
         from .llm import GLMClient, for_user
+        from .net import web_client
         from .pipeline import collect, score_pending
         from .userprefs import user_settings
 
         conn = db.connect(settings.db_path)
         try:
-            with httpx.Client(timeout=settings.http_timeout, follow_redirects=True,
-                              headers={"User-Agent": "job-board-collector/0.1"}) as http:
+            with web_client(settings) as http:
                 llm = for_user(GLMClient(settings, conn), user_id)
                 finder = Discovery(conn, http, llm, settings.glm_api_key, settings.analysis_model,
                                    settings.analysis_fallback_model)
