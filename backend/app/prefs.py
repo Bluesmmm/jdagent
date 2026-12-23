@@ -100,7 +100,7 @@ LOW_FREEDOM = "自由度低于要求"  # user_jobs.filter_reason: the page still
 
 def freedom_level(score: int | None) -> str | None:
     """自由度 as the settings ask for it: good 良好, mid 中等, warn 偏低; None when nothing is known."""
-    return None if score is None else "good" if score >= 80 else "mid" if score >= 70 else "warn"
+    return None if score is None else "good" if score >= 75 else "mid" if score >= 60 else "warn"
 
 
 def dims_of(stored: dict, found: dict | None = None) -> dict:

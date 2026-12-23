@@ -72,8 +72,10 @@ def readable(url: str | None) -> bool:
         return False
 
 
-def fetch(http: httpx.Client, url: str | None, accept: str = "text/html,*/*", ua: str | None = UA) -> httpx.Response | None:
-    """A page, or None when it isn't there or isn't for programs. `ua` None: as the board's own collector."""
+def fetch(http: httpx.Client, url: str | None, accept: str = "text/html,*/*", ua: str | None = UA,
+          refused: bool = False) -> httpx.Response | None:
+    """A page, or None when it isn't there or isn't for programs (`refused`: its refusal instead). `ua` None: as the
+    board's own collector."""
     headers = {"Accept": accept, "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8", **({"User-Agent": ua} if ua else {})}
     for _ in range(6):
         if not readable(url):
@@ -83,7 +85,7 @@ def fetch(http: httpx.Client, url: str | None, accept: str = "text/html,*/*", ua
         except (httpx.HTTPError, httpx.InvalidURL, ValueError):
             return None
         if not resp.is_redirect:
-            return resp if resp.status_code < 400 else None
+            return resp if resp.status_code < 400 or refused else None
         url = urljoin(str(resp.url), resp.headers.get("location") or "")
     return None
 
@@ -91,6 +93,12 @@ def fetch(http: httpx.Client, url: str | None, accept: str = "text/html,*/*", ua
 def home(http: httpx.Client, url: str | None, ua: str | None = UA) -> Page | None:
     resp = fetch(http, url, ua=ua)
     return Page(resp.text[:MAX_PAGE], str(resp.url)) if resp else None
+
+
+def turns_away(http: httpx.Client, url: str) -> bool:
+    """Whether a site is there but not for programs."""
+    resp = fetch(http, url, refused=True)
+    return bool(resp) and resp.status_code in (401, 403, 405, 406, 429, 503)
 
 
 def text_of(html: str) -> str:
@@ -502,6 +510,14 @@ def describe(http: httpx.Client, items: list[dict], n: int = 8) -> list[dict]:
 
     with ThreadPoolExecutor(4) as pool:
         return list(pool.map(about, items[:n])) + items[n:]
+
+
+def is_news(url: str) -> bool:
+    """Whether an address looks like a company's news rather than its manuals or its shop."""
+    host, path = (urlparse(url).hostname or "").lower(), url.split("://", 1)[-1].partition("/")[2]
+    return not re.match(r"(?:support|docs?|help|learn|developers?|community|forum|store|shop|answers|status)\b", host) and \
+        not re.search(r"/(?:docs?|support|help|developer)/", "/" + path, re.I) and bool(
+            _NEWS.search(host + "/" + path) or re.search(r"/20\d\d/\d|document-\d|/article", path))
 
 
 def _recent(items: list[dict], today: date | None = None) -> list[dict]:
