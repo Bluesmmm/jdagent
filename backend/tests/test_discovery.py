@@ -170,3 +170,24 @@ def test_discovery_is_for_one_account_and_its_own_field(tmp_path):
     # Nothing to go on yet: no searches at all.
     assert Discovery(conn, http, ChefLLM(), "key", "glm-5.4", "glm-5.3-flash").run(
         {**chef, "cities": {}}, user_id=9)["skipped"]
+
+
+def test_claude_code_searches_for_companies_and_must_name_a_page_it_saw(tmp_path, monkeypatch):
+    from app import websearch
+
+    page = "https://jobs.ashbyhq.com/sakana"
+    named = {"companies": [{"name": "Sakana AI", "regions": ["日本"], "why": "在招", "evidence_url": page},
+                           {"name": "Nobody", "regions": ["日本"], "why": "编的", "evidence_url": "https://made.up/1"}]}
+    asked = []
+
+    def bridge(prompt):
+        asked.append(prompt)
+        return {"type": "done", "text": json.dumps(named, ensure_ascii=False), "seen": [{"title": "Sakana AI Jobs", "url": page}], "read": ""}
+    monkeypatch.setattr(websearch, "_bridge", bridge)
+    conn = db.connect(tmp_path / "d.db")
+    finder = Discovery(conn, httpx.Client(transport=httpx.MockTransport(handler)), FakeLLM(), "key", "glm-5.4", "glm-5.3-flash")
+    found = finder._searched(["日本"], "后训练", ["RLHF"], ["后训练"], ["OpenAI"], ["模型公司"], None, [])
+    assert [(c["name"], c["pages"], c["source"]) for c in found] == [("Sakana AI", [{"title": "Sakana AI Jobs", "url": page}], "web_search")]
+    assert len(asked) == 1 and "日本" in asked[0] and "OpenAI" in asked[0]
+    assert finder.web_search("Sakana AI careers jobs") == [{"title": "Sakana AI Jobs", "url": page, "site": "", "snippet": "", "date": ""}]
+    assert conn.execute("SELECT COALESCE(SUM(cost_cny), 0) FROM llm_calls").fetchone()[0] == 0

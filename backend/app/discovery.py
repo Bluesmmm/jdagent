@@ -1,8 +1,8 @@
 """Discovery for 「推荐新公司」: companies outside one account's list that are hiring for its directions in its regions
 right now. Each account gets its own (any profession, any region), a batch at a time (taste.py).
 
-1. Find candidates: GLM web search (best for Chinese-language sources) plus GLM's own knowledge. Once the account's
-   list has a few companies, both look for companies like one kind of them; before that, for the account's field.
+1. Find candidates: a web search (by the server's Claude Code, else GLM's: websearch.py) plus GLM's own knowledge. Once
+   the account's list has a few companies, both look for companies like one kind of them; before that, for its field.
 2. Check them: from each company's own site to its hiring system, and what it has open in the account's regions. The
    model then picks the openings that fit the person; it also knows a namesake's board when it sees one.
 3. Save what stands: companies with fitting openings first, then the ones whose site is there. More than a batch
@@ -25,7 +25,7 @@ from .db import everyone_regions, now_iso
 from .llm import GLMClient, LLMError
 from .normalize import regions_wanted
 from .places import locate, place
-from .websearch import search
+from .websearch import look_up, search
 
 REGIONS_PER_DAY = 3
 MAX_CANDIDATES = 18
@@ -128,6 +128,11 @@ class Discovery:
 
     # ---------- candidates ----------
     def web_search(self, query: str) -> list[dict]:
+        """The pages a query brings, by address and title."""
+        found = look_up(f"请用 WebSearch 搜索「{query}」，只搜索 1 次，然后输出 {{\"done\": true}}。", conn=self.conn, purpose="web_search",
+                        user_id=getattr(self.llm, "user_id", None))
+        if found and found.seen:
+            return [{"title": title, "url": url, "site": "", "snippet": "", "date": ""} for url, title in found.seen.items()]
         return search(self.conn, self.http, self.search_key, query)
 
     def _ask(self, purpose: str, prompt: str) -> list[dict]:
@@ -161,21 +166,29 @@ class Discovery:
                 urls.append(url)
         return urls[:3]
 
-    def propose(self, regions: list[str], directions: list[str], known: list[str], results: list[dict],
-                types: list[str] | None = None, group: dict | None = None, avoid: list[str] = ()) -> list[dict]:
+    def propose(self, regions: list[str], directions: list[str], known: list[str], results: list[dict] | None,
+                types: list[str] | None = None, group: dict | None = None, avoid: list[str] = ()) -> list[dict] | None:
+        """Companies hiring there now, each with the page that says so: from these search results, or (`results` None)
+        from the searches Claude Code makes itself; None when it can't."""
         schema = {"companies": [{"name": "公司名", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
-                                 "why": "40 字以内，正式的书面语：推荐理由", "evidence_url": "必须是下面某条结果的链接",
+                                 "why": "40 字以内，正式的书面语：推荐理由", "evidence_url": "必须是搜索结果中的网址，完全一致",
                                  "site": "公司官网首页", "careers_url": "结果里出现的官方招聘页，没有就留空"}]}
-        lines = "\n".join(f"[{i}] {r['title']} | {r['url']} | {r['date']}\n{r['snippet']}" for i, r in enumerate(results))
-        return self._ask("discover-search", f"""下面是网页搜索结果。找出正在 {"、".join(regions)} 招聘以下方向岗位的公司或研究机构：{"、".join(directions)}。
+        lines = "\n".join(f"[{i}] {r['title']} | {r['url']} | {r['date']}\n{r['snippet']}" for i, r in enumerate(results or []))
+        head = "下面是网页搜索结果。找出正在" if results is not None else "请用 WebSearch 搜索 2–4 次（中英文关键词都试），找出近一个月正在"
+        prompt = f"""{head} {"、".join(regions)} 招聘以下方向岗位的公司或研究机构：{"、".join(directions)}。
 要求：
 - 只要真实存在、确实在这些地区招人的雇主；不要猎头、外包、招聘平台、媒体。{without(avoid)}
 - 不要已经在名单里的：{"、".join(known)}
 - 最多 8 家{like(group)}。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}
-
-搜索结果：
-{lines}""")
+"""
+        if results is not None:
+            pages = {r["url"]: r for r in results}
+            return [{**c, "pages": [pages[c["evidence_url"]]]} for c in self._ask("discover-search", f"{prompt}\n搜索结果：\n{lines}")
+                    if c.get("evidence_url") in pages]  # the model must point at a page we actually saw
+        found = look_up(prompt, conn=self.conn, purpose="discover-search", user_id=getattr(self.llm, "user_id", None))
+        named = [c for c in found.data.get("companies") or [] if isinstance(c, dict) and c.get("name")] if found else []
+        return [{**c, "pages": [{"title": found.seen[url], "url": url}]} for c in named if (url := found.page(c.get("evidence_url")))] if found else None
 
     def brainstorm(self, regions: list[str], directions: list[str], known: list[str], types: list[str] | None = None,
                    field: str = "", avoid: list[str] = ()) -> list[dict]:
@@ -392,14 +405,14 @@ class Discovery:
         """Candidates from this month's web pages, each with the page that names it."""
         out = []
         for region in regions:
-            p = place(region)
-            results = self.web_search(f"{p.label} {words} 招聘")
-            if english or p.country != "中国":
-                results += self.web_search(f"{p.en} {' '.join(english) or words} hiring")
-            pages = {r["url"]: r for r in results}
-            for c in self.propose([region], directions, known, results, types, group, avoid) if results else []:
-                if c.get("evidence_url") in pages:  # the model must point at a page we actually saw
-                    out.append({**c, "source": "web_search", "pages": [pages[c["evidence_url"]]]})
+            companies = self.propose([region], directions, known, None, types, group, avoid)
+            if companies is None:
+                p = place(region)
+                results = search(self.conn, self.http, self.search_key, f"{p.label} {words} 招聘")
+                if english or p.country != "中国":
+                    results += search(self.conn, self.http, self.search_key, f"{p.en} {' '.join(english) or words} hiring")
+                companies = self.propose([region], directions, known, results, types, group, avoid) if results else []
+            out += [{**c, "source": "web_search"} for c in companies]
         return out
 
     def _find(self, c_all: list[dict], known: set[str], prefs: dict, enabled: list[str], regions: list[str], words: list[str],

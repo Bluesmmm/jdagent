@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote
 
-from . import db, logins, research
+from . import db, logins, pay_refs, research
 from .agent import (SITES, TALK, TALK_COMPANIES, get_state, logged_in, look_start, may_fit, pages, pick, plan, read_page_expression, record_run,
                     running_now, set_state)
 from .userprefs import user_settings as _settings
@@ -238,7 +238,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
         if leafed:  # the next look goes on from here, or from the front once every list has ended
             set_state(conn, key, user_id=user_id, page=1 if len(ended) == len(conf["searches"]) else start + max(leafed))
         seen = {"debug": debug} if debug else {}
-        research.keep_pay(conn, key, cards)
+        pay_refs.keep_pay(conn, key, cards)
         if not cards:
             return {**counts, "status": "nothing", "note": "暂无新岗位" if ended else "未能识别检索结果", **seen}
 
@@ -269,6 +269,9 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
                 continue
             unsaved += len(out["failed"])
             counts["imported"] += out["new"]
+            for jid in out["job_ids"] if got.get("logo") else ():
+                row = conn.execute("SELECT company_id FROM jobs WHERE id = ?", (jid,)).fetchone()
+                research.offer_logo(conn, row["company_id"], str(got["logo"])[:600])
             if out["job_ids"]:
                 marks = ",".join("?" * len(out["job_ids"]))
                 counts["kept"] += conn.execute(

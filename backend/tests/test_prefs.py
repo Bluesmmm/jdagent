@@ -154,4 +154,4 @@ def test_the_two_company_scores():
     old = {"direction": 90, "skills": 80, "seniority": 70, "companyWlb": 60, "constraints": 50}
     assert dims_of(old) == {"direction": 90, "skills": 80, "seniority": 70, "reputation": 60, "freedom": 60, "constraints": 50}
     assert dims_of(old, {"reputation": 85, "freedom": None})["reputation"] == 85 and dims_of(old, {"freedom": None})["freedom"] == 60
-    assert [freedom_level(n) for n in (None, 60, 69, 70, 79, 80, 95)] == [None, "warn", "warn", "mid", "mid", "good", "good"]
+    assert [freedom_level(n) for n in (None, 40, 59, 60, 74, 75, 95)] == [None, "warn", "warn", "mid", "mid", "good", "good"]

@@ -90,7 +90,7 @@ def test_what_is_too_busy_for_its_person_is_folded_on_the_page_which_says_how_ma
     conn = db.connect(tmp_path / "f.db")
     uid = create_user(conn, "owner", "owner-password", admin=True)
     save_resume(conn, uid, "Post-training research engineer")
-    for n, (name, score) in enumerate({"Calm": 85, "Fair": 74, "Busy": 60, "Unknown": None}.items()):
+    for n, (name, score) in enumerate({"Calm": 78, "Fair": 66, "Busy": 52, "Unknown": None}.items()):
         company = {"id": upsert_company(conn, {"name": name, "ats": "greenhouse", "ats_slug": name.lower()}), "name": name}
         store_postings(conn, company, [posting(str(n), title=f"{name} visa-yes", loc="Singapore")])
         if score:

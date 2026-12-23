@@ -132,10 +132,16 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, na
         if (!p) continue;
         const at = [].concat(p.jobLocation || [])[0], a = at && at.address;
         out.about = { title: p.title, company: p.hiringOrganization && p.hiringOrganization.name, posted: p.datePosted,
+          logo: typeof (p.hiringOrganization && p.hiringOrganization.logo) === "string" ? p.hiringOrganization.logo : "",
           city: typeof a === "string" ? a : a ? [a.addressLocality, a.addressRegion, a.addressCountry].filter(x => typeof x === "string").join(", ") : "",
           description: String(p.description || "").slice(0, 20000) };
       } catch (e) { /* not JSON */ }
     }
+    // The company's picture beside the job: square, small, and in a block that says it is about the company. People's
+    // portraits and the site's own logo are not.
+    const pic = [...document.images].find(i => /^https:/.test(i.src) && i.naturalWidth >= 40 && i.naturalWidth <= 800 && Math.abs(i.naturalWidth - i.naturalHeight) <= i.naturalWidth * 0.3
+      && !i.closest("header, nav, footer") && (/company[-_]?logo/i.test(i.src) || i.closest("[class*=company i], [ka*=company i], [class*=brand i]")) && !/avatar|portrait|head(?:img|pic)|photo/i.test(i.src + " " + i.className));
+    out.logo = (out.about && out.about.logo) || (pic ? pic.src : "");
     return out;
   }
   const job = new RegExp(jobSrc, "i");
