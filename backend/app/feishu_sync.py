@@ -1,6 +1,7 @@
 """Your Feishu base is the source of truth for which companies to watch, and where pushed jobs go.
 
-- Rows without 岗位名称 list target companies. How to collect each one comes from seed/mapping_*.json.
+- Rows without 岗位名称 list target companies. How to collect each one comes from seed/mapping_*.json, else its careers
+  site is looked for (following.py). 关注 on the board adds a row.
 - 推送飞书 adds one row per job (公司名称, 岗位名称, 投递链接, 国家地区, 公司规模, 行业, 岗位要求) and never
   touches 当前状态, which you maintain yourself.
 """
@@ -46,6 +47,9 @@ def feishu_companies(base: FeishuBase, table_id: str) -> list[dict]:
 
 
 def sync_companies(conn: sqlite3.Connection, base: FeishuBase, table_id: str, mappings: dict[str, dict] | None = None) -> dict:
+    from .following import drop_copies, move_to_feishu
+
+    move_to_feishu(conn, base, table_id)  # what was followed on the board while Feishu couldn't be reached
     mappings = load_mappings() if mappings is None else mappings
     listed = feishu_companies(base, table_id)
     names = set()
@@ -72,13 +76,14 @@ def sync_companies(conn: sqlite3.Connection, base: FeishuBase, table_id: str, ma
             "company_size": company["size"] if company["size"] in SIZE_OPTIONS else m.get("company_size"),
             "origin": "list",
         })
-    # Companies you removed from the table stop being collected (their jobs stay for history).
+    # Companies you removed from the table stop being collected, and their jobs leave your board.
     active = 0
     for row in conn.execute("SELECT id, name FROM companies WHERE origin = 'list'").fetchall():
         keep = row["name"] in names
         conn.execute("UPDATE companies SET active = ? WHERE id = ?", (int(keep), row["id"]))
         active += keep
     conn.commit()
+    drop_copies(conn)
     return {"listed": len(listed), "active": active, "unmapped": unmapped}
 
 

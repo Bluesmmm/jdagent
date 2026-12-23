@@ -411,9 +411,14 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
     hidden = {f"job-{r['job_id']}" for r in conn.execute("SELECT job_id FROM user_actions WHERE user_id = ? AND kind = 'hide'", (uid,))}
     jobs = [j for j in board_jobs(conn, uid, daily_count=settings.get("dailyCount")) if j["id"] not in hidden]
     focus = describe_job(conn, uid, focus_job) if focus_job else ""
-    from .following import followed
+    from .config import load_settings
+    from .following import followed, on_the_list
 
     follows = "、".join(f"{f['name']}（{f['statusText']}）" for f in followed(conn, uid)) or "没有"
+    listed = on_the_list(conn, load_settings(), uid)
+    if listed is not None:  # its companies are kept in Feishu: they can be added from here, and are removed there
+        follows = (f"保存在用户的飞书名单中，共 {len(listed)} 家：{'、'.join(listed)}。companiesAdd 会把公司写入飞书名单；"
+                   "移除公司需由用户在飞书名单中删除对应的行，下一轮更新后生效，不要为此附改动块")
     name = (user.get("nickname") or "").strip() or user["username"]
     return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词；不要用表格和标题，少用列表。
 
@@ -499,6 +504,13 @@ def clean_effect(conn: sqlite3.Connection, user: dict, effect) -> dict:
             words = _words(effect.get(field + suffix))
             if words:
                 out[field + suffix] = words
+    if "companiesRemove" in out:  # only ones followed here: a row of the Feishu list is deleted in Feishu
+        from .following import names
+
+        have = {n.lower() for n in names(conn, user["id"])}
+        out["companiesRemove"] = [w for w in out["companiesRemove"] if w.lower() in have]
+        if not out["companiesRemove"]:
+            del out["companiesRemove"]
     if isinstance(effect.get("summary"), str) and effect["summary"].strip():
         out["summary"] = effect["summary"].strip()[:300]
     for key in ("hideJobs", "bookmarkJobs"):
@@ -606,7 +618,11 @@ def preview(conn: sqlite3.Connection, user: dict, effect: dict) -> str:
     if any(k + "Add" in effect or k + "Remove" in effect for k in ("keywords", "concerns")) or "summary" in effect:
         parts.append("后续的推荐与评分将采用新的内容")
     if effect.get("companiesAdd"):
-        parts.append("系统将检索这些公司的招聘页面并同步岗位")
+        from .config import load_settings
+        from .following import on_the_list
+
+        where = "" if on_the_list(conn, load_settings(), user["id"]) is None else "这些公司将写入飞书名单，"
+        parts.append(f"{where}系统将检索{'其' if where else '这些公司的'}招聘页面并同步岗位")
     text = "；".join(p for p in parts if p)
     return text or "当前岗位不受影响"
 

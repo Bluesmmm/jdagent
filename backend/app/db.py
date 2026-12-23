@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS companies (
   ats_slug      TEXT,
   origin        TEXT NOT NULL DEFAULT 'list', -- list = your target list, discovered = found via a post
   active        INTEGER NOT NULL DEFAULT 1,
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  checked_at    TEXT                         -- when its careers site was last looked for, for one on the list (following.py)
 );
 
 -- Raw snapshots, kept only when the content changes, for debugging collectors.
@@ -448,6 +449,7 @@ _LATER_COLUMNS = [
     ("conversations", "deleted_at", "TEXT"),  # deleted by its owner: what was said is gone, only the counts stay
     ("company_batches", "finished_at", "TEXT"),
     ("company_batches", "theme", "TEXT"),
+    ("companies", "checked_at", "TEXT"),
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),
