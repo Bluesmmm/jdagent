@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import socket
 import time
 from collections.abc import Awaitable, Callable
@@ -28,6 +29,12 @@ DOWN = "浏览服务暂无响应，请稍后重试"
 
 class BrowserError(Exception):
     pass
+
+
+def plain_error(exc: BrowserError) -> str:
+    """What a page says about it. The browser's own words (method names, net::ERR_…) are for the log."""
+    text = str(exc)
+    return DOWN if re.search(r"[A-Za-z]{2}", text) else text
 
 
 def devtools_url(settings: Settings) -> str:

@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -44,7 +45,7 @@ from .auth import (COOKIE, NO_PASSWORD, SESSION_DAYS, AuthError, Throttle, check
 from .db import log_event
 from .mailer import MailError, mail_ready
 from .browser import (BrowserError, LiveSession, abrowser_call, browser_call, context_cookies, context_params,
-                      devtools_url, settable)
+                      devtools_url, plain_error, settable)
 from .board import board_data, board_jobs, site_wishes
 from .userprefs import get_profile, onboarded, set_own_sources, set_sources, user_settings as _settings
 from . import askme, interview as interview_flow
@@ -73,6 +74,8 @@ throttle = Throttle()
 signups = Throttle(max_fails=5, window=3600)  # new accounts per address per hour
 mail_codes = Throttle(max_fails=10, window=3600)  # 验证码 mails per address per hour
 GITHUB_STATE = "gh_state"
+SCORED_LATER = "岗位已保存，评分暂未完成，系统将在下次更新时自动重试"
+log = logging.getLogger("uvicorn.error")  # the container's log: pages only say that something went wrong, why is here
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -700,8 +703,9 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
                     await _chat_turn(conn, user, cid, body.text.strip(), files, job_id, emit)
             except askme.AskMeError as exc:
                 await emit({"type": "error", "message": str(exc)})
-            except Exception as exc:  # noqa: BLE001 - tell the board instead of cutting the stream
-                await emit({"type": "error", "message": f"系统异常，请稍后重试（{type(exc).__name__}）"})
+            except Exception:  # noqa: BLE001 - tell the board instead of cutting the stream
+                log.exception("a chat turn failed")
+                await emit({"type": "error", "message": "系统异常，请稍后重试"})
             finally:
                 await queue.put(None)
 
@@ -881,7 +885,7 @@ def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
             found = extract_fields(for_user(GLMClient(settings, conn), request.state.user["id"]), settings.score_model, url, jd)
         except (LLMError, ValueError, RuntimeError) as exc:
             if not (company and title):
-                raise HTTPException(502, f"未能识别公司与岗位，请手动填写（{exc}）") from exc
+                raise HTTPException(502, "未能识别公司与岗位，请手动填写") from exc
         if found:  # what you typed wins over what the model read
             company, title = company or found["company"], title or found["title"]
             location_raw = body.city or found["city"] or None
@@ -896,9 +900,9 @@ def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
         summary = score_pending(conn, llm, _settings(conn, uid), settings.score_model, ignore_filters=True, job_ids=[job_id],
                                 user_id=uid)
     except (LLMError, RuntimeError) as exc:
-        raise HTTPException(502, f"岗位已保存，评分失败：{exc}") from exc
-    if summary["failed"]:
-        raise HTTPException(502, f"岗位已保存，评分失败：{summary['failed'][0]['error']}")
+        raise HTTPException(502, SCORED_LATER) from exc
+    if summary["failed"]:  # why is in llm_calls, like every model error
+        raise HTTPException(502, SCORED_LATER)
     return board_jobs(conn, uid, job_ids=[job_id])[0]
 
 
@@ -1051,7 +1055,8 @@ async def browser_live(ws: WebSocket, site: str, mode: str = "login") -> None:
             await abrowser_call(base, "Storage.setCookies", {"cookies": [settable(c) for c in saved], "browserContextId": context})
         session = await LiveSession.open(base, start, context)
     except BrowserError as exc:
-        await ws.send_json({"type": "error", "message": str(exc)})
+        log.warning("live view of %s: %s", site, exc)
+        await ws.send_json({"type": "error", "message": plain_error(exc)})
         await ws.close()
         if context:
             await _drop_context(base, context)
@@ -1278,7 +1283,8 @@ def add_blogger(body: BloggerIn, request: Request, conn=Depends(get_conn)) -> li
         try:
             info = bloggers.lookup(http, settings.x_bearer_token, handle)
         except (bloggers.BloggerError, httpx.HTTPError) as exc:
-            raise HTTPException(502, f"查询失败：{exc}") from exc
+            log.warning("looking up @%s on X: %s", handle, exc)
+            raise HTTPException(502, "查询失败，请稍后重试") from exc
     if not info:
         raise HTTPException(404, f"X 平台不存在账号 @{handle}")
     if not bloggers.follow(conn, uid, info) and not any(b["username"] == info["username"] for b in bloggers.followed(conn, uid)):

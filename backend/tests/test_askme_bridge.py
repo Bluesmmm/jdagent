@@ -92,7 +92,7 @@ def test_a_turn_streams_the_reply_and_passes_the_system_prompt_by_file(bridge):
 
 def test_errors_and_bad_requests_come_back_as_errors(bridge):
     assert ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "FAIL please"})[-1] == \
-        {"type": "error", "message": "助手服务异常：API Error: quota"}
+        {"type": "error", "message": "助手服务异常，请稍后重试", "detail": "API Error: quota"}  # why is for the log
     assert ask(bridge, {"session_id": "not-a-uuid", "system": "s", "prompt": "x"})[-1]["message"] == "请求格式有误"
     assert ask(bridge, {"session_id": SID, "system": "s", "prompt": "   "})[-1]["message"] == "请求格式有误"
 

@@ -5,8 +5,9 @@ It listens on a Unix socket that only the board's web container reaches (and onl
 Each connection sends one JSON line:
     {"session_id": "<uuid>", "resume": false, "system": "<system prompt>", "prompt": "<the user's turn>"}
 and gets JSON lines back: {"type": "delta", "text": "..."} while the reply is written, then
-{"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}; the error has "gone": true when
-"resume" names a session Claude Code no longer has (it deletes them 30 days after their last use).
+{"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}. The message is what the user sees;
+why Claude Code failed is in "detail" and in the service's log. An error has "gone": true when "resume" names a session
+Claude Code no longer has (it deletes them 30 days after their last use).
 Or it sends {"forget": ["<uuid>", ...]}: Claude Code's own record of those sessions is deleted ({"type": "done"}).
 
 Claude Code runs with no tools at all: it reads what it is given and writes text, nothing else.
@@ -24,6 +25,7 @@ import socket
 import socketserver
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 
@@ -158,7 +160,8 @@ class Handler(socketserver.StreamRequestHandler):
         stderr_reader.join(timeout=2)
         if final is None or failed or proc.returncode not in (0, None):
             detail = (final if isinstance(final, str) and failed else "") or " ".join(err_tail)[-300:] or f"退出码 {proc.returncode}"
-            self.send({"type": "error", "message": f"助手服务异常：{detail}"})
+            print(f"a turn failed: {detail}", file=sys.stderr, flush=True)  # journalctl -u askme-bridge
+            self.send({"type": "error", "message": "助手服务异常，请稍后重试", "detail": detail})
             if not resume:  # the board starts again with a new session, so nobody will come back to this one
                 delete_records([session_id])
             return
