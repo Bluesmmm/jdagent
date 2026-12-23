@@ -47,25 +47,27 @@ window.DEMO_JOBS = [
     postedHours: 2,
     dailyCurated: true,
     verdict: "主投",
-    wlbTag: "WLB 较好",
+    wlbTag: "自由度 良好",
     wlbLevel: "good",
     salaryHint: "S$150k–210k/年（含奖金与股票估算，来自 NodeFlair 公开样本）",
     oneLine: "新加坡少见的一线开源推理模型团队直招，发帖负责人亲自看简历，方向高度贴合 RLVR 与轨迹合成。",
     scoresByResume: {
       "cn-posttrain": {
         total: 94,
-        dims: { direction: 96, skills: 95, seniority: 91, companyWlb: 93, constraints: 95 }
+        dims: { direction: 96, skills: 95, seniority: 91, reputation: 93, freedom: 93, constraints: 95 }
       },
       "en-harness": {
         total: 89,
-        dims: { direction: 90, skills: 88, seniority: 90, companyWlb: 93, constraints: 95 }
+        dims: { direction: 90, skills: 88, seniority: 90, reputation: 93, freedom: 93, constraints: 95 }
       }
     },
     analysis: {
-      companyMoves: "Sea AI Lab 2026 年在开源推理与强化学习方向非常活跃（持续发布数学与代码 RLVR 开源权重与训练框架），新加坡本地核心研发规模稳定，算力供给充足。",
-      jdSubtext: "JD 表面写 'Reasoning & Agentic RL'，但结合负责人在 X 上的补充，实际最缺的是能解决长程环境反馈稀疏、训练后期 reward hacking 与多轮工具调用轨迹过滤的工程师。",
-      wlbCheck: "公开社区（NodeFlair / Glassdoor / 脉脉海外版）整体评价偏研究友好，工作节奏明显温和于国内卷王大厂，新加坡本地团队沟通直接。",
-      compInterview: "参考 NodeFlair 新加坡 Senior Research Engineer 区间约 S$150k–210k/年，支持 EP 签证办理。常见 4 轮：Hiring Manager 深聊过往训练实验 → 算法/RL 原理与代码 → 开放研究问题设计 → VP/负责人终面。",
+      moves: [{ text: "Sea AI Lab 2026 年在开源推理与强化学习方向非常活跃（持续发布数学与代码 RLVR 开源权重与训练框架），新加坡本地核心研发规模稳定，算力供给充足。" }],
+      jd: ["JD 表面写 'Reasoning & Agentic RL'，但结合负责人在 X 上的补充，实际最缺的是能解决长程环境反馈稀疏、训练后期 reward hacking 与多轮工具调用轨迹过滤的工程师。"],
+      reputation: { summary: "公开社区的评价整体偏研究友好，新加坡本地团队沟通直接。", points: [] },
+      freedom: { summary: "工作节奏较国内大型互联网公司温和。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "参考 NodeFlair 新加坡 Senior Research Engineer 区间约 S$150k–210k/年，支持 EP 签证办理。常见 4 轮：Hiring Manager 深聊过往训练实验 → 算法/RL 原理与代码 → 开放研究问题设计 → VP/负责人终面。", points: [] },
       fitSummary: "你的 RL 后训练稳定性调优和合成数据经验直接命中痛点；最大短板是英文顶会一作数量若偏少，建议用开源项目/复现报告补强研究说服力。建议直接通过 X 负责人邮件投递。"
     },
     rewritesByResume: {
@@ -130,25 +132,27 @@ window.DEMO_JOBS = [
     postedHours: 4,
     dailyCurated: true,
     verdict: "主投",
-    wlbTag: "高强度但节奏健康",
+    wlbTag: "自由度 良好",
     wlbLevel: "good",
     salaryHint: "HK$1.4M–2.1M/年（公开参考有限，按亚太资深工程岗估算）",
     oneLine: "极其稀缺的“自进化 Agent Harness + Trace 评测”原生岗位，发帖人明确接受香港/新加坡落点。",
     scoresByResume: {
       "en-harness": {
         total: 93,
-        dims: { direction: 98, skills: 92, seniority: 88, companyWlb: 91, constraints: 95 }
+        dims: { direction: 98, skills: 92, seniority: 88, reputation: 91, freedom: 91, constraints: 95 }
       },
       "cn-posttrain": {
         total: 84,
-        dims: { direction: 86, skills: 83, seniority: 85, companyWlb: 91, constraints: 95 }
+        dims: { direction: 86, skills: 83, seniority: 85, reputation: 91, freedom: 91, constraints: 95 }
       }
     },
     analysis: {
-      companyMoves: "2026 年持续扩张亚太工程据点，Coding Agent 与可验证评测体系是核心投入方向，最近多篇工程博客公开强调 Harness 设计对模型实际能力的放大效应。",
-      jdSubtext: "他们不要只会调 API 写 Demo 的应用开发，要的是能从海量失败执行轨迹（Execution Trace）里系统性归因、设计更深层工具接口并避免在单一基准过拟合的人。",
-      wlbCheck: "业内反馈工作密度高、对代码和研究品味要求严格，但不属于无意义加班文化，自主权很高。",
-      compInterview: "亚太区无官方固定薪资表，高阶工程岗总包通常具强竞争力。面试极重实战：带真实代码库改 Bug / 设计 Agent 评测体系 / 现场拆解失败 Trace。",
+      moves: [{ text: "2026 年持续扩张亚太工程据点，Coding Agent 与可验证评测体系是核心投入方向，最近多篇工程博客公开强调 Harness 设计对模型实际能力的放大效应。" }],
+      jd: ["他们不要只会调 API 写 Demo 的应用开发，要的是能从海量失败执行轨迹（Execution Trace）里系统性归因、设计更深层工具接口并避免在单一基准过拟合的人。"],
+      reputation: { summary: "对代码与研究品味要求严格，员工自主权较高。", points: [] },
+      freedom: { summary: "工作密度较高，但无强制加班文化。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "亚太区无官方固定薪资表，高阶工程岗总包通常具强竞争力。面试极重实战：带真实代码库改 Bug / 设计 Agent 评测体系 / 现场拆解失败 Trace。", points: [] },
       fitSummary: "方向匹配度接近满分，英文简历最合适；最大竞争压力在于全球同台筛选，建议随邮件附一份你公开的 Harness 评测对比笔记或开源项目。"
     },
     rewritesByResume: {
@@ -201,25 +205,27 @@ window.DEMO_JOBS = [
     postedHours: 6,
     dailyCurated: true,
     verdict: "主投",
-    wlbTag: "技术密度高 / 中等偏忙",
+    wlbTag: "自由度 中等",
     wlbLevel: "mid",
     salaryHint: "90–150 万人民币/年（含期权估算，脉脉/猎头公开区间）",
     oneLine: "北京本土最聚焦长上下文与 Agent 强化学习的团队之一，岗位直接写明环境交互与自改进数据飞轮。",
     scoresByResume: {
       "cn-posttrain": {
         total: 91,
-        dims: { direction: 95, skills: 92, seniority: 90, companyWlb: 80, constraints: 98 }
+        dims: { direction: 95, skills: 92, seniority: 90, reputation: 80, freedom: 80, constraints: 98 }
       },
       "en-harness": {
         total: 86,
-        dims: { direction: 90, skills: 86, seniority: 87, companyWlb: 80, constraints: 95 }
+        dims: { direction: 90, skills: 86, seniority: 87, reputation: 80, freedom: 80, constraints: 95 }
       }
     },
     analysis: {
-      companyMoves: "持续在长上下文推理与深度搜索/编码 Agent 的端到端强化学习发力，技术团队扁平、对训练基础设施与数据质量极其较真。",
-      jdSubtext: "关键词虽写“后训练”，实则希望候选人同时懂环境构造（沙箱/工具返回）和 RL 策略更新，能把 Agent 跑出来的真实反馈接回训练。",
-      wlbCheck: "整体强度在 AI 创业公司中属中等偏忙（发版本前会紧张），但不属于公认的无底线纯内卷型大厂；团队氛围偏极客。",
-      compInterview: "北京资深算法岗现金+期权处于第一梯队。面试常考：手写 PPO/GRPO 关键细节、长程信用分配（credit assignment）思路、现场拷打过往实验消融。",
+      moves: [{ text: "持续在长上下文推理与深度搜索/编码 Agent 的端到端强化学习发力，技术团队扁平、对训练基础设施与数据质量极其较真。" }],
+      jd: ["关键词虽写“后训练”，实则希望候选人同时懂环境构造（沙箱/工具返回）和 RL 策略更新，能把 Agent 跑出来的真实反馈接回训练。"],
+      reputation: { summary: "团队氛围偏技术导向，管理层级扁平。", points: [] },
+      freedom: { summary: "整体强度在同类创业公司中属中等偏忙，版本发布前较为紧张。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "北京资深算法岗现金+期权处于第一梯队。面试常考：手写 PPO/GRPO 关键细节、长程信用分配（credit assignment）思路、现场拷打过往实验消融。", points: [] },
       fitSummary: "你的中文主简历与北京属地完全匹配，且兼有后训练与 Harness 视角是稀缺加分项；注意提前把每个实验的基线和消融数据记牢。"
     },
     rewritesByResume: {
@@ -271,25 +277,27 @@ window.DEMO_JOBS = [
     postedHours: 11,
     dailyCurated: true,
     verdict: "可试",
-    wlbTag: "WLB 极佳",
+    wlbTag: "自由度 良好",
     wlbLevel: "good",
     salaryHint: "75–115 万人民币/年（微软北京 L63–64 公开参考区间）",
     oneLine: "北京 WLB 标杆研究院，明确招募自进化 Agent 系统方向高级研究工程师，支持混合办公。",
     scoresByResume: {
       "en-harness": {
         total: 88,
-        dims: { direction: 93, skills: 86, seniority: 85, companyWlb: 98, constraints: 95 }
+        dims: { direction: 93, skills: 86, seniority: 85, reputation: 98, freedom: 98, constraints: 95 }
       },
       "cn-posttrain": {
         total: 85,
-        dims: { direction: 85, skills: 86, seniority: 85, companyWlb: 98, constraints: 95 }
+        dims: { direction: 85, skills: 86, seniority: 85, reputation: 98, freedom: 98, constraints: 95 }
       }
     },
     analysis: {
-      companyMoves: "MSRA 系统与基础模型组 2026 年在多智能体进化、自动化代码优化和 LLM-as-Optimizer 方向持续发表顶会并开源工具链。",
-      jdSubtext: "Research Engineer 偏重把研究员的想法做成扎实可扩展的实验平台与开源系统，同时有机会共同署名论文。",
-      wlbCheck: "北京外企研究院中公认的 WLB 第一梯队，几乎无强制加班，休假制度友好。",
-      compInterview: "现金+RSU 略低于顶级独角兽最高档，但时薪和稳定度极高。流程 4–5 轮：两轮 Coding/系统设计 + 两轮研究项目深挖 + 组长面。",
+      moves: [{ text: "MSRA 系统与基础模型组 2026 年在多智能体进化、自动化代码优化和 LLM-as-Optimizer 方向持续发表顶会并开源工具链。" }],
+      jd: ["Research Engineer 偏重把研究员的想法做成扎实可扩展的实验平台与开源系统，同时有机会共同署名论文。"],
+      reputation: { summary: "北京外资研究机构中口碑稳定，合作开放，注重长期研究。", points: [] },
+      freedom: { summary: "几乎无强制加班，休假制度完善。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "现金+RSU 略低于顶级独角兽最高档，但时薪和稳定度极高。流程 4–5 轮：两轮 Coding/系统设计 + 两轮研究项目深挖 + 组长面。", points: [] },
       fitSummary: "如果你看重 WLB 和研究自由度，这是北京极好的选项；注意微软 Coding 面试对标准算法题仍有一定要求，需提前刷一周手感。"
     },
     rewritesByResume: {
@@ -339,25 +347,27 @@ window.DEMO_JOBS = [
     postedHours: 24,
     dailyCurated: true,
     verdict: "可试",
-    wlbTag: "WLB 较好",
+    wlbTag: "自由度 良好",
     wlbLevel: "good",
     salaryHint: "HK$850k–1.3M/年（参考香港科研机构资深算法岗，暂无官方公开表）",
     oneLine: "香港本土旗舰大模型研发平台，提供来港工作签/高才配套，缺资深后训练与对齐实战人才。",
     scoresByResume: {
       "cn-posttrain": {
         total: 86,
-        dims: { direction: 88, skills: 90, seniority: 91, companyWlb: 88, constraints: 92 }
+        dims: { direction: 88, skills: 90, seniority: 91, reputation: 88, freedom: 88, constraints: 92 }
       },
       "en-harness": {
         total: 76,
-        dims: { direction: 74, skills: 78, seniority: 85, companyWlb: 88, constraints: 92 }
+        dims: { direction: 74, skills: 78, seniority: 85, reputation: 88, freedom: 88, constraints: 92 }
       }
     },
     analysis: {
-      companyMoves: "由港科大等高校联合牵头，2026 年持续迭代港产大模型及垂直行业应用，算力与政府经费稳定。",
-      jdSubtext: "需要能独当一面把 SFT/DPO/RL 流程规范化落地的人，并且兼顾中英粤语安全对齐与幻觉控制。",
-      wlbCheck: "科研院所与工程中心混合气质，节奏比内地商业大厂明显松弛，节假日按香港标准。",
-      compInterview: "香港低税率是优势，但总包上限不如顶级商业 Lab。面试偏技术深聊与过往代表作展示，通常 3 轮较快出结果。",
+      moves: [{ text: "由港科大等高校联合牵头，2026 年持续迭代港产大模型及垂直行业应用，算力与政府经费稳定。" }],
+      jd: ["需要能独当一面把 SFT/DPO/RL 流程规范化落地的人，并且兼顾中英粤语安全对齐与幻觉控制。"],
+      reputation: { summary: "兼具科研院所与工程中心的特点，经费与团队较为稳定。", points: [] },
+      freedom: { summary: "节奏较内地商业公司宽松，节假日按香港标准执行。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "香港低税率是优势，但总包上限不如顶级商业 Lab。面试偏技术深聊与过往代表作展示，通常 3 轮较快出结果。", points: [] },
       fitSummary: "你的后训练背景在这个池子里很有竞争力、拿面概率高；短板是研究前沿度略逊于最头部商业 Lab，适合作为香港稳健保底或对比选项。"
     },
     rewritesByResume: {
@@ -403,25 +413,27 @@ window.DEMO_JOBS = [
     postedHours: 5,
     dailyCurated: false,
     verdict: "可试",
-    wlbTag: "创业快节奏（需留意强度）",
+    wlbTag: "自由度 偏低",
     wlbLevel: "warn",
     salaryHint: "S$160k–230k/年（含期权估算，公开数据有限）",
     oneLine: "新加坡 Agent 头部团队直招 Harness 与沙箱运行时专家，方向极贴合，但公开反馈节奏偏快需面试核实。",
     scoresByResume: {
       "en-harness": {
         total: 87,
-        dims: { direction: 95, skills: 90, seniority: 86, companyWlb: 68, constraints: 94 }
+        dims: { direction: 95, skills: 90, seniority: 86, reputation: 68, freedom: 68, constraints: 94 }
       },
       "cn-posttrain": {
         total: 79,
-        dims: { direction: 80, skills: 78, seniority: 84, companyWlb: 68, constraints: 94 }
+        dims: { direction: 80, skills: 78, seniority: 84, reputation: 68, freedom: 68, constraints: 94 }
       }
     },
     analysis: {
-      companyMoves: "总部迁至新加坡后持续扩张通用 Agent 执行环境与浏览器/终端工具链团队，业务迭代速度很快。",
-      jdSubtext: "极度看重真实线上长程任务成功率、沙箱容错、上下文压缩与自动纠错，不是纯研究岗。",
-      wlbCheck: "外部社区反馈创业冲刺节奏较强，虽然不是传统大厂式无意义内卷，但需要你在面试时明确问清日常工作时间与 on-call 频率。",
-      compInterview: "新加坡 EP 支持齐全，薪资偏一线创业标准。常见 3 轮技术面 + 架构设计实战。",
+      moves: [{ text: "总部迁至新加坡后持续扩张通用 Agent 执行环境与浏览器/终端工具链团队，业务迭代速度很快。" }],
+      jd: ["极度看重真实线上长程任务成功率、沙箱容错、上下文压缩与自动纠错，不是纯研究岗。"],
+      reputation: { summary: "业务迭代速度快，外部社区反馈创业氛围较强。", points: [] },
+      freedom: { summary: "工作节奏偏快，建议在面试时确认日常工作时间与值班频率。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "新加坡 EP 支持齐全，薪资偏一线创业标准。常见 3 轮技术面 + 架构设计实战。", points: [] },
       fitSummary: "方向非常贴合你的自进化 Harness 兴趣，因节奏偏快扣了部分 WLB 分，建议先面一轮看真实团队氛围。"
     },
     rewritesByResume: {
@@ -467,25 +479,27 @@ window.DEMO_JOBS = [
     postedHours: 3,
     dailyCurated: false,
     verdict: "观望",
-    wlbTag: "0-20人早期团队（已按偏好降权）",
+    wlbTag: "自由度 偏低",
     wlbLevel: "warn",
     salaryHint: "暂无可靠公开薪资数据（早期团队多为现金+较高期权）",
     oneLine: "技术方向极纯正的前 DeepMind 班底直招，但团队仅 15 人，系统已按你的偏好自动降权并保留供参考。",
     scoresByResume: {
       "en-harness": {
         total: 78,
-        dims: { direction: 95, skills: 88, seniority: 86, companyWlb: 60, constraints: 62 }
+        dims: { direction: 95, skills: 88, seniority: 86, reputation: 60, freedom: 60, constraints: 62 }
       },
       "cn-posttrain": {
         total: 79,
-        dims: { direction: 96, skills: 90, seniority: 86, companyWlb: 60, constraints: 62 }
+        dims: { direction: 96, skills: 90, seniority: 86, reputation: 60, freedom: 60, constraints: 62 }
       }
     },
     analysis: {
-      companyMoves: "刚完成 Seed 轮融资的 15 人新加坡研究小团队，专注开放式自博弈 RL。",
-      jdSubtext: "早期创始研发岗，需要高度自驱且承担一定早期不确定性。",
-      wlbCheck: "团队规模 0-20 人，已触发你的“0-20人尽量不看”软降权规则；但因为方向契合度达 96%，保留在看板供你决定是否破例关注。",
-      compInterview: "暂无可靠公开数据，早期团队通常现金偏保守、期权占比高。",
+      moves: [{ text: "刚完成 Seed 轮融资的 15 人新加坡研究小团队，专注开放式自博弈 RL。" }],
+      jd: ["早期创始研发岗，需要高度自驱且承担一定早期不确定性。"],
+      reputation: { summary: "早期团队，公开评价较少。", points: [] },
+      freedom: { summary: "公开信息较少，暂不足以判断。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "暂无可靠公开数据，早期团队通常现金偏保守、期权占比高。", points: [] },
       fitSummary: "方向很好但规模偏小，除非你特别看重创始团队背景，否则优先级排在中大型 Lab 之后。"
     },
     rewritesByResume: {
@@ -513,25 +527,27 @@ window.DEMO_JOBS = [
     postedHours: 18,
     dailyCurated: false,
     verdict: "观望",
-    wlbTag: "WLB 较好（偏业务套壳）",
+    wlbTag: "自由度 中等",
     wlbLevel: "mid",
     salaryHint: "HK$900k–1.15M/年（LinkedIn 区间）",
     oneLine: "虽标题带 Senior AI，但实际偏向企业 RAG 与工作流编排，后训练与底层算法含量较低，故排在靠后位置。",
     scoresByResume: {
       "en-harness": {
         total: 67,
-        dims: { direction: 52, skills: 82, seniority: 88, companyWlb: 85, constraints: 92 }
+        dims: { direction: 52, skills: 82, seniority: 88, reputation: 85, freedom: 85, constraints: 92 }
       },
       "cn-posttrain": {
         total: 64,
-        dims: { direction: 48, skills: 78, seniority: 88, companyWlb: 85, constraints: 92 }
+        dims: { direction: 48, skills: 78, seniority: 88, reputation: 85, freedom: 85, constraints: 92 }
       }
     },
     analysis: {
-      companyMoves: "香港金融科技中大型企业，正在把内部合规问答与客服接上大模型 API。",
-      jdSubtext: "核心工作是 RAG 检索调优、Prompt 模板维护和业务系统对接，不涉及模型训练或深度 Agent 进化。",
-      wlbCheck: "金融科技外企文化，朝九晚六较规范。",
-      compInterview: "薪资稳定但技术天花板明显低于模型公司。",
+      moves: [{ text: "香港金融科技中大型企业，正在把内部合规问答与客服接上大模型 API。" }],
+      jd: ["核心工作是 RAG 检索调优、Prompt 模板维护和业务系统对接，不涉及模型训练或深度 Agent 进化。"],
+      reputation: { summary: "管理较为规范，偏金融科技外企文化。", points: [] },
+      freedom: { summary: "作息规律，通常为朝九晚六。", points: [] },
+      pay: { refs: [] },
+      interview: { summary: "薪资稳定但技术天花板明显低于模型公司。", points: [] },
       fitSummary: "属于偏应用套壳岗，系统在“方向匹配”给了 52 分将其压低；若你不想看此类岗位，直接点「隐藏」即可让系统记住。"
     },
     rewritesByResume: {
