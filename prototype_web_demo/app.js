@@ -64,6 +64,7 @@
     arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
     message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+    trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
     arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
@@ -137,6 +138,7 @@
     convs: [], // your Ask Me conversations, newest first
     conv: null, // the open one, Ask Me's or the interview: {id, kind, title, messages}
     histOpen: false, // the Ask Me panel lists past conversations
+    delConv: null, // the one 删除 was pressed on once (a second press deletes it)
     reply: null, // the agent's reply while it is being written: {convId, text, status}
     sending: false,
     files: [], // attachments for the next message: {name, status: reading | ready, id, chars, masked, maskedKinds}
@@ -2773,10 +2775,14 @@
     if (state.histOpen) {
       body = `
         <div class="chat-hist" data-scroll="chat-hist">
-          ${state.convs.length ? state.convs.map(c => `
-            <button class="chat-hist-item ${conv && conv.id === c.id ? "is-on" : ""}" data-action="open-conv" data-id="${c.id}">
-              <b>${esc(c.title)}</b><span>${esc(whenShort(c.updatedAt))}</span>
-            </button>`).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
+          ${state.convs.length ? state.convs.map(c => {
+            const sure = state.delConv === c.id;
+            return `
+            <div class="chat-hist-row ${conv && conv.id === c.id ? "is-on" : ""}">
+              <button class="chat-hist-item" data-action="open-conv" data-id="${c.id}"><b>${esc(c.title)}</b><span>${esc(whenShort(c.updatedAt))}</span></button>
+              <button class="chat-hist-del ${sure ? "pill pill-sm is-sure" : "icon-btn"}" data-action="del-conv" data-id="${c.id}" title="删除" aria-label="${sure ? "确定删除" : "删除"}「${esc(c.title)}」">${sure ? "确定删除" : icon("trash", 16)}</button>
+            </div>`;
+          }).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
         </div>`;
     } else {
       const empty = !msgs.length && !(conv && state.reply && state.reply.convId === conv.id);
@@ -3816,9 +3822,31 @@
       case "toggle-history":
         if (state.sending) break;
         state.histOpen = !state.histOpen;
+        state.delConv = null;
         if (state.histOpen) loadConversations();
         render();
         break;
+      case "del-conv": {
+        const cid = Number(id);
+        if (state.delConv !== cid) {
+          state.delConv = cid;
+          render();
+          document.querySelector(".chat-hist-del.is-sure")?.focus({ preventScroll: true });
+          break;
+        }
+        state.delConv = null;
+        state.convs = state.convs.filter(c => c.id !== cid);
+        render();
+        api("DELETE", `/api/chat/conversations/${cid}`).then(() => {
+          if (!state.conv || state.conv.id !== cid) return;
+          state.conv = null; // it was the open one
+          render();
+        }).catch(err => {
+          toast(err.message);
+          loadConversations(); // still there: back on the list
+        });
+        break;
+      }
       case "open-conv":
         openConversation(id);
         break;

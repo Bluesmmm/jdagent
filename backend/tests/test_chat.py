@@ -16,11 +16,12 @@ from app.auth import Throttle, create_user
 
 
 class FakeBridge:
-    """Replies with the next scripted text, in two pieces, and remembers what it was asked."""
+    """Replies with the next scripted text, in two pieces, and remembers what it was asked (and asked to forget)."""
 
     def __init__(self):
         self.replies: list[str] = []
         self.requests: list[dict] = []
+        self.forgotten: list[str] = []
         d = tempfile.mkdtemp(dir="/tmp")
         self.path = os.path.join(d, "askme.sock")
         bridge = self
@@ -28,6 +29,10 @@ class FakeBridge:
         class Handler(socketserver.StreamRequestHandler):
             def handle(self):
                 req = json.loads(self.rfile.readline())
+                if "forget" in req:
+                    bridge.forgotten += req["forget"]
+                    self.wfile.write(b'{"type": "done"}\n')
+                    return
                 bridge.requests.append(req)
                 reply = bridge.replies.pop(0) if bridge.replies else "（没有准备回答）"
                 if reply.startswith("ERROR:"):
@@ -196,6 +201,85 @@ def test_ask_me_answers_and_proposes_changes_that_apply_only_when_accepted(env):
     assert client.post(f"/api/chat/messages/{msg['id']}/apply").status_code == 409
     convs = client.get("/api/chat/conversations").json()
     assert convs[0]["id"] == cid and convs[0]["title"].startswith("以后别推")
+
+
+def test_deleting_a_past_chat_removes_everything_said_and_sent_in_it(env):
+    client, bridge, scored, member, path = env
+    from app import askme
+
+    login(client, "小王", "member-password")
+    keep, cid = (client.post("/api/chat/conversations").json()["id"] for _ in range(2))
+    bridge.replies = ["记下了。", "你带过三个人的小组。<<<改动 {\"title\": \"不看外包\", \"effect\": {\"blockedAdd\": [\"外包\"]}}>>>"]
+    send(client, keep, "留着的这条")
+    file = client.post("/api/chat/upload?name=my-cv.txt", content="五年量化交易经验，带过三个人的小组，在苏黎世工作。".encode()).json()
+    proposal = agent_messages(send(client, cid, "看看我的简历怎么样", file_ids=[file["id"]]))[0]
+    session = bridge.requests[-1]["session_id"]
+
+    other = TestClient(client.app)
+    login(other, "owner", "owner-password")
+    assert other.delete(f"/api/chat/conversations/{cid}").status_code == 404  # someone else's
+    assert bridge.forgotten == []
+    assert client.delete(f"/api/chat/conversations/{cid}").json() == {"ok": True}
+    assert bridge.forgotten == [session]  # Claude Code's own record of it goes too
+
+    assert [c["id"] for c in client.get("/api/chat/conversations").json()] == [keep]
+    assert client.get(f"/api/chat/conversations/{cid}").status_code == 404
+    assert client.delete(f"/api/chat/conversations/{cid}").status_code == 404
+    assert client.post("/api/chat/send", json={"conversation_id": cid, "text": "还在吗"}).status_code == 404
+    assert client.post(f"/api/chat/messages/{proposal['id']}/apply").status_code == 404
+    conn = db.connect(path)
+    left = "\n".join(conn.iterdump())
+    assert "留着的这条" in left
+    for gone in ("看看我的简历", "三个人的小组", "苏黎世", "my-cv", "不看外包", session):
+        assert gone not in left, gone
+    # A file that's gone can't become the resume, and the day's limits still count what was sent.
+    user = dict(conn.execute("SELECT * FROM users WHERE id = ?", (member,)).fetchone())
+    assert askme.clean_effect(conn, user, {"resumeFile": file["id"]}) == {}
+    assert askme.messages_today(conn, member) == 2 and askme.files_today(conn, member) == 1
+    conn.close()
+
+
+def test_a_chat_stays_whole_when_it_cannot_be_deleted_everywhere(env, monkeypatch):
+    client, bridge, scored, member, path = env
+    from app import api, askme
+
+    login(client, "owner", "owner-password")
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = ["好"]
+    send(client, cid, "你好")
+    monkeypatch.setattr(api, "_in_flight", {cid})
+    busy = client.delete(f"/api/chat/conversations/{cid}")
+    assert busy.status_code == 409 and "等它写完" in busy.json()["detail"]
+    monkeypatch.setattr(api, "_in_flight", set())
+    monkeypatch.setattr(askme, "SOCKET", bridge.path + ".away")
+    away = client.delete(f"/api/chat/conversations/{cid}")
+    assert away.status_code == 503 and away.json()["detail"] == "助手暂时连不上，稍后再试"
+    assert [m["text"] for m in client.get(f"/api/chat/conversations/{cid}").json()["messages"]] == ["你好", "好"]
+
+    failed = client.post("/api/chat/conversations").json()["id"]
+    send(client, failed, "没人回答")  # the assistant never had this one, so it isn't needed to delete it
+    assert client.delete(f"/api/chat/conversations/{failed}").status_code == 200
+    asked = client.post("/api/interview/start", json={"again": True}).json()["id"]
+    assert client.delete(f"/api/chat/conversations/{asked}").status_code == 404  # 问询 isn't one of the past chats
+
+
+def test_removing_an_account_takes_the_assistants_records_of_it_too(env, monkeypatch):
+    client, bridge, scored, member, path = env
+    from app import askme
+
+    login(client, "小王", "member-password")
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = ["好"]
+    send(client, cid, "你好")
+    owner = TestClient(client.app)
+    login(owner, "owner", "owner-password")
+    monkeypatch.setattr(askme, "SOCKET", bridge.path + ".away")
+    assert owner.post(f"/api/accounts/{member}/remove").status_code == 503
+    assert client.get("/api/me").status_code == 200  # not half removed
+    monkeypatch.setattr(askme, "SOCKET", bridge.path)
+    assert owner.post(f"/api/accounts/{member}/remove").status_code == 200
+    assert bridge.forgotten == [bridge.requests[-1]["session_id"]]
+    assert client.get("/api/me").status_code == 401
 
 
 def test_bridge_errors_are_shown_and_the_first_turn_can_be_retried(env):

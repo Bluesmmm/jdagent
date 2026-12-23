@@ -425,6 +425,7 @@ _LATER_COLUMNS = [
     ("insights", "company_type", "TEXT"),  # the kind of company this job is, in this account's own company types
     ("company_suggestions", "user_id", "INTEGER"),  # whose 推荐新公司 it is
     ("jobs", "via", "TEXT"),            # X 博主推荐: the blogger's account (lower case); only its followers see the job
+    ("conversations", "deleted_at", "TEXT"),  # deleted by its owner: what was said is gone, only the counts stay
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.

@@ -6,6 +6,7 @@ Each connection sends one JSON line:
     {"session_id": "<uuid>", "resume": false, "system": "<system prompt>", "prompt": "<the user's turn>"}
 and gets JSON lines back: {"type": "delta", "text": "..."} while the reply is written, then
 {"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}.
+Or it sends {"forget": ["<uuid>", ...]}: Claude Code's own record of those sessions is deleted ({"type": "done"}).
 
 Claude Code runs with no tools at all: it reads what it is given and writes text, nothing else.
 Run by systemd (deploy/askme-bridge.service). Standard library only.
@@ -13,6 +14,7 @@ Run by systemd (deploy/askme-bridge.service). Standard library only.
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import re
@@ -34,6 +36,15 @@ FLAGS = ["-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
          "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
 
 slots = threading.BoundedSemaphore(MAX_RUNNING)
+
+
+def delete_records(session_ids: list[str]) -> None:
+    """Claude Code keeps everything said in a session in ~/.claude/projects/<project>/<session id>.jsonl. One that is
+    already gone is fine."""
+    projects = os.path.expanduser("~/.claude/projects")
+    for sid in session_ids:
+        for path in glob.glob(os.path.join(glob.escape(projects), "*", f"{sid}.jsonl")):
+            os.unlink(path)
 
 
 def peer_uid(sock: socket.socket) -> int:
@@ -58,6 +69,9 @@ class Handler(socketserver.StreamRequestHandler):
             return
         try:
             req = json.loads(self.rfile.readline(MAX_LINE))
+            if "forget" in req:
+                self.forget(req["forget"])
+                return
             session_id, system, prompt = req["session_id"], req["system"], req["prompt"]
             resume = bool(req.get("resume"))
             if not (isinstance(session_id, str) and UUID.match(session_id) and isinstance(system, str)
@@ -75,6 +89,16 @@ class Handler(socketserver.StreamRequestHandler):
             pass  # the board went away; the process was stopped below
         finally:
             slots.release()
+
+    def forget(self, session_ids) -> None:
+        if not (isinstance(session_ids, list) and all(isinstance(s, str) and UUID.fullmatch(s) for s in session_ids)):
+            raise ValueError
+        try:
+            delete_records(session_ids)
+        except OSError as exc:
+            self.send({"type": "error", "message": f"没删掉：{exc.strerror}"})
+            return
+        self.send({"type": "done"})
 
     def run(self, session_id: str, resume: bool, system: str, prompt: str) -> None:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
@@ -119,6 +143,8 @@ class Handler(socketserver.StreamRequestHandler):
         if final is None or failed or proc.returncode not in (0, None):
             detail = (final if isinstance(final, str) and failed else "") or " ".join(err_tail)[-300:] or f"退出码 {proc.returncode}"
             self.send({"type": "error", "message": f"助手出错了：{detail}"})
+            if not resume:  # the board starts again with a new session, so nobody will come back to this one
+                delete_records([session_id])
             return
         self.send({"type": "done", "text": final})
 

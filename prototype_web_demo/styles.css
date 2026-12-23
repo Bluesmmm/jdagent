@@ -1038,9 +1038,14 @@ body.is-interview { overflow: hidden; }
 .chat-sub { max-width: 100%; overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hint { margin: auto 12px; color: var(--muted); font-size: 13.5px; line-height: 1.75; text-align: center; }
 .chat-hist { min-height: 0; flex: 1; padding: 8px; display: flex; flex-direction: column; gap: 2px; overflow-y: auto; overscroll-behavior: contain; }
-.chat-hist-item { width: 100%; padding: 11px 12px; display: flex; align-items: center; gap: 12px; border-radius: 10px; text-align: left; transition: background-color 0.15s; }
-.chat-hist-item:hover { background: var(--hover); }
-.chat-hist-item.is-on { background: var(--accent-soft); }
+.chat-hist-row { padding-right: 5px; display: flex; align-items: center; gap: 4px; border-radius: 10px; transition: background-color 0.15s; }
+.chat-hist-row:hover { background: var(--hover); }
+.chat-hist-row.is-on { background: var(--accent-soft); }
+.chat-hist-item { min-width: 0; flex: 1; padding: 11px 4px 11px 12px; display: flex; align-items: center; gap: 12px; border-radius: 10px; text-align: left; }
+.chat-hist-del { flex: none; }
+.chat-hist-del.icon-btn { color: var(--faint); }
+.chat-hist-del.icon-btn:hover { background: none; color: var(--ink); }
+.chat-hist-del.is-sure { background: var(--ink); color: var(--on-dark); }
 .chat-hist-item b { min-width: 0; flex: 1; overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .chat-hist-item span { flex: none; color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
 .chat-app .chat-chips { padding: 0 12px 6px; }

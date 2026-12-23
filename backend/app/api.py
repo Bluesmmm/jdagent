@@ -444,6 +444,10 @@ def remove_account(user_id: int, request: Request, conn=Depends(get_conn)) -> di
     if user_id == request.state.user["id"]:
         raise HTTPException(409, "不能移除自己")
     name = _name_of(conn, user_id)
+    try:
+        askme.delete_records(askme.sessions_of(conn, user_id))
+    except askme.AskMeError as exc:
+        raise HTTPException(503, str(exc)) from exc
     if not delete_account(conn, user_id):
         raise HTTPException(404, "没有这个账号")
     log_event(conn, request.state.user["id"], "remove", name)
@@ -552,6 +556,20 @@ def chat_messages(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
     if not conv:
         raise HTTPException(404, "没有这个对话")
     return {"id": cid, "kind": conv["kind"], "title": conv["title"], "messages": askme.messages(conn, cid)}
+
+
+@app.delete("/api/chat/conversations/{cid}")
+def chat_delete(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
+    conv = askme.conversation(conn, request.state.user["id"], cid)
+    if not conv or conv["kind"] != "chat":
+        raise HTTPException(404, "没有这个对话")
+    if cid in _in_flight:
+        raise HTTPException(409, "这个对话还在回答，等它写完再删")
+    try:
+        askme.delete_conversation(conn, conv)
+    except askme.AskMeError as exc:
+        raise HTTPException(503, str(exc)) from exc
+    return {"ok": True}
 
 
 @app.post("/api/chat/upload")

@@ -15,9 +15,14 @@ BRIDGE = Path(__file__).resolve().parents[2] / "deploy" / "askme_bridge.py"
 
 FAKE_CLAUDE = textwrap.dedent('''\
     #!/usr/bin/env python3
-    import json, sys
+    import json, os, sys
     args = sys.argv[1:]
     prompt = sys.stdin.read()
+    sid = args[args.index("--resume" if "--resume" in args else "--session-id") + 1]
+    record = os.path.expanduser(f"~/.claude/projects/-work/{sid}.jsonl")  # where the real one keeps a session
+    os.makedirs(os.path.dirname(record), exist_ok=True)
+    with open(record, "a", encoding="utf-8") as f:
+        f.write(prompt)
     system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").read()
     mode = "resume" if "--resume" in args else "new"
     assert "--tools" in args and args[args.index("--tools") + 1] == ""
@@ -40,8 +45,10 @@ def bridge():
     claude.write_text(FAKE_CLAUDE, encoding="utf-8")
     claude.chmod(0o755)
     sock = home / "b.sock"
+    # A home of its own: the bridge deletes records in ~/.claude, which must never be this machine's.
     proc = subprocess.Popen([sys.executable, str(BRIDGE), "--socket", str(sock), "--claude", str(claude),
-                             "--workdir", str(home / "work"), "--allow-uid", str(os.getuid())])
+                             "--workdir", str(home / "work"), "--allow-uid", str(os.getuid())],
+                            env={**os.environ, "HOME": str(home)})
     for _ in range(100):
         if sock.exists():
             break
@@ -82,6 +89,30 @@ def test_errors_and_bad_requests_come_back_as_errors(bridge):
         {"type": "error", "message": "助手出错了：API Error: quota"}
     assert ask(bridge, {"session_id": "not-a-uuid", "system": "s", "prompt": "x"})[-1]["message"] == "请求格式不对"
     assert ask(bridge, {"session_id": SID, "system": "s", "prompt": "   "})[-1]["message"] == "请求格式不对"
+
+
+def test_a_deleted_chat_leaves_no_record_behind(bridge):
+    other = "7d5c4f0e-2f0b-4c0e-9d57-0d3f6a1b2c3d"
+    records = bridge.parent / ".claude" / "projects"
+    kept = lambda: sorted(p.stem for p in records.rglob("*.jsonl"))  # noqa: E731
+    for sid in (SID, other):
+        ask(bridge, {"session_id": sid, "resume": False, "system": "s", "prompt": "你好"})
+    assert kept() == [SID, other]
+    for bad in (["../" + SID], ["*"], [SID, "x"], SID, None):
+        assert ask(bridge, {"forget": bad}) == [{"type": "error", "message": "请求格式不对"}]
+    assert kept() == [SID, other]
+    assert ask(bridge, {"forget": [SID]}) == [{"type": "done"}]
+    assert kept() == [other]
+    assert ask(bridge, {"forget": [SID]}) == [{"type": "done"}]  # already gone is fine
+
+
+def test_a_first_turn_that_fails_leaves_no_record(bridge):
+    records = bridge.parent / ".claude" / "projects" / "-work"
+    ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "FAIL please"})
+    assert list(records.iterdir()) == []  # the board starts again with a new session
+    ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "你好"})
+    ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "FAIL please"})
+    assert [p.stem for p in records.iterdir()] == [SID]  # a later turn that fails keeps what was said before
 
 
 def test_only_allowed_users_may_use_it(tmp_path):

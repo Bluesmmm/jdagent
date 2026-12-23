@@ -10,6 +10,7 @@ import asyncio
 import json
 import os
 import re
+import socket
 import sqlite3
 import uuid
 from pathlib import Path
@@ -59,6 +60,23 @@ async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, o
         raise AskMeError("助手太久没回应，再发一次试试") from exc
     finally:
         writer.close()
+
+
+def delete_records(session_ids: list[str]) -> None:
+    """Has the bridge delete Claude Code's own record of these sessions, a second copy of everything said in them.
+    Raises when it can't, so whoever is deleting them can stop there instead of leaving that copy behind."""
+    if not session_ids:
+        return
+    try:
+        with socket.socket(socket.AF_UNIX) as s:
+            s.settimeout(10)
+            s.connect(SOCKET)
+            s.sendall((json.dumps({"forget": session_ids}) + "\n").encode("utf-8"))
+            reply = json.loads(s.makefile(encoding="utf-8").readline())
+    except (OSError, ValueError) as exc:
+        raise AskMeError("助手暂时连不上，稍后再试") from exc
+    if reply.get("type") != "done":
+        raise AskMeError("没删掉，稍后再试")
 
 
 class Visible:
@@ -123,8 +141,24 @@ def new_conversation(conn: sqlite3.Connection, user_id: int, kind: str = "chat",
 
 
 def conversation(conn: sqlite3.Connection, user_id: int, cid: int) -> dict | None:
-    row = conn.execute("SELECT * FROM conversations WHERE id = ? AND user_id = ?", (cid, user_id)).fetchone()
+    row = conn.execute("SELECT * FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+                       (cid, user_id)).fetchone()
     return dict(row) if row else None
+
+
+def delete_conversation(conn: sqlite3.Connection, conv: dict) -> None:
+    """Delete a past chat for good: what was said in it, its title, the text of the files sent in it, and Claude
+    Code's own record of it (first: when that can't be deleted, nothing is). What stays is that so many messages and
+    files were sent, and when: the daily limits and the 平台 page count them."""
+    delete_records([conv["session_id"]] if conv["session_id"] else [])
+    files = [f["id"] for m in messages(conn, conv["id"]) for f in m.get("files") or []]
+    with conn:
+        conn.executemany("UPDATE user_files SET name = '', text = '' WHERE id = ? AND user_id = ?",
+                         [(fid, conv["user_id"]) for fid in files])
+        conn.execute("DELETE FROM messages WHERE conversation_id = ? AND role != 'user'", (conv["id"],))
+        conn.execute("UPDATE messages SET text = '', extra = NULL WHERE conversation_id = ?", (conv["id"],))
+        conn.execute("UPDATE conversations SET title = NULL, session_id = NULL, deleted_at = ? WHERE id = ?",
+                     (now_iso(), conv["id"]))
 
 
 def add_message(conn: sqlite3.Connection, cid: int, role: str, text: str, extra: dict | None = None) -> dict:
@@ -148,7 +182,7 @@ def messages(conn: sqlite3.Connection, cid: int) -> list[dict]:
 def list_conversations(conn: sqlite3.Connection, user_id: int, limit: int = 40) -> list[dict]:
     rows = conn.execute(
         """SELECT c.*, (SELECT text FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user' ORDER BY id LIMIT 1) AS first
-           FROM conversations c WHERE c.user_id = ? AND c.kind = 'chat'
+           FROM conversations c WHERE c.user_id = ? AND c.kind = 'chat' AND c.deleted_at IS NULL
              AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
            ORDER BY c.updated_at DESC LIMIT ?""", (user_id, limit)).fetchall()
     return [{"id": r["id"], "title": r["title"] or (r["first"] or "新对话")[:24], "updatedAt": r["updated_at"]} for r in rows]
@@ -163,6 +197,11 @@ def session_for(conn: sqlite3.Connection, cid: int) -> tuple[str, bool]:
     conn.execute("UPDATE conversations SET session_id = ? WHERE id = ?", (sid, cid))
     conn.commit()
     return sid, False
+
+
+def sessions_of(conn: sqlite3.Connection, user_id: int) -> list[str]:
+    return [r["session_id"] for r in conn.execute(
+        "SELECT session_id FROM conversations WHERE user_id = ? AND session_id IS NOT NULL", (user_id,))]
 
 
 def forget_session(conn: sqlite3.Connection, cid: int) -> None:
@@ -225,7 +264,8 @@ def user_files(conn: sqlite3.Connection, user_id: int, ids: list[int]) -> list[d
     if not ids:
         return []
     marks = ",".join("?" * len(ids))
-    return [dict(r) for r in conn.execute(f"SELECT * FROM user_files WHERE user_id = ? AND id IN ({marks})", [user_id, *ids])]
+    return [dict(r) for r in conn.execute(f"SELECT * FROM user_files WHERE user_id = ? AND text != '' AND id IN ({marks})",
+                                          [user_id, *ids])]  # a file without text went with the chat it was sent in
 
 
 def files_block(files: list[dict]) -> str:
@@ -429,7 +469,7 @@ def clean_effect(conn: sqlite3.Connection, user: dict, effect) -> dict:
         if ids:
             out[key] = ids
     fid = _ints(effect.get("resumeFile"), 1, 10 ** 9)
-    if fid and conn.execute("SELECT 1 FROM user_files WHERE id = ? AND user_id = ?", (fid, user["id"])).fetchone():
+    if fid and user_files(conn, user["id"], [fid]):
         out["resumeFile"] = fid
     return out
 
