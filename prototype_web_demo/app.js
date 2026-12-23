@@ -120,7 +120,8 @@
     feishuIds: null,
     addOpen: false,
     manualCity: null, // null = read it from the pasted page
-    companySuggestions: (window.DEMO_COMPANY_SUGGESTIONS || []).map(s => ({ ...s })),
+    companySuggestions: ((window.DEMO_NEW_COMPANIES || {}).items || []).map(s => ({ ...s })), // 推荐新公司: the batch on the page
+    companyPick: window.DEMO_NEW_COMPANIES || {}, // and what your list has in common, the batch's kind, whether the next is being found
     following: (window.DEMO_FOLLOWING || []).map(f => ({ ...f })), // 关注的公司, with what the board found for each
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
@@ -857,13 +858,24 @@
     return list.length > 4 ? `${list.slice(0, 4).join(" / ")} 等 ${list.length} 个地区` : list.join(" / ");
   }
 
-  // 日报「推荐新公司」: companies outside the board's list that are hiring for your directions in your regions.
+  // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
   function renderCompanySuggestions() {
-    const list = state.companySuggestions;
-    if (!list.length) return "";
+    if (!API) return "";
+    const list = state.companySuggestions, p = state.companyPick;
+    const next = p.looking
+      ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在找下一批，大约两分钟</span>`
+      : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "找一批"}</button>`;
+    const hint = p.looking ? "" : p.note || (list.length ? "" : p.listed >= 3 ? "照着你名单里的公司，找更多像它们的" : "关注 3 家以上的公司，就能照着它们的共同点找");
     return `
       <section class="rp-sec">
-        <h2 class="rp-h2">推荐新公司 · ${list.length}</h2>
+        <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? ` · ${list.length}` : ""}</h2>${next}</div>
+        ${(p.traits || []).length ? `
+          <div class="pick-taste">
+            <b>你名单里 ${p.listed} 家公司的共同点</b>
+            <div class="tags">${p.traits.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>
+          </div>` : ""}
+        ${list.length && p.theme ? `<p class="pick-theme">这一批找的是<b>${esc(p.theme)}</b>${p.alike.length ? `，像 ${esc(p.alike.join("、"))}` : ""}</p>` : ""}
+        ${hint ? `<p class="pick-theme">${esc(hint)}</p>` : ""}
         <div class="rp-cos">
           ${list.map(c => `
             <article class="rp-co">
@@ -871,7 +883,7 @@
                 <b>${esc(c.name)}</b>
                 ${c.regions.map(r => `<span class="chip">${esc(r)}</span>`).join("")}
                 ${c.companyType ? `<span class="rp-co-type">${esc(c.companyType)}</span>` : ""}
-                <span class="rp-co-badge ${c.verified ? "is-ok" : ""}">${c.verified ? `${icon("check", 12, "", 2.8)}有 ${c.evidence.length} 个相关岗位在招` : "待确认"}</span>
+                <span class="rp-co-badge ${c.state === "fits" ? "is-ok" : ""}">${c.state === "fits" ? `${icon("check", 12, "", 2.8)}有 ${c.evidence.length}${c.evidence.length >= 5 ? "+" : ""} 个合适的岗位` : c.state === "none" ? "现在没有合适的岗位" : "岗位要去官网看"}</span>
               </div>
               ${c.why ? `<p class="rp-co-why">${esc(c.why)}</p>` : ""}
               ${c.evidence.length ? `<ul class="rp-co-ev">${c.evidence.slice(0, 3).map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title)}${icon("arrowUpRight", 12, "", 2.4)}</a></li>`).join("")}</ul>` : ""}
@@ -882,14 +894,51 @@
               </div>
             </article>`).join("")}
         </div>
+        ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-companies" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
       </section>`;
+  }
+
+  function setNewCompanies(out) {
+    if (!out || !Array.isArray(out.items)) return;
+    state.companySuggestions = out.items;
+    state.companyPick = out;
+  }
+  function nextCompanies(fromTheEnd) {
+    state.companyPick = { ...state.companyPick, looking: true, note: "" };
+    render();
+    if (fromTheEnd) document.querySelector(".pick-head")?.scrollIntoView({ block: "start" }); // where the next batch begins
+    api("POST", "/api/company-suggestions/next").then(out => {
+      setNewCompanies(out);
+      render();
+      awaitNewCompanies();
+    }).catch(err => {
+      state.companyPick = { ...state.companyPick, looking: false };
+      render();
+      toast(err.message);
+    });
+  }
+  // While a batch is being found: asks every few seconds, and draws the page again once it is there.
+  let pickTimer = null;
+  function awaitNewCompanies() {
+    clearTimeout(pickTimer);
+    if (!state.companyPick.looking) return;
+    pickTimer = setTimeout(() => {
+      api("GET", "/api/company-suggestions").then(out => {
+        if (out.looking) return;
+        setNewCompanies(out);
+        renderWhenIdle();
+      }).catch(() => {}).then(awaitNewCompanies);
+    }, 4000);
   }
 
   function decideCompany(id, decision) {
     const c = state.companySuggestions.find(x => String(x.id) === String(id));
     if (!c) return;
     const done = () => {
-      state.companySuggestions = state.companySuggestions.filter(x => x !== c);
+      state.companySuggestions = state.companySuggestions.filter(x => x.id !== c.id);
+      if (!state.companySuggestions.length && !state.companyPick.looking) { // the batch is done: the next one, if it's waiting
+        api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); }).catch(() => {});
+      }
       render();
       toast(decision === "accept" ? `已关注 ${c.name}${c.supported ? "，下一轮就开始读它的岗位" : "，正在找它的招聘页"}` : "不再推荐这家");
     };
@@ -3974,6 +4023,9 @@
         toggleSet(state.draftDropped, el.dataset.val);
         render();
         break;
+      case "next-companies":
+        nextCompanies(el.dataset.val === "end");
+        break;
       case "dismiss-company":
         decideCompany(id, "dismiss");
         break;
@@ -4256,6 +4308,7 @@
   }
   render();
   tickClock();
+  awaitNewCompanies();
   if (state.sheet === "sources") refreshSources(false);
   if (state.sheet === "prefs") loadMyFeedback();
   if (state.view === "platform") loadPlatform();

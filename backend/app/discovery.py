@@ -1,9 +1,12 @@
-"""Discovery for the daily report's 「推荐新公司」 section: companies outside the board's list that are hiring for
-one account's directions in its regions right now. Each account gets its own (any profession, any region).
+"""Discovery for 「推荐新公司」: companies outside one account's list that are hiring for its directions in its regions
+right now. Each account gets its own (any profession, any region), a batch at a time (taste.py).
 
-1. Find candidates: GLM web search (best for Chinese-language sources) plus GLM's own knowledge of the field.
-2. Check them: resolve each candidate's job board and fetch it; keep the relevant open roles in your regions.
-3. Save up to a handful per day with evidence. Unverified candidates are kept only with a source link.
+1. Find candidates: GLM web search (best for Chinese-language sources) plus GLM's own knowledge. Once the account's
+   list has a few companies, both look for companies like one kind of them; before that, for the account's field.
+2. Check them: from each company's own site to its hiring system, and what it has open in the account's regions. The
+   model then picks the openings that fit the person; it also knows a namesake's board when it sees one.
+3. Save what stands: companies with fitting openings first, then the ones whose site is there. More than a batch
+   makes the next batch too.
 """
 from __future__ import annotations
 
@@ -11,11 +14,13 @@ import json
 import re
 import sqlite3
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
 import httpx
 
-from .collectors import detect_ats, get_collector
+from . import taste
+from .collectors import _MODULES, detect_ats, get_collector, listing_only
 from .db import now_iso
 from .llm import GLMClient, LLMError
 from .normalize import regions_wanted
@@ -25,26 +30,37 @@ SEARCH_URL = "https://open.bigmodel.cn/api/paas/v4/web_search"
 SEARCH_ENGINE = "search_pro"
 SEARCH_COST_CNY = 0.03
 REGIONS_PER_DAY = 3
-MAX_CANDIDATES = 12
-MAX_NEW_PER_DAY = 6
-MAX_UNVERIFIED_PER_DAY = 2  # leads we couldn't check against a job board
-# Boards cheap enough to fetch while checking a candidate.
-VERIFY_ATS = {"greenhouse", "lever", "ashby", "recruitee", "workable"}
+MAX_CANDIDATES = 18
+BATCH_SIZE = 6
+MIN_BATCH = 3  # what is left over after a batch makes another when it is this many
+CHECKED_AT_ONCE = 6
+TITLES_READ = 50  # openings per company shown to the model
+# Hiring systems that can list a candidate's jobs in a few requests (listing_only).
+VERIFY_ATS = {"greenhouse", "lever", "ashby", "recruitee", "workable", "workday", "smartrecruiters", "oracle", "phenom",
+              "successfactors", "feishu", "moka", "beisen", "herp"}
 # The first account's field: titles that count as relevant when an account has no words of its own.
 AI_TITLE = (r"research|scientist|machine learning|\bml\b|\bai\b|llm|deep learning|reinforcement|\brl\b|post-?training|"
             r"alignment|agent|inference|evaluation|\bevals?\b|算法|研究|大模型|强化学习|后训练|智能体|机器学习")
 
 
+# Words in half of all job titles: "LLM Algorithm Engineer" is about llm and algorithm, not about being an engineer.
+_ANY_JOB = set("engineer engineering developer manager member technical staff senior junior lead head principal of and the "
+               "for in specialist officer associate assistant executive intern director team".split())
+
+
 def relevant_title(words: list[str]) -> re.Pattern:
-    """Titles that fit an account: any of its directions or keywords (split into words); the AI field's English
-    titles too when its directions are the AI ones (or it has none)."""
+    """Titles that may fit an account: any of its directions or keywords, by the words that say what the job is about
+    (a phrase without any, like Member of Technical Staff, as a whole); the AI field's English titles too when its
+    directions are the AI ones (or it has none)."""
     from .prefs import DIRECTIONS
 
     parts = []
     for w in words:
-        for piece in re.split(r"[\s/、,，]+", w.lower()):
-            if len(piece) < 2:
-                continue
+        pieces = [x for x in re.split(r"[\s/、,，]+", w.lower()) if len(x) >= 2]
+        telling = [x for x in pieces if x not in _ANY_JOB]
+        if pieces and not telling:
+            parts.append(r"\W+".join(map(re.escape, pieces)))
+        for piece in telling:
             if piece.isascii():  # an English word starts a word in the title ("chef" in "Chefs", not "ai" in "Chair")
                 parts.append(r"\b" + re.escape(piece) + (r"\b" if len(piece) <= 3 else ""))
             else:
@@ -150,16 +166,16 @@ class Discovery:
         return urls[:3]
 
     def propose(self, regions: list[str], directions: list[str], known: list[str], results: list[dict],
-                types: list[str] | None = None) -> list[dict]:
+                types: list[str] | None = None, group: dict | None = None) -> list[dict]:
         schema = {"companies": [{"name": "公司名", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
                                  "why": "40 字以内：为什么值得看", "evidence_url": "必须是下面某条结果的链接",
-                                 "careers_url": "结果里出现的官方招聘页，没有就留空"}]}
+                                 "site": "公司官网首页", "careers_url": "结果里出现的官方招聘页，没有就留空"}]}
         lines = "\n".join(f"[{i}] {r['title']} | {r['url']} | {r['date']}\n{r['snippet']}" for i, r in enumerate(results))
         return self._ask("discover-search", f"""下面是网页搜索结果。找出正在 {"、".join(regions)} 招聘以下方向岗位的公司或研究机构：{"、".join(directions)}。
 要求：
 - 只要真实存在、确实在这些地区招人的雇主；不要猎头、外包、招聘平台、媒体。
 - 不要已经在名单里的：{"、".join(known)}
-- 最多 8 家。regions 只能从这些里选：{"、".join(regions)}。
+- 最多 8 家{like(group)}。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}
 
 搜索结果：
@@ -169,7 +185,7 @@ class Discovery:
                    field: str = "") -> list[dict]:
         schema = {"companies": [{"name": "公司名（用官方英文名或中文名）", "regions": regions[:1],
                                  "company_type": "|".join(types or ["公司类型"]), "why": "40 字以内：做什么、为什么适合",
-                                 "careers_url": "官方招聘页 URL（不确定就留空，不要编造）"}]}
+                                 "site": "公司官网首页", "careers_url": "官方招聘页 URL（不确定就留空，不要编造）"}]}
         about = f"求职者：{field}\n" if field else ""
         return self._ask("discover-model", f"""{about}推荐在 {"、".join(regions)} 可能在招以下方向岗位的雇主：{"、".join(directions)}。
 大公司、中小公司都可以，优先近一两年活跃招人的。不要猎头、外包和招聘平台。
@@ -177,25 +193,46 @@ class Discovery:
 最多 8 家。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")
 
+    def alike(self, group: dict, traits: list[str], regions: list[str], directions: list[str], known: list[str],
+              types: list[str] | None = None, field: str = "", decided: dict | None = None) -> list[dict]:
+        """New companies like one kind of those on the account's list (taste.py)."""
+        schema = {"companies": [{"name": "公司的正式名称", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
+                                 "why": "40 字以内：做什么，和他名单里的哪家像、像在哪里",
+                                 "site": "公司官网首页", "careers_url": "官方招聘页（不确定就留空，不要编造）"}]}
+        said = "".join(f"\n{label}：{'、'.join(names)}" for label, names in (
+            ("他从以前的推荐里关注了", (decided or {}).get("added")), ("他看过后说不感兴趣（少推荐这样的）", (decided or {}).get("dismissed"))) if names)
+        return self._ask("discover-model", f"""一位求职者自己挑了一份公司名单，请照着它推荐名单以外的公司。这一批只找其中一类：「{group["name"]}」（{group["alike"]}），名单里的例子：{"、".join(group["members"])}。
+
+{f"求职者：{field}" if field else ""}
+想做的方向：{"、".join(directions)}
+想去的地方：{"、".join(regions)}
+整张名单的共同点：{"；".join(traits)}{said}
+
+要求：
+- 推荐 {MAX_CANDIDATES - 4} 家，最像的在前。都要真实存在、还在运营，在上面这些地方有团队，会招这些方向的人。
+- 名气大的和不太有名但很合适的都要有，不要只列人人都知道的。
+- 不要猎头、外包和招聘平台。不要这些他已经看过的：{"、".join(known)}
+- regions 只能从上面「想去的地方」里选，只写确实有团队的。
+只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")
+
     # ---------- checking ----------
     def resolve_board(self, name: str, careers_url: str | None, guess: bool = True) -> tuple[str, str | None] | None:
-        """The hiring system behind a company's careers page: from its address, from the page itself (Oracle,
-        SuccessFactors, Phenom, links to Greenhouse or Workday …), else (with `guess`) a guess at small companies'
-        usual boards."""
-        from .collectors.sniff import sniff
+        """The hiring system behind a company's careers page or home page: from its address, from the page itself
+        (Oracle, SuccessFactors, Phenom, links to Greenhouse or Workday …), from the pages it calls 加入我们 or Careers,
+        else (with `guess`) a guess at small companies' usual boards."""
+        from .collectors.sniff import from_site
 
         ats, slug = detect_ats(careers_url)
         if ats != "generic":
             return ats, slug
-        found = sniff(self.http, careers_url)
-        if found:
-            return found
-        if not guess:
-            return None
-        for guess_ats in ("greenhouse", "ashby", "lever"):
+        found, _ = from_site(self.http, careers_url)
+        return found or (self.guess_board(name) if guess else None)
+
+    def guess_board(self, name: str) -> tuple[str, str] | None:
+        for ats in ("greenhouse", "ashby", "lever"):
             for slug in slug_candidates(name):
-                if self._board_exists(guess_ats, slug):
-                    return guess_ats, slug
+                if self._board_exists(ats, slug):
+                    return ats, slug
         return None
 
     def _board_exists(self, ats: str, slug: str) -> bool:
@@ -215,92 +252,207 @@ class Discovery:
         jobs = data if isinstance(data, list) else data.get("jobs")
         return bool(jobs)
 
-    def relevant_openings(self, ats: str, slug: str | None, regions: list[str], title: re.Pattern | None = None
-                          ) -> list[dict]:
-        module = get_collector(ats)
-        if ats not in VERIFY_ATS or not module:
-            return []
+    def openings(self, board: tuple[str, str | None], regions: list[str]) -> list[dict] | None:
+        """What a board has open in these regions: {title, url, region}. None when it can't be listed."""
+        if board[0] not in VERIFY_ATS:
+            return None
         try:
-            with regions_wanted(regions):  # the board reads where this account wants to work
-                postings = module.fetch(self.http, slug)
-        except (httpx.HTTPError, ValueError, KeyError):
-            return []
-        wanted = set(regions)
-        title = title or relevant_title([])
-        out = []
+            with regions_wanted(regions), listing_only():
+                postings = get_collector(board[0]).fetch(self.http, board[1])
+        except (httpx.HTTPError, ValueError, KeyError, RuntimeError):
+            return None
+        wanted, out = set(regions), []
         for p in postings:
             city, country = locate(p.location_raw, wanted)
             region = city if city in wanted else country if country in wanted else None
-            if region and title.search(p.title):
+            if region:
                 out.append({"title": p.title, "url": p.url, "region": region})
         return out
 
+    def check(self, c: dict, regions: list[str]) -> dict | None:
+        """A candidate with its board, what it has open there (`read`: the board was listed) and its careers page; None
+        when not even its site answers. Several run at once: no database and no model in here."""
+        from .collectors.sniff import from_site
+
+        if c.get("board"):  # read for someone else already
+            return c
+        careers = None
+        for url in filter(None, (c.get("careers_url"), c.get("site"))):
+            board, page = (detect_ats(url), url) if detect_ats(url)[0] != "generic" else from_site(self.http, url)
+            listed = self.openings(board, regions) if board else None
+            if listed is not None or board and board[0] in _MODULES - VERIFY_ATS:
+                return {**c, "board": board, "openings": listed or [], "read": listed is not None, "careers_url": page}
+            careers = careers or (None if board else page)  # an address of a hiring system that leads nowhere is no page
+        guess = self.guess_board(c["name"])  # a namesake's as easily as its own: only for the openings it brings
+        listed = self.openings(guess, regions) if guess else None
+        if listed:
+            return {**c, "board": guess, "openings": listed, "read": True, "careers_url": careers}
+        return {**c, "openings": [], "read": False, "careers_url": careers} if careers or c["pages"] else None
+
+    def fitting(self, found: list[dict], words: list[str], field: str, title: re.Pattern) -> None:
+        """Leaves in each company's `openings` the ones that fit the person, best first; a board that is a namesake's
+        is dropped. Without the model, titles with their words in them count."""
+        asked = [c for c in found if c["openings"]]
+        for c in asked:
+            c["openings"].sort(key=lambda o: not title.search(o["title"]))  # when there are many, the likely ones are shown
+        lines = "\n\n".join(f"[{i}] {c['name']}：{c.get('why') or ''}\n" + "\n".join(
+            f"{n}. {o['title']}（{o['region']}）" for n, o in enumerate(c["openings"][:TITLES_READ], 1)) for i, c in enumerate(asked, 1))
+        prompt = f"""{f"求职者：{field}" if field else ""}
+想做的方向：{"、".join(words)}
+
+下面是几家公司在他想去的地方正在招的岗位。挑出他可能愿意投的：做的事和他的方向、背景对得上。不要实习和校招，也不要明显不对口的职能。
+每家最多 5 个，最合适的在前；没有就给空列表。如果一家的岗位明显不是这家公司的，而是同名的另一家公司的，把它的编号写进 other。
+只输出 JSON：{{"fit": {{"1": [3, 1], "2": []}}, "other": []}}
+
+{lines}"""
+        for model in (self.fallback_model, self.model) if asked else ():  # the light model first: this is easy
+            try:
+                out = self.llm.chat_json(purpose="discover-titles", model=model, reasoning_effort="low", max_tokens=4096,
+                                         messages=[{"role": "user", "content": prompt}])
+                fit, other = out["fit"], {int(i) for i in out.get("other") or []}
+                picked = {i: [asked[i - 1]["openings"][n - 1] for n in map(int, fit.get(str(i)) or [])
+                              if 1 <= n <= min(len(asked[i - 1]["openings"]), TITLES_READ)][:5] for i in range(1, len(asked) + 1)}
+            except (LLMError, KeyError, TypeError, ValueError, AttributeError):
+                continue
+            for i, c in enumerate(asked, 1):
+                c["openings"] = picked[i]
+                if i in other:
+                    c.update(openings=[], board=None, read=False)
+            return
+        for c in asked:
+            c["openings"] = [o for o in c["openings"] if title.search(o["title"])][:5]
+
+    def on_the_board(self, key: str, regions: list[str]) -> dict:
+        """A company the board already reads for someone else: its hiring system and what it has open."""
+        row = next((r for r in self.conn.execute(
+            "SELECT id, name, short_name, ats, ats_slug, careers_url FROM companies WHERE active = 1 AND ats != 'manual'")
+            if key in (name_key(r["name"]), name_key(r["short_name"] or "")) and r["ats"] in _MODULES), None)
+        if not row:
+            return {}
+        openings = []
+        for j in self.conn.execute("SELECT title, apply_url, city, country FROM jobs WHERE company_id = ? AND status = 'open'",
+                                   (row["id"],)):
+            region = next((r for r in (j["city"], j["country"]) if r in regions), None)
+            if region:
+                openings.append({"title": j["title"], "url": j["apply_url"], "region": region})
+        return {"board": (row["ats"], row["ats_slug"]), "openings": openings, "careers_url": row["careers_url"], "read": True}
+
     # ---------- run ----------
     def known_keys(self, user_id: int) -> set[str]:
-        keys = {name_key(r["name"]) for r in self.conn.execute("SELECT name FROM companies")}
-        keys |= {name_key(r["short_name"]) for r in self.conn.execute("SELECT short_name FROM companies WHERE short_name IS NOT NULL")}
+        """Companies not to recommend: the ones on this account's list, and the ones it was recommended before."""
+        keys = {name_key(c["name"]) for c in taste.listed(self.conn, user_id)}
+        keys |= {name_key(r["short_name"]) for r in self.conn.execute(
+            """SELECT short_name FROM companies WHERE short_name IS NOT NULL AND (id IN (SELECT company_id FROM user_companies WHERE user_id = ?)
+                 OR (origin = 'list' AND ? = 1))""", (user_id, user_id))}
         keys |= {r["name_key"] for r in self.conn.execute("SELECT name_key FROM company_suggestions WHERE user_id = ?", (user_id,))}
         return keys
 
-    def run(self, prefs: dict, today: date | None = None, user_id: int = 1, profile: dict | None = None) -> dict:
-        """Today's suggestions for one account, from its own regions, directions and keywords."""
-        profile = profile or {}
-        enabled = [label for label, on in (prefs.get("cities") or {}).items() if on and place(label)]
-        regions = todays_regions(enabled, today)
-        directions = [d for d, w in prefs["directions"].items() if w >= 3] or list(prefs["directions"])[:3]
-        keywords = list(profile.get("keywords") or [])
-        if not regions or not (directions or keywords):
-            return {"skipped": "还没有地区或方向"}
-        types = list(prefs.get("companyTypes") or {})
-        english = [k for k in keywords if k.isascii()][:2]
-        title = relevant_title(directions + keywords)
-        known_names = [r["name"] for r in self.conn.execute("SELECT name FROM companies WHERE active = 1")]
-        known = self.known_keys(user_id)
-
-        candidates: list[tuple[dict, str, list[dict]]] = []
+    def _searched(self, regions: list[str], words: str, english: list[str], directions: list[str], known: list[str],
+                  types: list[str], group: dict | None) -> list[dict]:
+        """Candidates from this month's web pages, each with the page that names it."""
+        out = []
         for region in regions:
             p = place(region)
-            words = " ".join((directions or keywords)[:2])
             results = self.web_search(f"{p.label} {words} 招聘")
             if english or p.country != "中国":
                 results += self.web_search(f"{p.en} {' '.join(english) or words} hiring")
-            urls = {r["url"] for r in results}
-            for c in self.propose([region], directions or keywords, known_names, results, types) if results else []:
-                if c.get("evidence_url") in urls:  # the model must point at a page we actually saw
-                    candidates.append((c, "web_search", [r for r in results if r["url"] == c["evidence_url"]]))
-        for c in self.brainstorm(regions, directions or keywords, known_names, types, profile.get("summary") or ""):
-            candidates.append((c, "model", []))
+            pages = {r["url"]: r for r in results}
+            for c in self.propose([region], directions, known, results, types, group) if results else []:
+                if c.get("evidence_url") in pages:  # the model must point at a page we actually saw
+                    out.append({**c, "source": "web_search", "pages": [pages[c["evidence_url"]]]})
+        return out
 
-        saved, checked, unverified = [], 0, 0
-        for c, source, pages in candidates:
+    def _find(self, c_all: list[dict], known: set[str], enabled: list[str], regions: list[str], words: list[str],
+              field: str, title: re.Pattern) -> list[dict]:
+        """The candidates that hold up, in the order they came: with fitting openings first, then the ones whose openings
+        can't be listed, then the ones with nothing fitting now."""
+        todo = []
+        for c in c_all:
             key = name_key(c["name"])
-            if not key or key in known or checked >= MAX_CANDIDATES or len(saved) >= MAX_NEW_PER_DAY:
+            if not key or key in known or len(todo) >= MAX_CANDIDATES:
                 continue
             known.add(key)
-            checked += 1
-            c_regions = [r for r in (c.get("regions") or []) if r in enabled] or regions
-            board = self.resolve_board(c["name"], c.get("careers_url"))
-            openings = self.relevant_openings(*board, c_regions, title) if board else []
-            if board and board[0] in VERIFY_ATS and not openings:
-                continue  # its board has nothing relevant in your regions right now
-            evidence = [{"title": o["title"], "url": o["url"]} for o in openings[:5]] or \
-                [{"title": p["title"], "url": p["url"]} for p in pages[:1]]
-            if not evidence and not board:
-                continue  # nothing to back it up
-            if not openings:
-                if unverified >= MAX_UNVERIFIED_PER_DAY:
-                    continue
-                unverified += 1
-            regions_found = sorted({o["region"] for o in openings}) or c_regions
-            self.conn.execute(
-                """INSERT OR IGNORE INTO company_suggestions (name, name_key, regions, company_type, why, evidence, verified,
-                       careers_url, ats, ats_slug, source, created_at, user_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                (c["name"].strip(), key, json.dumps(regions_found, ensure_ascii=False),
-                 c.get("company_type") if c.get("company_type") in types else None,
-                 (c.get("why") or "").strip()[:120], json.dumps(evidence, ensure_ascii=False), int(bool(openings)),
-                 c.get("careers_url") or None, board[0] if board else None, board[1] if board else None, source, now_iso(),
-                 user_id))
-            saved.append(c["name"])
+            where = [r for r in c.get("regions") or [] if r in enabled] or regions
+            todo.append(({**c, "key": key, "regions": where, **self.on_the_board(key, where)}, where))
+        with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:
+            found = [c for c in pool.map(lambda t: self.check(*t), todo) if c]
+        self.fitting(found, words, field, title)
+        return sorted(found, key=lambda c: 0 if c["openings"] else 2 if c["read"] else 1)[:2 * BATCH_SIZE]
+
+    def _save(self, found: list[dict], user_id: int, batch: int, types: list[str], group: dict | None) -> None:
+        """A batch, and what is left over as the next one."""
+        for start in (0, BATCH_SIZE):
+            part = found[start:start + BATCH_SIZE]
+            if not part or start and len(part) < MIN_BATCH:
+                break
+            if start:
+                batch = self.new_batch(user_id)
+            for c in part:
+                fits = c["openings"]
+                evidence = [{"title": o["title"], "url": o["url"]} for o in fits] or \
+                    [{"title": p["title"], "url": p["url"]} for p in c["pages"][:1]]
+                self.conn.execute(
+                    """INSERT OR IGNORE INTO company_suggestions (name, name_key, regions, company_type, why, evidence, verified,
+                           careers_url, ats, ats_slug, source, created_at, user_id, batch, theme, alike)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (c["name"].strip(), c["key"], json.dumps(sorted({o["region"] for o in fits}) or c["regions"], ensure_ascii=False),
+                     c.get("company_type") if c.get("company_type") in types else None, (c.get("why") or "").strip()[:120],
+                     json.dumps(evidence, ensure_ascii=False), int(bool(fits)), c.get("careers_url") or None,
+                     *(c.get("board") or (None, None)), c["source"], now_iso(), user_id, batch, group["name"] if group else None,
+                     json.dumps(group["members"][:3], ensure_ascii=False) if group else None))
         self.conn.commit()
-        return {"regions": regions, "candidates": len(candidates), "checked": checked, "saved": saved}
+
+    def new_batch(self, user_id: int) -> int:
+        batch = self.conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (user_id, now_iso())).lastrowid
+        self.conn.commit()
+        return batch
+
+    def run(self, prefs: dict, today: date | None = None, user_id: int = 1, profile: dict | None = None) -> dict:
+        """One batch of suggestions for one account: companies like one kind of those on its list, or, while the list
+        is short, companies in its field."""
+        profile = profile or {}
+        enabled = [label for label, on in (prefs.get("cities") or {}).items() if on and place(label)]
+        directions = [d for d, w in prefs["directions"].items() if w >= 3] or list(prefs["directions"])[:3]
+        keywords = list(profile.get("keywords") or [])
+        if not enabled or not (directions or keywords):
+            return {"skipped": "还没有地区或方向"}
+        batch = self.new_batch(user_id)
+        types = list(prefs.get("companyTypes") or {})
+        words, english = directions or keywords, [k for k in keywords if k.isascii()][:2]
+        title = relevant_title(directions + keywords)
+        field = profile.get("summary") or ""
+        mine = taste.understand(self.conn, self.llm, self.model, self.fallback_model, user_id,
+                                field or "想做" + "、".join(words))
+        known = self.known_keys(user_id)
+        names = [c["name"] for c in taste.listed(self.conn, user_id)] + [r["name"] for r in self.conn.execute(
+            "SELECT name FROM company_suggestions WHERE user_id = ? ORDER BY id DESC LIMIT 150", (user_id,))]
+        names = list(dict.fromkeys(names))
+
+        found, group, candidates, regions = [], None, [], []
+        for _ in range(2 if mine else 1):  # another kind when nothing came of the first
+            if mine:
+                group = taste.take_group(self.conn, user_id, mine)
+                decided = {k: [r["name"] for r in self.conn.execute(
+                    "SELECT name FROM company_suggestions WHERE user_id = ? AND status = ? ORDER BY decided_at DESC LIMIT 12", (user_id, k))]
+                    for k in ("added", "dismissed")}
+                regions = [enabled[batch % len(enabled)]]  # searched on the web; the model is asked about all of them
+                candidates = [{**c, "source": "model", "pages": []}
+                              for c in self.alike(group, mine["traits"], enabled, words, names, types, field, decided)]
+                candidates += self._searched(regions, f"{group['name']} {words[0]}", english, words, names, types, group)
+                found = self._find(candidates, known, enabled, enabled, words, field, title)
+            else:
+                regions = todays_regions(enabled, today)
+                candidates = self._searched(regions, " ".join(words[:2]), english, words, names, types, None)
+                candidates += [{**c, "source": "model", "pages": []}
+                               for c in self.brainstorm(regions, words, names, types, field)]
+                found = [c for c in self._find(candidates, known, enabled, regions, words, field, title)
+                         if c["openings"] or not c["read"]]  # by field alone, one with nothing to apply for isn't worth a look
+            if found:
+                break
+        self._save(found, user_id, batch, types, group)
+        return {"regions": regions, "theme": group["name"] if group else None, "candidates": len(candidates),
+                "saved": [c["name"] for c in found], "fitting": sum(bool(c["openings"]) for c in found), "batch": batch}
+
+
+def like(group: dict | None) -> str:
+    return f"，优先「{group['name']}」（像 {'、'.join(group['members'][:3])}）" if group else ""
