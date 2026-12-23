@@ -160,7 +160,7 @@ def step(user_id: int, text: str) -> None:
 
 def resume(settings) -> list[int]:
     """As the site starts: looks that were cut off begin again (a deploy replaces the container they run in). One that
-    is hours old, or that a later one followed, is let go."""
+    is hours old, that a later one followed, or that had already brought its companies is let go."""
     from . import db
 
     conn = db.connect(settings.db_path)
@@ -168,7 +168,8 @@ def resume(settings) -> list[int]:
         since = (datetime.now(timezone.utc) - timedelta(hours=3)).replace(microsecond=0).isoformat()
         cut_off = [r["user_id"] for r in conn.execute(
             """SELECT b.user_id FROM company_batches b WHERE b.finished_at IS NULL AND b.created_at >= ?
-                 AND NOT EXISTS (SELECT 1 FROM company_batches n WHERE n.user_id = b.user_id AND n.id > b.id)""", (since,))]
+                 AND NOT EXISTS (SELECT 1 FROM company_batches n WHERE n.user_id = b.user_id AND n.id > b.id)
+                 AND NOT EXISTS (SELECT 1 FROM company_suggestions s WHERE s.batch = b.id)""", (since,))]
         conn.execute("UPDATE company_batches SET finished_at = ? WHERE finished_at IS NULL", (now_iso(),))  # tried again once
         conn.commit()
     finally:

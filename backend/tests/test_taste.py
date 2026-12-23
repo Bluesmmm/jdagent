@@ -262,3 +262,18 @@ def test_a_look_that_a_restart_cut_off_begins_again_with_the_same_kind(board, mo
     monkeypatch.undo()
     assert find(conn, owner, Model(["Alpha"]), http)["theme"] == "前沿模型公司"
     assert not conn.execute("SELECT 1 FROM company_batches WHERE finished_at IS NULL").fetchone()
+
+
+def test_a_look_that_had_brought_its_companies_is_not_made_again(board, monkeypatch):
+    """Looks from before finished_at was kept have none, though their companies are there: another would cost again."""
+    from app.config import load_settings
+
+    conn, owner, member = board
+    http = web({"alpha": jobs("Research Scientist")})
+    assert find(conn, owner, Model(["Alpha"]), http)["saved"] == ["Alpha"]
+    conn.execute("UPDATE company_batches SET finished_at = NULL")
+    conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (member, db.now_iso()))  # nothing yet
+    conn.commit()
+    started = []
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or True)
+    assert taste.resume(load_settings()) == [member] == started
