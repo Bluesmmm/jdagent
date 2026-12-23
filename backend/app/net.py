@@ -13,7 +13,7 @@ import httpx
 
 from .config import Settings
 
-CONNECT_SECONDS = 10  # for a site to pick up from here, before Hong Kong is tried
+CONNECT_SECONDS = 5  # for a site to pick up from here, before Hong Kong is tried; the ones in reach take well under one
 _by_hong_kong: set[str] = set()  # the sites only Hong Kong reached
 
 

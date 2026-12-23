@@ -47,8 +47,9 @@ def test_a_site_out_of_reach_is_read_by_hong_kong_and_goes_that_way_first_from_t
     assert http.get("https://jobs.example.cn/list").text == "GET /list"
     assert http.post("https://jobs.example.cn/search", json={"page": 1}).text == 'POST /search {"page":1}'
     assert http.get("https://jobs.example.com/").status_code == 200
-    assert calls == [("direct", "jobs.example.cn", 10), ("relay", "jobs.example.cn", 30),  # it isn't waited for long
-                     ("relay", "jobs.example.cn", 30), ("direct", "jobs.example.com", 10)]
+    soon = net.CONNECT_SECONDS
+    assert calls == [("direct", "jobs.example.cn", soon), ("relay", "jobs.example.cn", 30),  # it isn't waited for long
+                     ("relay", "jobs.example.cn", 30), ("direct", "jobs.example.com", soon)]
 
 
 def test_when_neither_way_works_it_is_the_first_error_that_counts():
