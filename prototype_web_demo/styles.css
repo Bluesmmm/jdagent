@@ -334,11 +334,30 @@ textarea.field { height: auto; min-height: 96px; padding: 12px 14px; line-height
 .clock { display: inline-flex; align-items: baseline; gap: 10px; color: var(--muted); font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .clock-time { color: var(--ink-2); letter-spacing: 0.02em; }
 .topbar-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.nav { display: flex; align-items: center; gap: 2px; }
+.nav a { position: relative; height: 38px; padding: 0 13px; display: inline-flex; align-items: center; gap: 7px; border-radius: 10px; color: var(--muted); font-size: 14px; font-weight: 600; white-space: nowrap; transition: color 0.2s, background-color 0.2s; }
+.nav a:hover { background: var(--hover); color: var(--ink); }
+.nav a.is-on { background: var(--card); color: var(--ink); }
+.nav a.is-on .ic { color: var(--accent); }
 
 /* ---------- Page ---------- */
 .page { max-width: 1200px; margin: 0 auto; padding: 2px 32px 120px; }
 .hello { margin: 4px 0 26px; }
 .hello-title { font-family: var(--serif); font-size: 42px; font-weight: 600; line-height: 1.18; letter-spacing: -0.015em; text-wrap: balance; }
+.page-sub { margin-top: 8px; color: var(--muted); font-size: 14px; }
+/* 数据源: the sources beside what is recommended. 设置: its parts listed beside them. */
+.two-col { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); align-items: start; gap: 0 28px; }
+.two-col > .hello, .set-page > .hello { grid-column: 1 / -1; }
+.two-col-main, .two-col-side { min-width: 0; display: grid; gap: 22px; }
+.two-col-side { gap: 30px; }
+.two-col:not(:has(.two-col-side)) { grid-template-columns: minmax(0, 760px); }
+.set-page { display: grid; grid-template-columns: 168px minmax(0, 760px); align-items: start; gap: 0 40px; }
+.set-nav { position: sticky; top: 84px; display: grid; gap: 2px; }
+.set-nav button { height: 38px; padding: 0 14px; border-radius: 10px; color: var(--muted); font-size: 14px; font-weight: 600; text-align: left; transition: color 0.2s, background-color 0.2s; }
+.set-nav button:hover { background: var(--hover); color: var(--ink); }
+.set-main { min-width: 0; display: grid; gap: 30px; }
+.set-part { scroll-margin-top: 88px; }
+.set-main .set-foot { bottom: 16px; margin-top: 0; padding: 12px 12px 12px 18px; border: 1px solid var(--line); border-radius: var(--r-md); box-shadow: var(--shadow-pop); }
 .hello-title em { font-style: normal; color: var(--accent); font-variant-numeric: lining-nums; }
 .sec-title { margin-bottom: 14px; color: var(--muted); font-size: 12.5px; font-weight: 700; letter-spacing: 0.06em; }
 .empty { padding: 56px 24px; display: grid; justify-items: center; gap: 12px; text-align: center; }
@@ -1300,6 +1319,9 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 /* ---------- Responsive ---------- */
 @media (max-width: 1100px) {
   .hero-row { grid-template-columns: minmax(0, 1fr); }
+  .two-col { grid-template-columns: minmax(0, 1fr); }
+  .two-col-side { margin-top: 30px; }
+  .set-page { grid-template-columns: 132px minmax(0, 1fr); gap: 0 24px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .plat-grid, .plat-logs { grid-template-columns: minmax(0, 1fr); }
   .acct-tr { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 56px 64px 56px minmax(0, 1fr); }
@@ -1328,6 +1350,16 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
   .topbar-end { gap: 6px; }
   .topbar .pill { width: 38px; padding: 0; }
   .topbar .pill-dark { width: auto; padding: 0 12px; }
+  /* the pages in a row of their own under the bar */
+  .topbar-inner { flex-wrap: wrap; row-gap: 6px; height: auto; padding-top: 12px; padding-bottom: 8px; }
+  .nav { order: 3; width: 100%; }
+  .nav a { flex: 1; min-width: 0; height: 36px; padding: 0 4px; justify-content: center; gap: 5px; font-size: 13.5px; }
+  .two-col, .set-page { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .two-col-side { margin-top: 30px; }
+  .set-nav { position: static; margin: 0 -16px 20px; padding: 0 16px; display: flex; overflow-x: auto; scrollbar-width: none; }
+  .set-nav button { flex: none; height: 34px; padding: 0 12px; box-shadow: inset 0 0 0 1px var(--line); }
+  .set-part { scroll-margin-top: 116px; }
+  body:has(.set-foot.is-on) .chat-bubble { margin-top: -78px; } /* clear of 保存 */
   .hide-sm { display: none; }
   .has-dot::after { top: 5px; right: 5px; }
   .page { padding: 2px 16px 96px; }

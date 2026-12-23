@@ -1416,4 +1416,12 @@ def favicon() -> FileResponse:
 
 
 # The board itself. Registered last so /data.js and /api/* above take precedence.
+@app.get("/sources", include_in_schema=False)
+@app.get("/settings", include_in_schema=False)
+@app.get("/platform", include_in_schema=False)
+def pages() -> FileResponse:
+    """数据源, 设置 and 平台 are pages of the board's own script, each at its own address (app.js PAGES)."""
+    return FileResponse(FRONTEND_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
 app.mount("/", StaticFiles(directory=FRONTEND_DIR, html=True), name="board")

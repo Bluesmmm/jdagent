@@ -93,7 +93,7 @@
     resumes: window.DEMO_RESUMES.map(r => ({ ...r })),
     prefSuggestions: PREFS.suggestions.map(s => ({ ...s })),
     settings: cloneSettings(PREFS.settings), // the saved preferences
-    settingsDraft: null, // editable copy while the 设置 sheet is open
+    settingsDraft: null, // editable copy while 设置 is open, or was left with changes not saved
     footShown: false,
     chatOpen: false,
     chat: [],
@@ -281,6 +281,14 @@
   const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn" };
 
   function cloneSettings(s) { return JSON.parse(JSON.stringify(s)); }
+  // New settings, from the server or changed elsewhere: in an open 设置, what isn't edited follows them and what is stays.
+  function setSettings(next) {
+    const before = state.settings, draft = state.settingsDraft;
+    state.settings = next;
+    if (draft) Object.keys({ ...draft, ...next }).forEach(k => {
+      if (JSON.stringify(draft[k]) === JSON.stringify(before[k])) draft[k] = next[k] === undefined ? undefined : cloneSettings(next[k]);
+    });
+  }
 
   // Places: a region is a city or a whole country; a job is placed at its city and that city's country.
   function placeLabel(name) {
@@ -642,14 +650,6 @@
       label = "求职日报";
       key = "sheet-report";
       body = renderReportSheet();
-    } else if (state.sheet === "prefs") {
-      label = "设置";
-      key = "sheet-prefs";
-      body = renderPrefsSheet();
-    } else if (state.sheet === "sources") {
-      label = "数据源";
-      key = "sheet-sources";
-      body = renderSourcesSheet();
     } else {
       return "";
     }
@@ -1108,32 +1108,28 @@
         <button class="src-switch" role="switch" aria-checked="${on}" aria-label="${esc(src.name)}" data-action="source-toggle" data-key="${src.key}" ${src.kind === "soon" ? "disabled" : ""}><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>
       </article>`;
   }
-  function renderSourcesSheet() {
+  function renderSources() {
     const list = state.sources;
     const onBoard = list.reduce((n, x) => n + (x.onBoard || 0), 0);
     const opened = list.filter(x => x.enabled).length;
     const week = list.reduce((n, x) => n + x.week.reduce((a, b) => a + b, 0), 0);
     return `
-      <div class="sheet">
-        <div class="sheet-top">
-          <header class="sheet-head">
-            <span class="sheet-icon">${icon("plug", 19, "", 2.2)}</span>
-            <div class="sheet-id"><b>数据源</b></div>
-            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
-          </header>
-        </div>
-        <div class="sheet-body">
-          <div class="rp-stats three">
+      <main class="page two-col ${state.animPage ? "anim-page" : ""}">
+        <header class="hello reveal" style="--i:0">
+          <h1 class="hello-title">数据源</h1>
+          <p class="page-sub">${API ? "管理岗位来源，查看为您推荐的公司与博主" : "管理岗位来源"}</p>
+        </header>
+        <div class="two-col-main">
+          <div class="rp-stats three reveal" style="--i:1">
             <div><b>${onBoard}</b><span>看板岗位</span></div>
             <div><b>${opened}<small>/${list.filter(x => x.kind !== "soon").length}</small></b><span>已启用来源</span></div>
             <div><b>${week}</b><span>近 7 天新增</span></div>
           </div>
-          <div class="src-list">${list.map(renderSourceRow).join("")}</div>
-          ${API ? renderCompanySuggestions() : ""}
-          ${API ? renderBloggers() : ""}
+          <div class="src-list reveal" style="--i:2">${list.map(renderSourceRow).join("")}</div>
           ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。以上招聘网站使用您的个人账号，登录信息加密保存，仅用于为您检索岗位。</span></p>`}
         </div>
-      </div>`;
+        ${API ? `<div class="two-col-side reveal" style="--i:3">${renderCompanySuggestions()}${renderBloggers()}</div>` : ""}
+      </main>`;
   }
 
   // A delete button that asks first: the trash can turns into 确定删除, and that deletes.
@@ -1165,7 +1161,7 @@
   }
   // A blogger you no longer follow: 设置 shows the same list, and the jobs that came from it leave the board.
   function unfollowed() {
-    state.settings.bloggers = state.bloggers.map(b => b.username);
+    setSettings({ ...state.settings, bloggers: state.bloggers.map(b => b.username) });
     return reloadJobs().then(relayout).catch(() => {}); // it is deleted either way; the jobs follow at the next load
   }
 
@@ -1387,8 +1383,7 @@
   }
   // Saves the source switches; turning a site on is saved before the agent is started, so it sees the site on.
   function saveSources(next, message) {
-    state.settings.sources = next;
-    if (state.settingsDraft) state.settingsDraft.sources = { ...next };
+    setSettings({ ...state.settings, sources: next });
     state.sources.forEach(src => { if (src.kind !== "soon") src.enabled = src.kind === "auto" ? next[sourceSwitch(src)] !== false : next[sourceSwitch(src)] === true; });
     relayout();
     if (message) toast(message);
@@ -1400,7 +1395,7 @@
   // While the agent is looking and the 数据源 page is open, refresh its progress every few seconds.
   let sourcesPoll = null;
   function syncSourcesPoll() {
-    const want = API && state.sheet === "sources" && state.sources.some(x => x.state && x.state.running);
+    const want = API && state.view === "sources" && state.sources.some(x => x.state && x.state.running);
     if (want && !sourcesPoll) sourcesPoll = setInterval(() => refreshSources(false), 3000);
     if (!want && sourcesPoll) {
       clearInterval(sourcesPoll);
@@ -1496,7 +1491,7 @@
       if (!Array.isArray(list)) return;
       state.myFeedback = list;
       if (USER.feedbackReplies) USER.feedbackReplies = 0; // read now: the dot on 设置 goes
-      if (state.sheet === "prefs") render();
+      if (state.view === "settings") renderWhenIdle();
     }).catch(() => {});
   }
   function sendFeedback() {
@@ -1590,16 +1585,38 @@
       }
     }).catch(err => toast(err.message || "平台数据加载失败"));
   }
-  function openPlatform(on) {
-    state.view = on ? "platform" : "board";
+  const SITE_TITLE = document.title;
+  // The pages, each at an address of its own.
+  const PAGES = { board: ["岗位", "/"], sources: ["数据源", "/sources"], settings: ["设置", "/settings"], platform: ["平台", "/platform"] };
+  function pageAt(path) {
+    const view = Object.keys(PAGES).find(v => PAGES[v][1] === path) || "board";
+    return view === "platform" && !PLATFORM ? "board" : view;
+  }
+  function unsavedSettings() {
+    return !!state.settingsDraft && describeChanges(state.settings, state.settingsDraft).length > 0;
+  }
+  // `how`: "push" for a click, "replace" for where the page starts, nothing for the browser's own back and forward.
+  function go(view, how = "push") {
+    const from = state.view;
+    if (from === view && how === "push") { window.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" }); return; }
+    if (from === "settings" && view !== "settings") {
+      if (unsavedSettings()) toast("设置中有未保存的修改，返回设置页面可继续编辑");
+      else state.settingsDraft = null;
+    }
+    state.view = view;
     state.drawerJobId = null;
     state.sheet = null;
     state.filterOpen = false;
-    state.animPage = !reducedMotion;
-    try { history.replaceState(null, "", on ? "#platform" : location.pathname); } catch (e) { /* file:// */ }
+    state.sure = null;
+    state.acctEdit = null;
+    state.animPage = !reducedMotion && from !== view;
+    document.title = view === "board" ? SITE_TITLE : `${PAGES[view][0]} · ${SITE_TITLE}`;
+    if (API && how) history[how === "push" ? "pushState" : "replaceState"](null, "", PAGES[view][1]);
     render();
-    window.scrollTo(0, 0);
-    if (on) loadPlatform();
+    if (how !== "replace") window.scrollTo(0, 0);
+    if (view === "sources") refreshSources(false);
+    if (view === "settings") loadMyFeedback();
+    if (view === "platform") loadPlatform();
   }
 
   function kpi(label, value, note, i) {
@@ -2276,9 +2293,8 @@
       if (!me) return;
       if (Array.isArray(me.following)) state.following = me.following;
       if (Array.isArray(me.bloggers)) state.bloggers = me.bloggers;
-      state.settings = { ...cloneSettings(me.settings), following: state.following.map(f => f.name),
-        bloggers: state.bloggers.map(b => b.username) };
-      if (state.settingsDraft) state.settingsDraft = cloneSettings(state.settings);
+      setSettings({ ...cloneSettings(me.settings), following: state.following.map(f => f.name),
+        bloggers: state.bloggers.map(b => b.username) });
       Object.assign(PROFILE, me.profile, { onboarded: me.onboarded });
       state.scoring = me.scoring;
     });
@@ -2456,49 +2472,51 @@
     state.footShown = dirty;
   }
 
-  function renderPrefsSheet() {
-    const s = state.settingsDraft || state.settings;
+  const SET_GROUPS = [["want", "求职意向"], ["must", "基本要求"], ["out", "排除条件"], ["account", "账号"], ["feedback", "意见与建议"]];
+  function renderSettings() {
+    const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
     const dirty = describeChanges(state.settings, s).length > 0;
     const footEnter = dirty && !state.footShown;
     state.footShown = dirty;
     const legend = `<span class="wlegend" aria-hidden="true">${[3, 2, 1, 0].map(w => `<span class="w${w}"><span class="wdots"><i></i><i></i><i></i></span>${WEIGHTS[w]}</span>`).join("")}</span>`;
+    const part = (id, html) => (html ? `<div class="set-part" id="set-${id}">${html}</div>` : "");
+    const parts = {
+      want: setGroup("求职意向", [
+        setRow("方向", ownRow("directions", s, "添加方向")),
+        setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
+        setRow("地区", ownRow("cities", s, "添加城市或国家")),
+        setRow("关注的公司", followCtrl(s.following || [])),
+        setRow("关注的博主", bloggerCtrl(s.bloggers || [])),
+        setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
+      ], legend),
+      must: setGroup("基本要求", [
+        setRow("薪资下限", salaryCtrl(s)),
+        setRow("工作强度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
+        COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
+        switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工作签证`)
+      ]),
+      out: setGroup("排除条件", [
+        setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
+        setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
+        switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
+      ]),
+      account: renderAccountGroup(),
+      feedback: renderFeedbackGroup()
+    };
     return `
-      <div class="sheet">
-        <div class="sheet-top">
-          <header class="sheet-head">
-            <span class="sheet-icon">${icon("sliders", 19, "", 2.2)}</span>
-            <div class="sheet-id"><b>设置</b></div>
-            <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
-          </header>
-        </div>
-        <div class="sheet-body">
+      <main class="page set-page ${state.animPage ? "anim-page" : ""}">
+        <header class="hello reveal" style="--i:0"><h1 class="hello-title">设置</h1></header>
+        <nav class="set-nav reveal" style="--i:1" aria-label="设置分类">
+          ${SET_GROUPS.filter(([id]) => parts[id]).map(([id, label]) => `<button data-action="set-jump" data-val="${id}">${label}</button>`).join("")}
+        </nav>
+        <div class="set-main reveal" style="--i:2">
           ${pending.length ? setGroup(`建议 · ${pending.length}`, pending.map(renderSuggestion)) : ""}
-          ${setGroup("求职意向", [
-            setRow("方向", ownRow("directions", s, "添加方向")),
-            setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
-            setRow("地区", ownRow("cities", s, "添加城市或国家")),
-            setRow("关注的公司", followCtrl(s.following || [])),
-            setRow("关注的博主", bloggerCtrl(s.bloggers || [])),
-            setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
-          ], legend)}
-          ${setGroup("基本要求", [
-            setRow("薪资下限", salaryCtrl(s)),
-            setRow("工作强度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
-            COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
-            switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工作签证`)
-          ])}
-          ${setGroup("排除条件", [
-            setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
-            setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
-            switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
-          ])}
-          ${renderAccountGroup()}
-          ${renderFeedbackGroup()}
+          ${SET_GROUPS.map(([id]) => part(id, parts[id])).join("")}
           ${placeList()}
+          <div class="set-foot ${dirty ? "is-on" : ""} ${footEnter ? "is-entering" : ""}" id="set-foot">${dirty ? setFootInner(s) : ""}</div>
         </div>
-        <div class="set-foot ${dirty ? "is-on" : ""} ${footEnter ? "is-entering" : ""}" id="set-foot">${dirty ? setFootInner(s) : ""}</div>
-      </div>`;
+      </main>`;
   }
 
   /* ---------- 添加岗位 ---------- */
@@ -2973,20 +2991,26 @@
     const replies = USER ? USER.feedbackReplies || 0 : 0;
     const pending = state.prefSuggestions.length + replies;
     const platformNews = USER && USER.admin ? (USER.pendingAccounts || 0) + (USER.newFeedback || 0) : 0;
-    const onPlatform = state.view === "platform";
-    const settingsTip = replies ? `设置 · 管理员已回复您的意见` : pending ? `设置 · ${pending} 条建议待确认` : "设置";
+    const tips = {
+      settings: replies ? "管理员已回复您的意见" : pending ? `${pending} 条建议待确认` : "",
+      platform: platformNews ? [USER.pendingAccounts && `${USER.pendingAccounts} 个账号待审核`, USER.newFeedback && `${USER.newFeedback} 条待处理意见`].filter(Boolean).join("，") : ""
+    };
+    const icons = { board: "compass", sources: "plug", settings: "sliders", platform: "chart" };
+    const tab = view => {
+      const on = state.view === view, [label, path] = PAGES[view];
+      return `<a class="${on ? "is-on" : ""} ${tips[view] && !on ? "has-dot" : ""}" href="${API ? path : "#"}" data-action="go-page" data-val="${view}" ${on ? 'aria-current="page"' : ""} ${tips[view] ? `title="${label} · ${tips[view]}"` : ""}>${icon(icons[view], 16)}<span>${label}</span></a>`;
+    };
     return `
       <header class="topbar">
         <div class="topbar-inner">
           ${renderClock()}
+          <nav class="nav" aria-label="页面">${["board", "sources", "settings", ...(PLATFORM ? ["platform"] : [])].map(tab).join("")}</nav>
           <div class="topbar-end">
-            <button class="pill pill-light" data-action="open-report" title="查看求职日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
-            <button class="pill pill-light ${pending ? "has-dot" : ""}" data-action="open-prefs" title="${settingsTip}">${icon("sliders", 15)}<span class="hide-sm">设置</span></button>
-            <button class="pill pill-light" data-action="open-sources" title="管理岗位数据来源">${icon("plug", 15)}<span class="hide-sm">数据源</span></button>
-            ${PLATFORM ? `<button class="pill ${onPlatform ? "pill-dark" : "pill-light"} ${platformNews && !onPlatform ? "has-dot" : ""}" data-action="toggle-platform" aria-pressed="${onPlatform}" title="${platformNews ? `平台 · ${USER.pendingAccounts ? `${USER.pendingAccounts} 个账号待审核` : ""}${USER.pendingAccounts && USER.newFeedback ? "，" : ""}${USER.newFeedback ? `${USER.newFeedback} 条待处理意见` : ""}` : "平台：费用、账号与运行记录"}">${icon("chart", 15, "", 2.2)}<span class="hide-sm">平台</span></button>` : ""}
-            <button class="pill pill-light" data-action="open-add" title="添加岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>
+            ${state.view === "board" ? `
+              <button class="pill pill-light" data-action="open-report" title="查看求职日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
+              <button class="pill pill-light" data-action="open-add" title="添加岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>` : ""}
             <button class="icon-btn icon-btn-lg" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${icon(state.theme === "dark" ? "sun" : "moon", 18)}</button>
-            ${ADMIN ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="将收藏岗位推送至飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
+            ${ADMIN && state.view === "board" ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="将收藏岗位推送至飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
           </div>
         </div>
       </header>`;
@@ -3068,6 +3092,7 @@
   }
 
   /* ---------- Render ---------- */
+  const VIEWS = { board: () => renderScoring() + renderBoard(), sources: renderSources, settings: renderSettings, platform: renderPlatform };
   let firstRender = true;
 
   function render() {
@@ -3088,7 +3113,7 @@
     document.body.classList.toggle("chat-open", state.chatOpen);
     document.body.classList.toggle("is-interview", state.view === "interview");
     document.getElementById("app").innerHTML = `
-      ${state.view === "interview" ? renderInterview() : state.view === "platform" ? `${renderTopbar()}${renderPlatform()}${renderChat()}` : `${renderTopbar()}${renderScoring()}${renderBoard()}${renderChat()}`}
+      ${state.view === "interview" ? renderInterview() : `${renderTopbar()}${VIEWS[state.view]()}${renderChat()}`}
       ${renderDrawer()}
       ${renderAddDialog()}
       ${renderLoginDialog()}
@@ -3302,14 +3327,14 @@
       if (!out || !Array.isArray(out.followed)) return;
       state.bloggers = out.followed;
       state.bloggerSuggestions = out.suggestions || [];
-      state.settings.bloggers = out.followed.map(b => b.username);
+      setSettings({ ...state.settings, bloggers: out.followed.map(b => b.username) });
     });
   }
   function refreshFollowing() {
     return api("GET", "/api/following").then(list => {
       if (!Array.isArray(list)) return;
       state.following = list;
-      state.settings.following = list.map(f => f.name);
+      setSettings({ ...state.settings, following: list.map(f => f.name) });
     });
   }
 
@@ -3336,13 +3361,9 @@
 
   // Closing the 设置 sheet drops unsaved edits; say so instead of losing them silently.
   function closeDrawer() {
-    const dropped = state.sheet === "prefs" && state.settingsDraft && describeChanges(state.settings, state.settingsDraft).length > 0;
     state.drawerJobId = null;
     state.sheet = null;
-    state.settingsDraft = null;
-    state.footShown = false;
     render();
-    if (dropped) toast("未保存的修改已放弃");
   }
 
   function sendChat(raw) {
@@ -3564,6 +3585,10 @@
 
     const el = e.target.closest("[data-action]");
     if (!el) return;
+    if (el.dataset.action === "go-page") {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return; // a new tab or window: the browser opens the address
+      e.preventDefault();
+    }
     const id = el.dataset.id;
     if (!ADMIN && MEMBER_BLOCKED.has(el.dataset.action)) {
       toast("仅限管理员操作");
@@ -3623,21 +3648,16 @@
         render();
         break;
       case "open-prefs":
-        loadMyFeedback();
-        state.acctEdit = null;
-        state.drawerJobId = null;
-        state.sheet = "prefs";
-        state.settingsDraft = cloneSettings(state.settings);
-        state.footShown = false;
-        state.enter = "drawer";
-        render();
+        go("settings");
         break;
       case "open-sources":
-        state.drawerJobId = null;
-        state.sheet = "sources";
-        state.enter = "drawer";
-        render();
-        refreshSources(false);
+        go("sources");
+        break;
+      case "go-page":
+        go(el.dataset.val);
+        break;
+      case "set-jump":
+        document.getElementById(`set-${el.dataset.val}`)?.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
         break;
       case "source-toggle": {
         const src = state.sources.find(x => x.key === el.dataset.key);
@@ -3768,9 +3788,6 @@
         api("POST", `/api/accounts/${id}/role`, { admin }).then(() => { toast(admin ? "已设为管理员" : "已设为成员"); loadPlatform(); }).catch(err => toast(err.message));
         break;
       }
-      case "toggle-platform":
-        openPlatform(state.view !== "platform");
-        break;
       case "plat-tab":
         state.platformTab = el.dataset.val;
         render();
@@ -3970,13 +3987,10 @@
         break;
       case "go-board":
         // Leaving an interview started again from 设置: nothing changes until 确认并开始匹配.
-        state.view = "board";
         state.conv = null;
         state.picks.clear();
         state.files = [];
-        state.animPage = !reducedMotion;
-        render();
-        window.scrollTo(0, 0);
+        go("board");
         break;
       case "iv-talk":
         state.ivTalk = true;
@@ -4338,19 +4352,13 @@
 
   seedChat();
   state.view = initialView();
-  if (location.hash === "#sources") state.sheet = "sources";
-  if (location.hash === "#platform" && PLATFORM && state.view === "board") state.view = "platform";
   const bound = new URLSearchParams(location.search).get("bound"); // back from binding GitHub in 设置
-  if (bound) {
-    try { history.replaceState(null, "", location.pathname + location.hash); } catch (e) { /* file:// */ }
-    if (bound === "github") state.sheet = "prefs";
-  }
-  render();
+  if (state.view === "interview") render();
+  else if (bound === "github") go("settings", "replace");
+  else go(API ? pageAt({ "#sources": "/sources", "#platform": "/platform" }[location.hash] || location.pathname) : "board", "replace"); // the hashes: links from before
+  window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
   tickClock();
   awaitNewCompanies();
-  if (state.sheet === "sources") refreshSources(false);
-  if (state.sheet === "prefs") loadMyFeedback();
-  if (state.view === "platform") loadPlatform();
   if (bound) toast(bound === "github" ? "GitHub 绑定成功，可用于登录" : "该 GitHub 账号已绑定其他账号");
   if (CHAT_APP) {
     if (state.view === "interview") startInterview(false);
