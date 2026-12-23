@@ -186,19 +186,19 @@ def test_the_page_goes_from_batch_to_batch(board, monkeypatch):
     model = Model(["Alpha", "Beta"], ["Gamma"])
     find(conn, owner, model, http), find(conn, owner, model, http)
     started = []
-    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or taste._looking.add(uid))
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or taste._looking.update({uid: "正在看你的名单"}))
     client = TestClient(api.app)
     assert client.post("/api/auth/login", json={"username": "owner", "password": "owner-password"}).status_code == 200
     page = client.get("/api/company-suggestions").json()
     assert [c["name"] for c in page["items"]] == ["Alpha", "Beta"] and page["theme"] == "前沿模型公司" and page["alike"] == ["Anthropic", "Sakana AI"]
-    assert page["listed"] == len(LIST) and page["traits"][0] == "有自己的模型或研究团队" and page["looking"] is False
+    assert page["listed"] == len(LIST) and page["traits"][0] == "有自己的模型或研究团队" and page["looking"] == ""
     assert json.loads(client.get("/data.js").text.split("window.DEMO_NEW_COMPANIES = ", 1)[1].split(";\n", 1)[0]) == page
 
     page = client.post("/api/company-suggestions/next").json()  # one is waiting: there at once
     assert [c["name"] for c in page["items"]] == ["Gamma"] and page["theme"] == "量化基金" and not started
     assert dict(conn.execute("SELECT name, status FROM company_suggestions").fetchall()) == {"Alpha": "passed", "Beta": "passed", "Gamma": "new"}
     page = client.post("/api/company-suggestions/next").json()  # none is: the old one stays while one is found
-    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["looking"] is True and started == [owner]
+    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["looking"] == "正在看你的名单" and started == [owner]
     taste._looking.clear()
     monkeypatch.setattr(taste, "ADMIN_DAILY_BATCHES", 2)
     assert client.post("/api/company-suggestions/next").status_code == 429
@@ -227,5 +227,38 @@ def test_a_batch_found_in_the_background_takes_the_old_ones_place(board, monkeyp
         page = taste.overview(conn, owner)
         return [c["name"] for c in page["items"]], page["note"], page["looking"]
 
-    assert look() == (["Beta"], "", False)
-    assert look() == (["Beta"], "这次没找到合适的，过会儿再试", False)  # what was there stays, and the page says why
+    assert look() == (["Beta"], "", "")
+    assert look() == (["Beta"], "这次没找到合适的，过会儿再试", "")  # what was there stays, and the page says why
+
+
+def test_a_look_that_a_restart_cut_off_begins_again_with_the_same_kind(board, monkeypatch):
+    """On 2026-12-23 the first real one was lost to a deploy a minute before it would have been there."""
+    from fastapi.testclient import TestClient as Client
+
+    from app import api
+
+    conn, owner, member = board
+    http = web({"alpha": jobs("Research Scientist")})
+    steps = []
+    monkeypatch.setattr(taste, "step", lambda uid, text: steps.append(text))
+
+    class Cut(Exception):
+        """The container goes away while the careers pages are being checked."""
+
+    monkeypatch.setattr(Discovery, "_find", lambda *a: (_ for _ in ()).throw(Cut()))
+    with pytest.raises(Cut):
+        find(conn, owner, Model(["Alpha"]), http)
+    assert steps == ["正在找像Anthropic、Sakana AI的公司", "正在核对它们的招聘页"]
+    assert taste.saved(conn, owner)["next_group"] == 0  # that kind still has its turn
+    old = "2026-01-01T00:00:00+00:00"
+    conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (member, old))  # long forgotten
+    conn.commit()
+    started = []
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or True)
+    with Client(api.app):
+        assert started == [owner]
+    with Client(api.app):
+        assert started == [owner]  # tried again once, not at every restart
+    monkeypatch.undo()
+    assert find(conn, owner, Model(["Alpha"]), http)["theme"] == "前沿模型公司"
+    assert not conn.execute("SELECT 1 FROM company_batches WHERE finished_at IS NULL").fetchone()

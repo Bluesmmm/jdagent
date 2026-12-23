@@ -369,7 +369,8 @@ CREATE TABLE IF NOT EXISTS company_tastes (    -- per account: what the companie
 CREATE TABLE IF NOT EXISTS company_batches (   -- each time new companies were looked for, for one account
   id             INTEGER PRIMARY KEY,
   user_id        INTEGER NOT NULL,
-  created_at     TEXT NOT NULL
+  created_at     TEXT NOT NULL,
+  finished_at    TEXT                         -- NULL: still going on, or cut off (taste.resume)
 );
 
 -- Companies outside your list that discovery thinks you should look at (日报「推荐新公司」).
@@ -444,6 +445,7 @@ _LATER_COLUMNS = [
     ("company_suggestions", "user_id", "INTEGER"),  # whose 推荐新公司 it is
     ("jobs", "via", "TEXT"),            # X 博主推荐: the blogger's account (lower case); only its followers see the job
     ("conversations", "deleted_at", "TEXT"),  # deleted by its owner: what was said is gone, only the counts stay
+    ("company_batches", "finished_at", "TEXT"),
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),

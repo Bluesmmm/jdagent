@@ -15,6 +15,7 @@ import secrets
 import sqlite3
 import threading
 from collections.abc import Iterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote, urlparse
@@ -73,7 +74,16 @@ signups = Throttle(max_fails=5, window=3600)  # new accounts per address per hou
 mail_codes = Throttle(max_fails=10, window=3600)  # 验证码 mails per address per hour
 GITHUB_STATE = "gh_state"
 
-app = FastAPI(title="专属求职助手", docs_url="/api/docs", openapi_url="/api/openapi.json")
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    try:
+        await run_in_threadpool(taste.resume, load_settings())  # 推荐新公司 looks that the last restart cut off
+    except Exception:  # noqa: BLE001 - the site starts either way
+        pass
+    yield
+
+
+app = FastAPI(title="专属求职助手", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
 
 
 @app.middleware("http")

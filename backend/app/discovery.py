@@ -431,7 +431,8 @@ class Discovery:
         found, group, candidates, regions = [], None, [], []
         for _ in range(2 if mine else 1):  # another kind when nothing came of the first
             if mine:
-                group = taste.take_group(self.conn, user_id, mine)
+                group = taste.group_for(mine)
+                taste.step(user_id, f"正在找像{'、'.join(group['members'][:2])}的公司")
                 decided = {k: [r["name"] for r in self.conn.execute(
                     "SELECT name FROM company_suggestions WHERE user_id = ? AND status = ? ORDER BY decided_at DESC LIMIT 12", (user_id, k))]
                     for k in ("added", "dismissed")}
@@ -439,8 +440,11 @@ class Discovery:
                 candidates = [{**c, "source": "model", "pages": []}
                               for c in self.alike(group, mine["traits"], enabled, words, names, types, field, decided)]
                 candidates += self._searched(regions, f"{group['name']} {words[0]}", english, words, names, types, group)
+                taste.step(user_id, "正在核对它们的招聘页")
                 found = self._find(candidates, known, enabled, enabled, words, field, title)
+                taste.done_with_group(self.conn, user_id, mine)
             else:
+                taste.step(user_id, "正在找这个方向在招的公司")
                 regions = todays_regions(enabled, today)
                 candidates = self._searched(regions, " ".join(words[:2]), english, words, names, types, None)
                 candidates += [{**c, "source": "model", "pages": []}
@@ -450,6 +454,8 @@ class Discovery:
             if found:
                 break
         self._save(found, user_id, batch, types, group)
+        self.conn.execute("UPDATE company_batches SET finished_at = ? WHERE user_id = ? AND id >= ?", (now_iso(), user_id, batch))
+        self.conn.commit()
         return {"regions": regions, "theme": group["name"] if group else None, "candidates": len(candidates),
                 "saved": [c["name"] for c in found], "fitting": sum(bool(c["openings"]) for c in found), "batch": batch}
 
