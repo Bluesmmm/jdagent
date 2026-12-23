@@ -1,7 +1,8 @@
 """Scheduled work, run by cron on the server (deploy/jobboard.cron). Singapore time:
 
 - `python -m app.daily web`: every 3 hours. Sync the company list from Feishu, read every company's careers site,
-  delete jobs older than three weeks, then refresh filters and score what's new for every account.
+  delete jobs older than three weeks, then refresh filters and score what's new for every account, and look into the
+  companies and pay behind what is on people's boards (research.py).
 - `python -m app.daily x`: 09:30 and 15:30. Search X for direct-hire posts, then score what came in.
 - `python -m app.daily discover`: once a day. Look for companies outside the list (日报「推荐新公司」).
 - `python -m app.daily` (or `all`): all of the above, one after another, for a run by hand.
@@ -15,6 +16,7 @@ import json
 import sys
 
 from . import db
+from . import research
 from .config import Settings, load_settings
 from .discovery import Discovery
 from .feishu import FeishuError
@@ -57,6 +59,7 @@ def run_web(conn, settings: Settings) -> dict:
     report["placed"], report["paid"] = place_again(conn), pay_again(conn)
     report["prune"] = prune_old_jobs(conn)
     report["score"] = score_everyone(conn, settings, GLMClient(settings, conn))
+    report["research"] = research.every_round(conn, settings)
     return report
 
 

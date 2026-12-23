@@ -14,7 +14,7 @@ from .db import OWNER_ID, now_iso
 from .llm import GLMClient, LLMError
 from .normalize import content_hash, dedupe_key, parse_time, regions_wanted, wanted_regions
 from .places import country_of, locate, place
-from .prefs import pay_stated, post_filter, pre_filter, total_score, verdict_for
+from .prefs import dims_of, pay_stated, post_filter, pre_filter, total_score, verdict_for
 from .scoring import RUBRIC_VERSION, score_job
 
 
@@ -212,7 +212,7 @@ def prune_old_jobs(conn: sqlite3.Connection, *, days: int = MAX_AGE_DAYS, now: d
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
         marks = ",".join("?" * len(chunk))
-        for table in ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs"):
+        for table in ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs", "job_facts"):
             conn.execute(f"DELETE FROM {table} WHERE job_id IN ({marks})", chunk)
         conn.execute(f"DELETE FROM jobs WHERE id IN ({marks})", chunk)
     conn.executemany("DELETE FROM postings WHERE source = ? AND external_id = ?",
@@ -333,10 +333,13 @@ def _excluded(row, user_id: int, lists: tuple[set[int], set[str]]) -> str | None
 
 
 def recompute_totals(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER_ID) -> None:
-    """Totals come from the stored five-dimension scores plus preference weights, so a preference change
-    re-ranks every scored job at once without calling the model again."""
+    """Totals come from the stored scores, what research.py found out about the company, and the preference weights, so a
+    change in any of them re-ranks every scored job at once without calling the model again."""
+    from .research import scores as found_out
+
+    found = found_out(conn)
     rows = conn.execute(
-        """SELECT j.id, j.title, j.description, COALESCE(i.company_type, c.company_type) AS company_type, i.directions
+        """SELECT j.id, j.company_id, j.title, j.description, COALESCE(i.company_type, c.company_type) AS company_type, i.directions
            FROM jobs j JOIN companies c ON c.id = j.company_id
            JOIN insights i ON i.job_id = j.id AND i.user_id = ?""", (user_id,)
     ).fetchall()
@@ -346,7 +349,8 @@ def recompute_totals(conn: sqlite3.Connection, settings: dict, user_id: int = OW
         totals = {}
         for sc in conn.execute("""SELECT s.resume_id, s.dims FROM scores s JOIN resumes rs ON rs.id = s.resume_id
                                   WHERE s.job_id = ? AND rs.user_id = ?""", (r["id"], user_id)).fetchall():
-            totals[sc["resume_id"]] = total_score(json.loads(sc["dims"]), directions, r["company_type"], text, settings)
+            totals[sc["resume_id"]] = total_score(dims_of(json.loads(sc["dims"]), found.get(r["company_id"])), directions,
+                                                  r["company_type"], text, settings)
             conn.execute("UPDATE scores SET total = ? WHERE job_id = ? AND resume_id = ?", (totals[sc["resume_id"]], r["id"], sc["resume_id"]))
         if totals:
             best = max(totals, key=totals.get)
@@ -357,7 +361,10 @@ def recompute_totals(conn: sqlite3.Connection, settings: dict, user_id: int = OW
 
 def refresh_filters(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER_ID) -> dict:
     """Recompute one account's totals and why each open job is folded away for them, e.g. after preferences change."""
+    from .research import scores as found_out
+
     recompute_totals(conn, settings, user_id)
+    found = found_out(conn)
     rows = conn.execute(
         """SELECT j.*, c.name AS company_name, c.company_type, c.company_size,
                   i.directions AS insight_directions, i.visa AS insight_visa, i.company_type AS insight_type,
@@ -374,7 +381,7 @@ def refresh_filters(conn: sqlite3.Connection, settings: dict, user_id: int = OWN
         reason = _excluded(r, user_id, lists) or pre_filter(job, _company_of(r), settings)
         if reason is None and r["insight_directions"] is not None:
             insight = {"directions": json.loads(r["insight_directions"]), "visa": r["insight_visa"], "best_total": r["best_total"],
-                       "company_type": r["insight_type"]}
+                       "company_type": r["insight_type"], "freedom": (found.get(r["company_id"]) or {}).get("freedom")}
             reason = post_filter(insight, job, settings)
         conn.execute("""INSERT INTO user_jobs (user_id, job_id, filter_reason) VALUES (?, ?, ?)
                         ON CONFLICT (user_id, job_id) DO UPDATE SET filter_reason = excluded.filter_reason""",
@@ -387,6 +394,9 @@ def refresh_filters(conn: sqlite3.Connection, settings: dict, user_id: int = OWN
 def visible_under(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER_ID) -> set[int]:
     """Scored open jobs that would be on the account's board under these settings. Nothing is written: used to show
     what a change would do before it is made."""
+    from .research import scores as found_out
+
+    found = found_out(conn)
     rows = conn.execute(
         """SELECT j.*, c.name AS company_name, c.company_type, c.company_size,
                   i.directions AS insight_directions, i.visa AS insight_visa, i.company_type AS insight_type
@@ -406,9 +416,10 @@ def visible_under(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER
         directions = json.loads(r["insight_directions"])
         text = f"{r['title']}\n{r['description'] or ''}"
         kind = r["insight_type"] or r["company_type"]
-        totals = [total_score(d, directions, kind, text, settings) for d in dims_by_job.get(r["id"], [])]
+        known = found.get(r["company_id"])
+        totals = [total_score(dims_of(d, known), directions, kind, text, settings) for d in dims_by_job.get(r["id"], [])]
         insight = {"directions": directions, "visa": r["insight_visa"], "best_total": max(totals) if totals else None,
-                   "company_type": r["insight_type"]}
+                   "company_type": r["insight_type"], "freedom": (known or {}).get("freedom")}
         if post_filter(insight, job, settings) is None:
             visible.add(r["id"])
     return visible
@@ -505,6 +516,7 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     """Score, for one account, the open jobs that wait for it (to_score). Jobs their preferences fold away before
     scoring (place, pay, blocked words …) are skipped unless asked; a job folded away only for its last score is
     scored again. `progress(done, total)` is called as scores come in."""
+    from .research import scores as found_out
     from .userprefs import get_profile
 
     llm.user_id = user_id  # the 平台 page counts these calls as this account's
@@ -516,14 +528,14 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     rows = to_score(conn, settings, user_id, ignore_filters, job_ids)
     if limit:
         rows = rows[:limit]
-    lists = your_lists(conn, user_id)
+    lists, found = your_lists(conn, user_id), found_out(conn)
     run_id = start_run(conn, "score")
     scored, failed = 0, []
 
     def attempt(r):
         try:
             return score_job(llm, job=dict(r), company=_company_of(r), resumes=resumes, settings=settings, model=model,
-                             profile=profile), None
+                             profile=profile, found=found.get(r["company_id"])), None
         except (LLMError, ValueError) as exc:
             return None, exc
 
@@ -543,7 +555,7 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
                     progress(scored + len(failed), len(rows))
                 continue
             save_score(conn, job["id"], out, model, user_id)
-            insight = {**out, "best_total": out["totals"][out["best"]]}
+            insight = {**out, "best_total": out["totals"][out["best"]], "freedom": (found.get(r["company_id"]) or {}).get("freedom")}
             reason = _excluded(r, user_id, lists) or pre_filter(job, company, settings) or post_filter(insight, job, settings)
             conn.execute("UPDATE user_jobs SET scored_hash = ?, filter_reason = ? WHERE user_id = ? AND job_id = ?",
                          (job["content_hash"], reason, user_id, job["id"]))

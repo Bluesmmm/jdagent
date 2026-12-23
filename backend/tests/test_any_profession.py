@@ -222,7 +222,7 @@ def test_new_names_mean_scoring_again_and_low_scores_get_another_look(tmp_path):
     company = {"id": upsert_company(conn, {"name": "Raffles", "ats": "manual"}), "name": "Raffles"}
     store_postings(conn, company, [posting("1", title="Pastry Chef", loc="Singapore"), posting("2", title="Chef", loc="Paris")])
     rid = f"u{uid}-main"
-    low = {rid: {"direction": 40, "skills": 50, "seniority": 60, "companyWlb": 70, "constraints": 80}}
+    low = {rid: {"direction": 40, "skills": 50, "seniority": 60, "reputation": 70, "freedom": 70, "constraints": 80}}
     llm = FakeLLM(model_output(scores=low, bestResume=rid, directions=[]))
     assert score_pending(conn, llm, user_settings(conn, uid), "m", user_id=uid)["scored"] == 1  # Paris isn't theirs
     assert refresh_filters(conn, user_settings(conn, uid), uid).get("低于 80 分") == 1
@@ -232,7 +232,7 @@ def test_new_names_mean_scoring_again_and_low_scores_get_another_look(tmp_path):
     assert new_names(before, after) and not new_names(after, {**after, "directions": {"中餐主厨": 1}})
     mark_for_rescoring(conn, uid)
     assert pending_count(conn, user_settings(conn, uid), uid) == 1  # folded only for its score: scored again
-    high = {rid: {"direction": 95, "skills": 90, "seniority": 85, "companyWlb": 80, "constraints": 95}}
+    high = {rid: {"direction": 95, "skills": 90, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95}}
     llm = FakeLLM(model_output(scores=high, bestResume=rid, directions=[]))
     assert score_pending(conn, llm, after, "m", user_id=uid)["scored"] == 1
     assert refresh_filters(conn, after, uid).get("保留") == 1

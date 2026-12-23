@@ -34,6 +34,7 @@ from . import db
 from . import feedback
 from . import following
 from . import logins
+from . import research
 from . import signin
 from . import taste
 from .agent import SITES, get_state, set_state, sources_overview
@@ -79,7 +80,7 @@ log = logging.getLogger("uvicorn.error")  # the container's log: pages only say 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    for step in (_tidy_following, taste.resume):  # taste: 推荐新公司 looks that the last restart cut off
+    for step in (_tidy_following, taste.resume, research.catch_up):  # taste: 推荐新公司 looks that the last restart cut off
         try:
             await run_in_threadpool(step, load_settings())
         except Exception:  # noqa: BLE001 - the site starts either way
@@ -847,6 +848,30 @@ def data_js(request: Request, conn=Depends(get_conn)) -> Response:
 def list_jobs(request: Request, conn=Depends(get_conn)) -> list[dict]:
     uid = request.state.user["id"]
     return board_jobs(conn, uid, daily_count=_settings(conn, uid).get("dailyCount"))
+
+
+@app.get("/api/jobs/{ref}/facts")
+def job_facts(ref: str, request: Request, conn=Depends(get_conn)) -> dict:
+    """The parts of one of your jobs that research.py looks up: the company's icon, news and reviews, comparable pay,
+    interviews. What is missing or old is looked up from now on: `looking` says so, and the page asks again."""
+    job_id = _job_id(ref)
+    mine = board_jobs(conn, request.state.user["id"], job_ids=[job_id])
+    if not mine:
+        raise HTTPException(404, "该岗位不存在")
+    looking = research.start(conn, load_settings(), job_id)
+    return {"looking": looking, **{k: mine[0][k] for k in ("logo", "wlbTag", "wlbLevel", "scoresByResume", "analysis")}}
+
+
+@app.get("/api/logos/{company_id}")
+def company_logo(company_id: int, conn=Depends(get_conn)) -> Response:
+    """A company's icon. Its address changes when the icon does, so browsers may keep it. It comes from elsewhere:
+    opened by itself, it may do nothing but draw."""
+    found = research.picture(conn, company_id)
+    if not found:
+        raise HTTPException(404, "暂无图标")
+    return Response(found[0], media_type=found[1], headers={
+        "Cache-Control": "private, max-age=2592000", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"})
 
 
 class ActionIn(BaseModel):

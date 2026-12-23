@@ -8,11 +8,11 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from . import bloggers, db, following, taste
+from . import bloggers, db, following, research, taste
 from .agent import sources_overview
 from .normalize import ago, parse_time as _parse_time
 from .places import COUNTRIES, PLACES, says_where
-from .prefs import DEFAULT_SETTINGS, pay_cny_year, salary_units
+from .prefs import DEFAULT_SETTINGS, LOW_FREEDOM, dims_of, freedom_level, pay_cny_year, salary_units
 from .userprefs import get_profile, get_sources, onboarded, set_sources, user_settings  # noqa: F401
 
 SOURCE_LABELS = {
@@ -31,8 +31,6 @@ SOURCE_LABELS = {
 CURATED_DAYS = 3
 
 
-
-
 def logo_for(name: str) -> str:
     name = (name or "?").strip()
     if re.match(r"[一-鿿]", name):
@@ -46,18 +44,20 @@ def logo_for(name: str) -> str:
 _settings = user_settings  # older name, still used around the code
 
 
-def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
+def _job(row: sqlite3.Row, scores: dict, curated: set[int], facts: dict) -> dict:
     source_type, source_detail = SOURCE_LABELS.get(row["source"], ("官网直采", row["source"].title()))
     posted_label, posted_hours = ago(row["posted_at"] or row["first_seen_at"])
     reasons = json.loads(row["reasons"] or "[]")
     nowhere = not row["city"] and not says_where(row["location_raw"])  # a post on X may not say where the job is
     city = row["city"] or (row["location_raw"] if not nowhere else "远程" if (row["location_raw"] or "").strip() else "地点未注明")
     short = row["short_name"] or row["company_name"]
+    level = freedom_level((facts["freedom"] or {}).get("score"))
     return {
         "id": f"job-{row['id']}",
         "company": row["company_name"],
         "companyShort": short,
         "companyLogo": logo_for(short),
+        "logo": facts["logo"],  # its icon's address, when there is one
         "companyType": row["insight_type"] or row["company_type"] or "未分类",  # the kind this account cares about
         "companySize": row["company_size"] or "规模待核实",
         "companyDiscovery": "新发现" if row["origin"] == "discovered" else "已追踪",
@@ -79,31 +79,29 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
         "postedHours": posted_hours,
         "dailyCurated": row["id"] in curated,
         "verdict": row["verdict"] or "观望",
-        "wlbTag": "自由度 待核查",
-        "wlbLevel": None,  # good | mid | warn once there is WLB data; not looked up yet never hides a job
+        "wlbTag": f"自由度 {research.LEVEL_TEXT.get(level, '待核实')}",
+        "wlbLevel": level,  # good | mid | warn once people's reviews were looked up; not knowing never hides a job
         "salaryHint": row["salary_raw"] or "暂无公开薪资数据",
         "payCny": list(pay) if (pay := pay_cny_year(row["salary_raw"])) else None,  # 万元人民币 a year, roughly
         "oneLine": row["one_line"] or "",
         "scoresByResume": scores,
         "analysis": {
-            "companyMoves": "",
-            "jdSubtext": "；".join(reasons),
-            "wlbCheck": "",
-            "compInterview": "",
+            "jd": reasons,
             "fitSummary": row["fit_summary"] or "",
+            **{k: facts[k] for k in ("moves", "reputation", "freedom", "pay", "interview", "at")},
         },
         "rewritesByResume": {rid: {"strategy": "", "items": [], "gaps": []} for rid in scores},
     }
 
 
 def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: list[int] | None = None,
-               daily_count: int | None = None) -> list[dict]:
+               daily_count: int | None = None, folded: bool = False) -> list[dict]:
     """One account's board: scored open jobs their preferences keep, plus jobs they hid (for the 已隐藏 tab) and
-    jobs they added."""
+    jobs they added. `folded`: also those folded away for their 自由度 alone, which the page folds itself and counts."""
     where = """j.status = 'open'
-               AND (u.filter_reason IS NULL OR (j.source = 'manual' AND COALESCE(j.owner_id, 1) = :uid)
+               AND (u.filter_reason IS NULL OR u.filter_reason = :low OR (j.source = 'manual' AND COALESCE(j.owner_id, 1) = :uid)
                     OR EXISTS (SELECT 1 FROM user_actions a WHERE a.user_id = :uid AND a.job_id = j.id AND a.kind = 'hide'))"""
-    params: dict = {"uid": user_id}
+    params: dict = {"uid": user_id, "low": LOW_FREEDOM if folded else ""}
     if job_ids:
         marks = ",".join(f":j{i}" for i in range(len(job_ids)))
         where = f"j.id IN ({marks})"
@@ -111,7 +109,7 @@ def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: li
     rows = conn.execute(
         f"""SELECT j.*, c.name AS company_name, c.short_name, c.company_type, c.company_size, c.origin,
                    i.directions, i.level, i.visa, i.one_line, i.fit_summary, i.reasons, i.verdict,
-                   i.company_type AS insight_type,
+                   i.company_type AS insight_type, u.filter_reason AS folded_for,
                    (SELECT MAX(s.total) FROM scores s JOIN resumes r ON r.id = s.resume_id
                     WHERE s.job_id = j.id AND r.user_id = :uid) AS best_total
             FROM jobs j JOIN companies c ON c.id = j.company_id
@@ -123,16 +121,19 @@ def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: li
     ).fetchall()
     hidden = {r["job_id"] for r in conn.execute("SELECT job_id FROM user_actions WHERE user_id = ? AND kind = 'hide'", (user_id,))}
     since = datetime.now(timezone.utc) - timedelta(days=CURATED_DAYS)
-    fresh = [r for r in rows if r["id"] not in hidden and r["verdict"] in ("主投", "可试")
+    fresh = [r for r in rows if r["id"] not in hidden and not r["folded_for"] and r["verdict"] in ("主投", "可试")
              and (_parse_time(r["first_seen_at"]) or since) >= since]
     count = daily_count or DEFAULT_SETTINGS["dailyCount"]
     curated = {r["id"] for r in fresh[:count]}
-    jobs = []
+    jobs, companies, found = [], {}, research.scores(conn)
     for r in rows:
-        scores = {s["resume_id"]: {"total": s["total"], "dims": json.loads(s["dims"])}
+        cid = r["company_id"]
+        if cid not in companies:
+            companies[cid] = research.facts(conn, cid)
+        scores = {s["resume_id"]: {"total": s["total"], "dims": dims_of(json.loads(s["dims"]), found.get(cid))}
                   for s in conn.execute("""SELECT s.resume_id, s.total, s.dims FROM scores s JOIN resumes r ON r.id = s.resume_id
                                            WHERE s.job_id = ? AND r.user_id = ?""", (r["id"], user_id))}
-        jobs.append(_job(r, scores, curated))
+        jobs.append(_job(r, scores, curated, research.on_page(conn, r, companies[cid])))
     return jobs
 
 
@@ -178,7 +179,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
     return {
         "DEMO_API": True,
         "DEMO_RESUMES": resumes,
-        "DEMO_JOBS": board_jobs(conn, uid, daily_count=settings.get("dailyCount")),
+        "DEMO_JOBS": board_jobs(conn, uid, daily_count=settings.get("dailyCount"), folded=True),
         "DEMO_SYNC": {
             "syncedAgo": ago(last["finished_at"])[0] if last else "尚未",
             "repaired": [],

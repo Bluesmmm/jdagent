@@ -114,7 +114,7 @@ def test_post_filter_never_folds_manual_jobs():
 
 def test_total_score_weights_and_preference_nudges():
     s = default_settings()
-    dims = {"direction": 90, "skills": 90, "seniority": 90, "companyWlb": 90, "constraints": 90}
+    dims = {"direction": 90, "skills": 90, "seniority": 90, "reputation": 90, "freedom": 90, "constraints": 90}
     assert total_score(dims, ["后训练"], "模型公司", "", s) == 94  # 90 + 2 (优先方向) + 2 (优先公司类型)
     assert total_score(dims, ["推理与平台"], "AI 应用", "", s) == 84  # 90 - 6 (次要的方向)
     assert total_score(dims, [], "AI 应用", "负责客服机器人和 Prompt 模板维护", s) == 74  # two penalty words, -16
@@ -145,3 +145,13 @@ def test_pay_stated_only_in_a_postings_text_is_found():
     assert pay_stated(bands, ("新加坡", "Singapore")) == "$100,000–170,000/年" and pay_stated(bands) == "$130,000–225,000/年"
     for no in ("Competitive remuneration and $80 monthly credit, 25% off products", "We raised a $100M - $200M round last year", "薪资面议", "", None):
         assert pay_stated(no) is None
+
+
+def test_the_two_company_scores():
+    from app.prefs import DIM_WEIGHTS, dims_of, freedom_level
+
+    assert abs(sum(DIM_WEIGHTS.values()) - 1) < 1e-9
+    old = {"direction": 90, "skills": 80, "seniority": 70, "companyWlb": 60, "constraints": 50}
+    assert dims_of(old) == {"direction": 90, "skills": 80, "seniority": 70, "reputation": 60, "freedom": 60, "constraints": 50}
+    assert dims_of(old, {"reputation": 85, "freedom": None})["reputation"] == 85 and dims_of(old, {"freedom": None})["freedom"] == 60
+    assert [freedom_level(n) for n in (None, 60, 69, 70, 79, 80, 95)] == [None, "warn", "warn", "mid", "mid", "good", "good"]

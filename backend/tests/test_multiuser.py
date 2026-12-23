@@ -42,7 +42,7 @@ def test_scores_and_boards_are_per_account(two):
     conn, admin, member = two
     for uid in (admin, member):
         resumes = ["cn"] if uid == admin else [f"u{member}-main"]
-        outputs = [model_output(scores={r: {"direction": 95, "skills": 90, "seniority": 85, "companyWlb": 80, "constraints": 95}
+        outputs = [model_output(scores={r: {"direction": 95, "skills": 90, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95}
                                         for r in resumes}, bestResume=resumes[0]) for _ in range(2)]
         llm = FakeLLM(*outputs)
         score_pending(conn, llm, user_settings(conn, uid), "m", user_id=uid)

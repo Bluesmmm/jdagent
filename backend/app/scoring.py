@@ -1,15 +1,17 @@
-"""Scoring prompt, output validation, and the final score. The model rates five dimensions per resume;
-the total and the verdict are computed in code so they stay stable and explainable."""
+"""Scoring prompt, output validation, and the final score. The model rates six dimensions per resume; the total and the
+verdict are computed in code so they stay stable and explainable. 公司风评 and 自由度 are the model's guess only until the
+company has been looked into (research.py): what was found then counts instead."""
 from __future__ import annotations
 
 import json
 
 from .llm import GLMClient, LLMFormatError
-from .prefs import DIM_KEYS, total_score, verdict_for
+from .prefs import DIM_KEYS, dims_of, total_score, verdict_for
 
 # Raise it when the prompt changes what people read: jobs on a board, and near misses, with an older one are scored again
-# at the next scoring (pipeline.to_score). v2, 2026-12-23: the reasons are written in formal Chinese.
-RUBRIC_VERSION = "v2"
+# at the next scoring (pipeline.to_score). v2, 2026-12-23: the reasons are written in formal Chinese. v3, the same day:
+# 公司/WLB became 公司风评 and 自由度.
+RUBRIC_VERSION = "v3"
 LEVELS = ["初级", "中级", "高级", "专家", "不确定"]
 VISA_VALUES = ["yes", "no", "unknown"]
 WEIGHT_LABEL = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
@@ -39,7 +41,7 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
         if profile.get("keywords"):
             lines.append(f"- 想找的岗位关键词：{'、'.join(profile['keywords'])}")
         if profile.get("concerns"):
-            lines.append(f"- 最在意：{'、'.join(profile['concerns'])}（打 companyWlb 和 constraints 时考虑进去）")
+            lines.append(f"- 最在意：{'、'.join(profile['concerns'])}（打 reputation、freedom 和 constraints 时考虑进去）")
         about = "\n## 候选人自己说的\n" + "\n".join(lines) + "\n"
     schema = {
         "directions": ["从目标方向里选 1–3 个"] if dirs else [],
@@ -68,11 +70,12 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
 {resume_blocks}
 
 ## 评分标准
-对每份简历分别打五个维度的分，都是 0–100 的整数：
+对每份简历分别打六个维度的分，都是 0–100 的整数：
 - direction 方向：岗位方向和候选人目标方向的一致程度，「优先」的方向更重要
 - skills 技能：JD 要求的能力在简历里有多少直接证据
 - seniority 职级：按候选人的资历拿到这个级别的把握
-- companyWlb 公司/WLB：公司质量、团队规模、公开口碑；不了解这家公司就给 70
+- reputation 公司风评：公司实力、管理与团队氛围的公开评价；不了解这家公司就给 70
+- freedom 自由度：工作强度、作息弹性与远程办公的公开评价；不了解就给 70
 - constraints 硬性条件：地区、签证、语言、坐班要求能否满足
 参考尺度：90 以上非常匹配；80–89 匹配；70–79 有明显短板；60–69 勉强；60 以下不匹配。
 不要因为不确定就压低分数，也不要假设简历里没写的经历。
@@ -140,7 +143,8 @@ def validate_output(data, resume_ids: list[str], directions: list[str] | None = 
 
 
 def score_job(llm: GLMClient, *, job: dict, company: dict, resumes: list[dict], settings: dict, model: str,
-              profile: dict | None = None) -> dict:
+              profile: dict | None = None, found: dict | None = None) -> dict:
+    """`found`: the company's 公司风评 and 自由度 as looked up, for the total."""
     messages = [
         {"role": "system", "content": build_system_prompt(resumes, settings, profile)},
         {"role": "user", "content": build_user_prompt(job, company)},
@@ -154,7 +158,7 @@ def score_job(llm: GLMClient, *, job: dict, company: dict, resumes: list[dict], 
         out = validate_output(llm.chat_json(purpose="score-retry", model=model, messages=retry), ids, dirs, types)
     text = f"{job['title']}\n{job.get('description') or ''}"
     kind = out["company_type"] or company.get("company_type")
-    totals = {rid: total_score(out["scores"][rid], out["directions"], kind, text, settings) for rid in ids}
+    totals = {rid: total_score(dims_of(out["scores"][rid], found), out["directions"], kind, text, settings) for rid in ids}
     best = max(ids, key=lambda rid: totals[rid])
     out.update(totals=totals, best=best, verdict=verdict_for(totals[best]))
     return out

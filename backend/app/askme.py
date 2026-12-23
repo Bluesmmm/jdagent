@@ -401,9 +401,13 @@ def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
            LEFT JOIN insights i ON i.job_id = j.id AND i.user_id = ? WHERE j.id = ?""", (user_id, job_id)).fetchone()
     if not row:
         return ""
+    from . import research
+
     reasons = "；".join(json.loads(row["reasons"] or "[]"))
+    known = research.for_assistant(research.on_page(conn, row))
     return (f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
             f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '尚未评分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
+            + (f"公开资料（引用时说明来源）：\n{known}\n" if known else "") +
             f"JD：\n{(row['description'] or '')[:6000]}")
 
 
