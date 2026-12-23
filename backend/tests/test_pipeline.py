@@ -114,28 +114,31 @@ def test_failed_scores_are_reported_and_retried_next_time(setup):
     assert score_pending(conn, FakeLLM(model_output()), default_settings(), "glm-5.3-flash")["scored"] == 1
 
 
-def test_jobs_on_the_board_are_scored_again_when_the_prompt_changes(setup, monkeypatch):
-    """Only those: what is folded away keeps its score (and costs nothing) until it comes onto the board."""
+def test_when_the_prompt_changes_the_board_and_the_near_misses_are_scored_again(setup, monkeypatch):
+    """Scoring only the board's again took 4 of 10 jobs off it on 2026-12-23, and could never have added one."""
     from app import pipeline
 
     conn, company = setup
-    weak = {"direction": 60, "skills": 60, "seniority": 70, "companyWlb": 80, "constraints": 90}
-    store_postings(conn, company, [posting("1")])
-    score_pending(conn, FakeLLM(model_output(fitSummary="可以投，挺对口")), default_settings(), "m")
-    store_postings(conn, company, [posting("2", title="Data Engineer")])
-    score_pending(conn, FakeLLM(model_output(scores={"cn": weak, "en": weak})), default_settings(), "m")
-    assert job_row(conn, "1")["filter_reason"] is None and job_row(conn, "2")["filter_reason"] == "低于 80 分"
-    assert pipeline.pending_count(conn, default_settings(), 1) == 0
+    dims = lambda n: {k: {"direction": n, "skills": n, "seniority": n, "companyWlb": n, "constraints": n} for k in ("cn", "en")}  # noqa: E731
+    said = {"1": 90, "2": 70, "3": 40}  # on the board; just under 80; far from it
+    for ext, n in said.items():
+        store_postings(conn, company, [posting(ext, title=f"Researcher {ext}")])
+        score_pending(conn, FakeLLM(model_output(scores=dims(n), fitSummary="可以投，挺对口")), default_settings(), "m")
+    assert [job_row(conn, e)["filter_reason"] for e in said] == [None, "低于 80 分", "低于 80 分"]
+    pending = lambda s=default_settings(): pipeline.pending_count(conn, s, 1)  # noqa: E731
+    assert pending() == 0
     monkeypatch.setattr(pipeline, "RUBRIC_VERSION", "next")
-    assert pipeline.pending_count(conn, default_settings(), 1) == 1
-    llm = FakeLLM(model_output(fitSummary="建议投递：岗位方向与您的经历高度契合"))
-    assert score_pending(conn, llm, default_settings(), "m")["scored"] == 1 and len(llm.calls) == 1
-    said = conn.execute("SELECT fit_summary FROM insights WHERE job_id = ?", (job_row(conn, "1")["id"],)).fetchone()["fit_summary"]
-    assert said == "建议投递：岗位方向与您的经历高度契合"
-    assert pipeline.pending_count(conn, default_settings(), 1) == 0  # once
-    settings = {**default_settings(), "minScore": 60}
-    refresh_filters(conn, settings)
-    assert pipeline.pending_count(conn, settings, 1) == 1  # it came onto the board with an old one
+    assert pending() == 2
+    better = model_output(scores=dims(88), fitSummary="建议投递：岗位方向与您的经历高度契合")
+    llm = FakeLLM(better, better)
+    assert score_pending(conn, llm, default_settings(), "m")["scored"] == 2 and len(llm.calls) == 2
+    assert [job_row(conn, e)["filter_reason"] for e in said] == [None, None, "低于 80 分"]  # one more than before
+    words = [r["fit_summary"] for r in conn.execute("SELECT fit_summary FROM insights ORDER BY job_id")]
+    assert words == ["建议投递：岗位方向与您的经历高度契合"] * 2 + ["可以投，挺对口"]
+    assert pending() == 0  # once
+    lower = {**default_settings(), "minScore": 50}
+    refresh_filters(conn, lower)
+    assert pending(lower) == 1  # it is a near miss now
 
 
 def test_jobs_below_the_minimum_score_are_folded_away(setup):

@@ -7,8 +7,8 @@ import json
 from .llm import GLMClient, LLMFormatError
 from .prefs import DIM_KEYS, total_score, verdict_for
 
-# Raise it when the prompt changes what people read: jobs on a board with an older one are scored again at the next
-# scoring (pipeline.TO_SCORE). v2, 2026-12-23: the reasons are written in formal Chinese.
+# Raise it when the prompt changes what people read: jobs on a board, and near misses, with an older one are scored again
+# at the next scoring (pipeline.to_score). v2, 2026-12-23: the reasons are written in formal Chinese.
 RUBRIC_VERSION = "v2"
 LEVELS = ["初级", "中级", "高级", "专家", "不确定"]
 VISA_VALUES = ["yes", "no", "unknown"]
