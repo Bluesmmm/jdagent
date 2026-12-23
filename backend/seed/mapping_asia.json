@@ -108,5 +108,16 @@
     "company_size": "21-99人",
     "live_count": 23,
     "notes": "hud.ai (YC W25, RL-environment/AI-data platform, SF + Singapore). Ashby board 'hud' via public posting API. Live fetch: 31 postings, 23 in 新加坡 (rest San Francisco/remote-US). Identification certain."
+  },
+  {
+    "name": "小米（AI Lab）",
+    "short_name": "小米",
+    "careers_url": "https://xiaomi.jobs.f.mioffice.cn/index/",
+    "ats": "feishu",
+    "slug": "xiaomi.jobs.f.mioffice.cn",
+    "company_type": "大厂研究院",
+    "company_size": "1000人或以上",
+    "live_count": 1000,
+    "notes": "Xiaomi's own 飞书招聘 site (mioffice.cn is Xiaomi's); hr.xiaomi.com only leads there by script. Checked 2026-12-23: about 1000 openings, mostly 北京."
   }
 ]
