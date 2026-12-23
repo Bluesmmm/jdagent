@@ -357,6 +357,21 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at    TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS company_tastes (    -- per account: what the companies on its list have in common (taste.py)
+  user_id        INTEGER PRIMARY KEY,
+  traits         TEXT NOT NULL,               -- JSON: a few short phrases
+  groups         TEXT NOT NULL,               -- JSON [{name, members, alike}]: the kinds of companies on it
+  based_on       TEXT NOT NULL,               -- JSON: the names they were drawn from
+  next_group     INTEGER NOT NULL DEFAULT 0,  -- whose turn it is in the next batch
+  created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_batches (   -- each time new companies were looked for, for one account
+  id             INTEGER PRIMARY KEY,
+  user_id        INTEGER NOT NULL,
+  created_at     TEXT NOT NULL
+);
+
 -- Companies outside your list that discovery thinks you should look at (日报「推荐新公司」).
 CREATE TABLE IF NOT EXISTS company_suggestions (
   id            INTEGER PRIMARY KEY,
@@ -372,9 +387,12 @@ CREATE TABLE IF NOT EXISTS company_suggestions (
   ats           TEXT,
   ats_slug      TEXT,
   source        TEXT NOT NULL,               -- web_search / model
-  status        TEXT NOT NULL DEFAULT 'new', -- new / added / dismissed
+  status        TEXT NOT NULL DEFAULT 'new', -- new / added / dismissed / passed (left over at 换一批)
   created_at    TEXT NOT NULL,
-  decided_at    TEXT
+  decided_at     TEXT,
+  batch          INTEGER,                     -- company_batches.id: shown together
+  theme          TEXT,                        -- the kind of company the batch is about, and
+  alike          TEXT                         -- JSON: companies of that kind on the list
 );
 """
 
@@ -426,6 +444,9 @@ _LATER_COLUMNS = [
     ("company_suggestions", "user_id", "INTEGER"),  # whose 推荐新公司 it is
     ("jobs", "via", "TEXT"),            # X 博主推荐: the blogger's account (lower case); only its followers see the job
     ("conversations", "deleted_at", "TEXT"),  # deleted by its owner: what was said is gone, only the counts stay
+    ("company_suggestions", "batch", "INTEGER"),
+    ("company_suggestions", "theme", "TEXT"),
+    ("company_suggestions", "alike", "TEXT"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.

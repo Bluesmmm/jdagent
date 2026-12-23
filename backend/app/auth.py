@@ -170,7 +170,7 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
                      (user_id,))
         for table in ("insights", "user_jobs", "user_actions", "profiles", "user_files", "conversations", "preferences",
                       "resumes", "site_logins", "site_wishes", "feedback", "user_companies", "company_suggestions",
-                      "user_bloggers", "blogger_suggestions", "sessions"):
+                      "user_bloggers", "blogger_suggestions", "company_tastes", "company_batches", "sessions"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM agent_state WHERE site LIKE ?", (f"%@{user_id}",))  # its looks at those sites
         conn.execute("DELETE FROM runs WHERE kind LIKE ?", (f"agent:%@{user_id}",))

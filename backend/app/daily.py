@@ -74,9 +74,9 @@ PENDING_ENOUGH = 6  # nor while this many are still waiting for its answer
 
 
 def run_discover(conn, settings: Settings) -> dict:
-    """推荐新公司 for every account, from its own regions, directions and keywords; and X 博主 in its field while X is on
-    and it hasn't enough."""
-    from . import bloggers
+    """推荐新公司 for every account that hasn't enough batches waiting (taste.py); and X 博主 in its field while X is on and
+    it hasn't enough."""
+    from . import bloggers, taste
     from .llm import for_user
     from .userprefs import get_profile
 
@@ -86,7 +86,7 @@ def run_discover(conn, settings: Settings) -> dict:
         for uid in scoring_users(conn):
             llm = for_user(GLMClient(settings, conn), uid)
             report: dict = {}
-            if board.get("官网") is not False:
+            if board.get("官网") is not False and len(taste.waiting(conn, uid)) < taste.READY_BATCHES:
                 try:
                     report["companies"] = Discovery(conn, http, llm, settings.glm_api_key, settings.analysis_model,
                                                     settings.analysis_fallback_model).run(

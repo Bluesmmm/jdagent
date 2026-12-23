@@ -33,6 +33,7 @@ from . import feedback
 from . import following
 from . import logins
 from . import signin
+from . import taste
 from .agent import SITES, get_state, set_state, sources_overview
 from .agent_run import start_in_background, why_not_now
 from .x_source import start_x_in_background
@@ -1144,6 +1145,26 @@ def feishu_push(body: PushIn, request: Request, conn=Depends(get_conn)) -> dict:
             raise HTTPException(502, f"写入飞书失败：{exc}") from exc
     log_event(conn, request.state.user["id"], "feishu", f"{result.get('created', 0)} 个岗位")
     return result
+
+
+@app.get("/api/company-suggestions")
+def new_companies(request: Request, conn=Depends(get_conn)) -> dict:
+    return taste.overview(conn, request.state.user["id"])
+
+
+@app.post("/api/company-suggestions/next")
+def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
+    """换一批: the next batch when one is waiting; otherwise one is looked for, and the page keeps the old one until then."""
+    user = request.state.user
+    waiting = taste.waiting(conn, user["id"])
+    if len(waiting) > 1:
+        taste.put_aside(conn, user["id"], before=waiting[1])
+    elif taste.batches_today(conn, user["id"]) >= (
+            taste.ADMIN_DAILY_BATCHES if user["role"] == "admin" else taste.MEMBER_DAILY_BATCHES):
+        raise HTTPException(429, "今天找得够多了，明天再来")
+    else:
+        taste.start(load_settings(), user["id"])
+    return taste.overview(conn, user["id"])
 
 
 @app.post("/api/company-suggestions/{sid}/{decision}")

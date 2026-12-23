@@ -8,7 +8,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from . import bloggers, db, following
+from . import bloggers, db, following, taste
 from .agent import sources_overview
 from .normalize import ago, parse_time as _parse_time
 from .places import COUNTRIES, PLACES
@@ -134,15 +134,19 @@ def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: li
     return jobs
 
 
-def company_suggestions(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, limit: int = 8) -> list[dict]:
+def company_suggestions(conn: sqlite3.Connection, user_id: int, batch: int) -> list[dict]:
+    """What is still to decide on in one batch of 推荐新公司 (taste.py)."""
     from .collectors import _MODULES
+    from .discovery import VERIFY_ATS
 
     return [
         {"id": r["id"], "name": r["name"], "regions": json.loads(r["regions"]), "companyType": r["company_type"] or "",
+         # what was found on its board: fitting openings, none now, or a board that can't be read here
+         "state": "fits" if r["verified"] else "none" if r["ats"] in VERIFY_ATS else "unread",
          "why": r["why"] or "", "evidence": json.loads(r["evidence"]), "verified": bool(r["verified"]),
          "careersUrl": r["careers_url"] or "", "supported": (r["ats"] or "") in _MODULES}
-        for r in conn.execute("""SELECT * FROM company_suggestions WHERE status = 'new' AND user_id = ?
-                                 ORDER BY verified DESC, id DESC LIMIT ?""", (user_id, limit))
+        for r in conn.execute("""SELECT * FROM company_suggestions WHERE status = 'new' AND user_id = ? AND COALESCE(batch, 0) = ?
+                                 ORDER BY verified DESC, id""", (user_id, batch))
     ]
 
 
@@ -183,7 +187,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
         "DEMO_STATE": state,
         "DEMO_PROFILE": {**{k: v for k, v in get_profile(conn, uid).items() if k != "interview"},
                          "onboarded": onboarded(conn, user) if "username" in user else True},
-        "DEMO_COMPANY_SUGGESTIONS": company_suggestions(conn, uid),
+        "DEMO_NEW_COMPANIES": taste.overview(conn, uid),
         "DEMO_SOURCES": sources_overview(conn, settings, x_ready=x_ready, user_id=uid, admin=user.get("role") == "admin",
                                          keywords=get_profile(conn, uid)["keywords"]),
         "DEMO_SITE_WISHES": site_wishes(conn) if user.get("role") == "admin" else [],

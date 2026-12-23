@@ -1,0 +1,231 @@
+"""推荐新公司 from what the companies on someone's list have in common, a batch at a time (app/taste.py)."""
+import json
+import re
+import threading
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import db, following, taste
+from app.auth import create_user, delete_account
+from app.discovery import Discovery
+from app.prefs import default_settings
+from app.userprefs import save_resume, user_settings
+
+LIST = ["Anthropic", "Sakana AI", "Mistral AI", "Citadel", "Jane Street", "Canva"]
+TASTE = {"traits": ["有自己的模型或研究团队", "在东京或新加坡有团队", " "],
+         "groups": [{"name": "前沿模型公司", "members": ["Anthropic", "sakana ai", "Made Up"], "alike": "自己训练大模型"},
+                    {"name": "量化基金", "members": ["Citadel", "Jane Street", "Anthropic"], "alike": "用机器学习做交易"},
+                    {"name": "没有成员的一类", "members": ["Nobody"]}]}
+
+
+def jobs(*titles, where="Tokyo, Japan"):
+    return {"jobs": [{"id": t, "title": t, "location": where, "isListed": True, "jobUrl": f"https://jobs.ashbyhq.com/x/{t}",
+                      "descriptionPlain": "x"} for t in titles]}
+
+
+class Model:
+    """Answers with TASTE, then with the next prepared batch of names, and finds research jobs fitting; keeps what it
+    was asked. Companies in `namesakes` have someone else's board."""
+
+    def __init__(self, *batches, namesakes=()):
+        self.asked, self.batches, self.namesakes, self.user_id = [], list(batches), namesakes, None
+
+    def chat_json(self, *, purpose, model, messages, **kw):
+        self.asked.append((purpose, messages[-1]["content"]))
+        if purpose == "company-taste":
+            return TASTE
+        if purpose == "discover-titles":
+            companies = re.findall(r"^\[(\d+)\] (.+?)：.*\n((?:\d+\. .*\n?)+)", messages[-1]["content"], re.M)
+            return {"fit": {i: [int(line.split(".")[0]) for line in titles.splitlines() if "Research" in line] for i, _, titles in companies},
+                    "other": [int(i) for i, name, _ in companies if name in self.namesakes]}
+        names = self.batches.pop(0) if self.batches else []
+        return {"companies": [{"name": n, "regions": ["日本"], "company_type": "模型公司", "why": f"像 Sakana AI：{n}",
+                               "careers_url": f"https://jobs.ashbyhq.com/{n.lower()}"} for n in names]}
+
+    def prompts(self, purpose):
+        return [text for p, text in self.asked if p == purpose]
+
+
+def web(boards):
+    """Ashby boards by company, no search results, nothing else anywhere."""
+    def handle(request):
+        if request.url.host == "api.ashbyhq.com":
+            board = boards.get(request.url.path.rsplit("/", 1)[-1])
+            return httpx.Response(200, json=board) if board else httpx.Response(404, json={})
+        return httpx.Response(200 if "web_search" in str(request.url) else 404, json={"search_result": []})
+    return httpx.Client(transport=httpx.MockTransport(handle))
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_DB", str(tmp_path / "t.db"))
+    monkeypatch.setenv("GLM_API_KEY", "test-key")
+    conn = db.connect(tmp_path / "t.db")
+    owner = create_user(conn, "owner", "owner-password", admin=True)
+    member = create_user(conn, "member", "member-password")
+    for uid in (owner, member):
+        save_resume(conn, uid, "resume")
+        db.save_preferences(conn, {**default_settings(), "cities": {"日本": True}}, "test", uid)
+    conn.executemany("INSERT INTO companies (name, company_type, origin, ats, active, created_at) VALUES (?, '模型公司', 'list', 'unmapped', 1, 'x')",
+                     [(n,) for n in LIST])
+    conn.commit()
+    yield conn, owner, member
+    taste._looking.clear(), taste._notes.clear()
+    conn.close()
+
+
+def find(conn, uid, model, http):
+    return Discovery(conn, http, model, None, "glm-5.4", "glm-5.3-flash").run(user_settings(conn, uid), user_id=uid,
+                                                                             profile={"summary": "做后训练的研究员", "keywords": []})
+
+
+def test_each_batch_looks_for_one_kind_of_company_on_the_list_and_nothing_comes_twice(board):
+    conn, owner, _ = board
+    model = Model(["Alpha", "Ghost", "Dull"], ["Beta", "Alpha"], ["Gamma"])
+    http = web({"alpha": jobs("Research Engineer, Post-training"), "beta": jobs("ML Researcher"), "gamma": jobs("Research Scientist"),
+                "dull": jobs("Office Manager", "Sales Lead")})
+    first = find(conn, owner, model, http)
+    assert first["saved"] == ["Alpha", "Dull"] and first["theme"] == "前沿模型公司"  # nothing answers for Ghost; Dull comes
+    rows = {r["name"]: (r["verified"], len(json.loads(r["evidence"]))) for r in conn.execute("SELECT * FROM company_suggestions")}
+    assert rows == {"Alpha": (1, 1), "Dull": (0, 0)}  # last, and the page says it has nothing for them now
+    summed = model.prompts("company-taste")
+    assert len(summed) == 1 and all(n in summed[0] for n in LIST) and "做后训练的研究员" in summed[0]
+    assert taste.saved(conn, owner)["traits"] == ["有自己的模型或研究团队", "在东京或新加坡有团队"]
+    assert [g["members"] for g in taste.saved(conn, owner)["groups"]] == [["Anthropic", "Sakana AI"], ["Citadel", "Jane Street"]]
+
+    conn.execute("UPDATE company_suggestions SET status = 'dismissed', decided_at = 'x' WHERE name = 'Alpha'")
+    second = find(conn, owner, model, http)
+    assert second["saved"] == ["Beta"] and second["theme"] == "量化基金"
+    asked = model.prompts("discover-model")[1]
+    assert "「量化基金」（用机器学习做交易）" in asked and "例子：Citadel、Jane Street" in asked
+    assert "不感兴趣（少推荐这样的）：Alpha" in asked and "有自己的模型或研究团队" in asked
+    assert find(conn, owner, model, http)["theme"] == "前沿模型公司"  # and round again
+    assert len(model.prompts("company-taste")) == 1  # the list is read again only once it has changed
+    following.follow(conn, owner, ["New One", "New Two", "New Three"])
+    find(conn, owner, model, http)
+    assert "New Three" in model.prompts("company-taste")[1]
+
+
+def test_a_find_of_twelve_makes_two_batches_and_the_page_says_what_was_found(board):
+    conn, owner, _ = board
+    names = [f"Lab{i}" for i in range(14)]
+    boards = {n.lower(): jobs("Research Scientist") for n in names[:4]} | {n.lower(): jobs("Sales Lead") for n in names[4:14]}
+    out = find(conn, owner, Model(names), web(boards))
+    assert len(out["saved"]) == 12 and out["fitting"] == 4
+    first, second = taste.waiting(conn, owner)
+    page = taste.overview(conn, owner)
+    assert [c["name"] for c in page["items"]] == names[:6] and [c["state"] for c in page["items"]] == ["fits"] * 4 + ["none"] * 2
+    taste.put_aside(conn, owner, before=second)
+    page = taste.overview(conn, owner)
+    assert [c["name"] for c in page["items"]] == names[6:12] and page["theme"] == "前沿模型公司"
+    assert taste.batches_today(conn, owner) == 2
+
+
+def test_a_namesakes_board_is_not_taken_for_the_companys(board):
+    """Guessed by name, 月之暗面 (Moonshot AI) had the openings of a Moonshot that hires assembly technicians."""
+    conn, owner, _ = board
+
+    def handle(request):
+        host, path = request.url.host, request.url.path
+        if host == "api.ashbyhq.com" and path.endswith("/moonshotai"):
+            return httpx.Response(200, json=jobs("Research Assembly Technician"))
+        if host == "www.moonshot.example":
+            return httpx.Response(200, text='<a href="/join-us">加入我们</a>' if path == "/" else "<p>我们在招人</p>")
+        return httpx.Response(404, json={})
+
+    class Named(Model):
+        def chat_json(self, *, purpose, **kw):
+            out = super().chat_json(purpose=purpose, **kw)
+            for c in out.get("companies", []):
+                c.update(careers_url="", site="https://www.moonshot.example")
+            return out
+
+    find(conn, owner, Named(["Moonshot AI"], namesakes=("Moonshot AI",)), httpx.Client(transport=httpx.MockTransport(handle)))
+    [c] = taste.overview(conn, owner)["items"]
+    assert c["state"] == "unread" and c["evidence"] == [] and c["careersUrl"] == "https://www.moonshot.example/join-us"
+
+
+def test_when_one_kind_brings_nothing_the_batch_turns_to_the_next(board):
+    conn, owner, _ = board
+    out = find(conn, owner, Model([], ["Beta"]), web({"beta": jobs("Research Scientist")}))
+    assert out["saved"] == ["Beta"] and out["theme"] == "量化基金"
+
+
+def test_everyone_gets_batches_from_their_own_list(board):
+    conn, owner, member = board
+    model = Model(["Anthropic", "Beta"])
+    http = web({"anthropic": jobs("Research Scientist"), "beta": jobs("Research Scientist")})
+    assert [c["name"] for c in taste.listed(conn, member)] == [] and len(taste.listed(conn, owner)) == len(LIST)
+    out = find(conn, member, model, http)
+    assert not model.prompts("company-taste") and out["theme"] is None  # nothing on the list yet: by field and region
+    assert set(out["saved"]) == {"Anthropic", "Beta"}  # the owner's list isn't theirs
+    following.follow(conn, member, ["Hilton", "Marriott", "Hyatt"])
+    find(conn, member, model, http)
+    assert "Hilton、Marriott、Hyatt" in model.prompts("company-taste")[0] and "Anthropic" not in model.prompts("company-taste")[0]
+    assert delete_account(conn, member) and not conn.execute("SELECT 1 FROM company_tastes WHERE user_id = ?", (member,)).fetchone()
+
+
+def test_a_company_already_read_for_someone_else_is_checked_without_asking_its_site(board):
+    conn, owner, member = board
+    cid = conn.execute("INSERT INTO companies (name, origin, ats, ats_slug, active, created_at) VALUES ('Sony', 'followed', 'workday', 's|wd1|S', 1, 'x')").lastrowid
+    conn.execute("""INSERT INTO jobs (dedupe_key, company_id, source, external_id, title, city, country, apply_url, description, first_seen_at, last_seen_at, content_hash)
+                    VALUES ('k', ?, 'workday', '1', 'Research Scientist', '东京', '日本', 'https://sony.example/1', 'd', 'x', 'x', 'h')""", (cid,))
+    conn.commit()
+    assert find(conn, owner, Model(["Sony"]), web({}))["saved"] == ["Sony"]
+    row = conn.execute("SELECT * FROM company_suggestions").fetchone()
+    assert (row["ats"], row["verified"]) == ("workday", 1) and json.loads(row["evidence"]) == [{"title": "Research Scientist", "url": "https://sony.example/1"}]
+
+
+def test_the_page_goes_from_batch_to_batch(board, monkeypatch):
+    from app import api
+
+    conn, owner, _ = board
+    http = web({n: jobs("Research Scientist") for n in ("alpha", "beta", "gamma")})
+    model = Model(["Alpha", "Beta"], ["Gamma"])
+    find(conn, owner, model, http), find(conn, owner, model, http)
+    started = []
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or taste._looking.add(uid))
+    client = TestClient(api.app)
+    assert client.post("/api/auth/login", json={"username": "owner", "password": "owner-password"}).status_code == 200
+    page = client.get("/api/company-suggestions").json()
+    assert [c["name"] for c in page["items"]] == ["Alpha", "Beta"] and page["theme"] == "前沿模型公司" and page["alike"] == ["Anthropic", "Sakana AI"]
+    assert page["listed"] == len(LIST) and page["traits"][0] == "有自己的模型或研究团队" and page["looking"] is False
+    assert json.loads(client.get("/data.js").text.split("window.DEMO_NEW_COMPANIES = ", 1)[1].split(";\n", 1)[0]) == page
+
+    page = client.post("/api/company-suggestions/next").json()  # one is waiting: there at once
+    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["theme"] == "量化基金" and not started
+    assert dict(conn.execute("SELECT name, status FROM company_suggestions").fetchall()) == {"Alpha": "passed", "Beta": "passed", "Gamma": "new"}
+    page = client.post("/api/company-suggestions/next").json()  # none is: the old one stays while one is found
+    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["looking"] is True and started == [owner]
+    taste._looking.clear()
+    monkeypatch.setattr(taste, "ADMIN_DAILY_BATCHES", 2)
+    assert client.post("/api/company-suggestions/next").status_code == 429
+
+
+def test_a_batch_found_in_the_background_takes_the_old_ones_place(board, monkeypatch):
+    from app import llm, net
+    from app.config import load_settings
+
+    conn, owner, _ = board
+    sites = {n: jobs("Research Scientist") for n in ("alpha", "beta")}
+    model = Model(["Alpha"], ["Beta"])  # and nothing after that
+    find(conn, owner, model, web(sites))
+    go = threading.Event()
+    monkeypatch.setattr(net, "web_client", lambda settings: go.wait(10) and web(sites))
+    monkeypatch.setattr(llm, "for_user", lambda made, uid: model)
+
+    def look():
+        go.clear()
+        assert taste.start(load_settings(), owner)
+        assert not taste.start(load_settings(), owner)  # one at a time
+        assert [c["name"] for c in taste.overview(conn, owner)["items"]] and taste.overview(conn, owner)["looking"]
+        worker = next(t for t in threading.enumerate() if t.name == f"companies-{owner}")
+        go.set()
+        worker.join(10)
+        page = taste.overview(conn, owner)
+        return [c["name"] for c in page["items"]], page["note"], page["looking"]
+
+    assert look() == (["Beta"], "", False)
+    assert look() == (["Beta"], "这次没找到合适的，过会儿再试", False)  # what was there stays, and the page says why

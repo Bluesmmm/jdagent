@@ -21,7 +21,8 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "score": "打分", "score-retry": "打分",
     "extract": "读岗位", "extract-retry": "读岗位", "extract-probe": "读岗位", "agent-pick": "读岗位",
     "x-classify": "X 招聘帖",
-    "discover-search": "找新公司", "discover-model": "找新公司", "web_search": "找新公司",
+    "discover-search": "找新公司", "discover-model": "找新公司", "web_search": "找新公司", "company-taste": "找新公司",
+    "discover-titles": "找新公司", "careers-url": "找新公司",
     "ocr": "读简历", "redact": "读简历",
 }
 EVENT_LABELS = {
