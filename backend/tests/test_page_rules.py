@@ -70,13 +70,15 @@ def test_the_page_shows_every_job_the_server_kept(tmp_path, change):
     store_postings(conn, company, [
         posting("1", title="A visa-yes", loc="Singapore"), posting("2", title="B visa-no", loc="Singapore"),
         posting("3", title="C visa-unknown", loc="Tokyo, Japan"), posting("4", title="D visa-unknown", loc="Beijing"),
-        posting("5", title="E visa-yes", loc="Paris")])
+        posting("5", title="E visa-yes", loc="Paris"), posting("6", title="F visa-yes", loc="")])
     settings = user_settings(conn, uid)
     score_pending(conn, Model(), settings, "m", user_id=uid)
     kept = board_jobs(conn, uid)
     titles = {j["title"] for j in kept}
-    # The server: Paris isn't wanted; "no visa" goes only for someone who needs one. Not knowing never hides a job.
-    assert titles == {"A visa-yes", "C visa-unknown", "D visa-unknown"} | (set() if change.get("needVisa") else {"B visa-no"})
+    # The server: Paris isn't wanted; "no visa" goes only for someone who needs one. Not knowing never hides a job, nor
+    # does a posting that doesn't say where it is.
+    assert next(j["city"] for j in kept if j["title"] == "F visa-yes") == "地点未注明"
+    assert titles == {"A visa-yes", "C visa-unknown", "D visa-unknown", "F visa-yes"} | (set() if change.get("needVisa") else {"B visa-no"})
     assert shown_on_page(kept, settings) == titles
 
 

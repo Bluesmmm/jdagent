@@ -22,7 +22,7 @@ from .feishu_sync import feishu_from_settings, sync_companies
 from .following import resolve as resolve_following
 from .llm import GLMClient
 from .net import web_client
-from .pipeline import collect, prune_old_jobs, refresh_filters, score_pending, scoring_users
+from .pipeline import collect, place_again, prune_old_jobs, refresh_filters, score_pending, scoring_users
 from .userprefs import user_settings as _settings
 from .x_source import run_x
 
@@ -54,6 +54,7 @@ def run_web(conn, settings: Settings) -> dict:
                                settings.analysis_fallback_model)
             report["following"] = resolve_following(conn, finder)
         report["collect"] = collect(conn, http) if web_on else {"skipped": "公司官网已关闭"}
+    report["placed"] = place_again(conn)
     report["prune"] = prune_old_jobs(conn)
     report["score"] = score_everyone(conn, settings, GLMClient(settings, conn))
     return report

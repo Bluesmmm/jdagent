@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from . import bloggers, db, following, taste
 from .agent import sources_overview
 from .normalize import ago, parse_time as _parse_time
-from .places import COUNTRIES, PLACES
+from .places import COUNTRIES, PLACES, says_where
 from .prefs import DEFAULT_SETTINGS, pay_cny_year, salary_units
 from .userprefs import get_profile, get_sources, onboarded, set_sources, user_settings  # noqa: F401
 
@@ -50,7 +50,8 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
     source_type, source_detail = SOURCE_LABELS.get(row["source"], ("官网直采", row["source"].title()))
     posted_label, posted_hours = ago(row["posted_at"] or row["first_seen_at"])
     reasons = json.loads(row["reasons"] or "[]")
-    city = row["city"] or row["location_raw"] or "其他"
+    nowhere = not row["city"] and not says_where(row["location_raw"])  # a post on X may not say where the job is
+    city = row["city"] or (row["location_raw"] if not nowhere else "远程" if (row["location_raw"] or "").strip() else "地点未注明")
     short = row["short_name"] or row["company_name"]
     return {
         "id": f"job-{row['id']}",
@@ -63,7 +64,8 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
         "title": row["title"],
         "city": city,
         "country": row["country"] or "",
-        "remote": "可远程" if row["remote"] else f"{city}线下",
+        "nowhere": nowhere,
+        "remote": "可远程" if row["remote"] else city if nowhere else f"{city}线下",
         "visa": row["visa"] == "yes",
         "visaNo": row["visa"] == "no",  # says it won't sponsor one; neither of the two: the posting doesn't say
         "level": row["level"] or "不确定",

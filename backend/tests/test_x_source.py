@@ -67,7 +67,9 @@ def x_on():
 
 def test_queries_follow_your_directions_and_skip_reposts():
     qs = queries(default_settings())
-    assert len(qs) == 2 and all(q["label"].startswith("q:") for q in qs)
+    assert len(qs) == 3 and all(q["label"].startswith("q:") for q in qs)
+    # The third is for the places they want, with looser words: what is posted there is lost among everything else.
+    assert "Singapore" in qs[2]["query"] and '"Hong Kong"' in qs[2]["query"] and "Tokyo" in qs[2]["query"]
     assert '"post-training"' in qs[0]["query"] and "-is:retweet -is:reply" in qs[0]["query"]
     assert "后训练" in qs[1]["query"] and "招聘" in qs[1]["query"]
     assert all(len(q["query"]) <= 512 for q in qs)
@@ -97,6 +99,23 @@ def test_only_real_openings_from_inside_the_company_become_jobs(env):
     summary = run_x(conn, settings, x_on(), x_api(requests), FakeLLM({"posts": []}))
     assert {r.get("since_id") for r in requests} == {"1003", "999"}
     assert summary["fetched"] == 3 and summary["jobs"] == 0
+
+
+def test_a_post_is_put_where_someone_wants_to_work_and_kept_when_it_does_not_say(env):
+    from app.pipeline import place_again, refresh_filters
+    from app.userprefs import user_settings
+
+    conn, settings = env
+    db.save_preferences(conn, default_settings(), "test", 1)
+    verdicts = {"posts": [{**VERDICTS["posts"][0], "city": "London/Seoul/Paris"}, {"i": 2, "job": False}, {**VERDICTS["posts"][2], "city": ""}]}
+    run_x(conn, settings, x_on(), x_api([]), FakeLLM(verdicts))
+    rows = {r["title"]: (r["city"], r["country"]) for r in conn.execute("SELECT * FROM jobs")}
+    assert rows == {"Post-Training Research Engineer": ("首尔", "韩国"), "强化学习研究员": (None, None)}
+    prefs = {**user_settings(conn, 1), "sources": {**x_on()["sources"]}}
+    assert refresh_filters(conn, prefs, 1) == {"保留": 2}
+    # One stored before that is put right too.
+    conn.execute("UPDATE jobs SET city = '伦敦', country = '英国' WHERE city = '首尔'")
+    assert place_again(conn) == 1 and conn.execute("SELECT COUNT(*) FROM jobs WHERE city = '首尔'").fetchone()[0] == 1
 
 
 def test_nothing_runs_without_a_key_or_with_x_off(env, monkeypatch):

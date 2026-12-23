@@ -50,6 +50,12 @@ _ANY_JOB = set("engineer engineering developer manager member technical staff se
                "for in specialist officer associate assistant executive intern director team".split())
 
 
+def telling_words(phrases: list[str]) -> list[str]:
+    """The words in phrases like job titles that say what the job is about, lower case, each once."""
+    pieces = [x for w in phrases for x in re.split(r"[\s/、,，]+", w.lower()) if len(x) >= 2]
+    return list(dict.fromkeys(x for x in pieces if x not in _ANY_JOB))
+
+
 def relevant_title(words: list[str]) -> re.Pattern:
     """Titles that may fit an account: any of its directions or keywords, by the words that say what the job is about
     (a phrase without any, like Member of Technical Staff, as a whole); the AI field's English titles too when its

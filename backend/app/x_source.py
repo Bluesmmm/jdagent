@@ -19,13 +19,16 @@ import httpx
 from .agent import words_cn, words_en
 from .collectors import Posting
 from .config import Settings
-from .db import now_iso
+from .db import everyone_regions, now_iso
 from .importer import find_company
 from .llm import GLMClient, LLMError, LLMFormatError
+from .normalize import regions_wanted
 from .pipeline import finish_run, start_run, store_postings
+from .places import PLACES, place
 
 SEARCH_URL = "https://api.x.com/2/tweets/search/recent"
 MAX_PER_QUERY = 100
+MAX_QUERY = 512  # characters
 BATCH = 12
 HIRING_EN = ('("we\'re hiring" OR "we are hiring" OR "is hiring" OR "join our team" OR "join us" OR "open roles" '
              'OR "open role" OR "now hiring" OR "come work with")')
@@ -45,12 +48,34 @@ class XError(Exception):
 def queries(settings: dict, keywords=()) -> list[dict]:
     """One account's English and Chinese searches: hiring words plus its strongest directions and its own keywords; no
     reposts or replies. A query is labelled by its words, so the same search for two people is one search."""
-    out = []
-    for words, hiring in ((words_en(settings, keywords), HIRING_EN), (words_cn(settings, keywords), HIRING_CN)):
-        if words:
-            query = f"{hiring} ({' OR '.join(words)}) -is:retweet -is:reply"
-            out.append({"label": "q:" + hashlib.sha1(query.encode()).hexdigest()[:12], "query": query})
-    return out
+    found = [f"{hiring} ({' OR '.join(words)}) -is:retweet -is:reply"
+             for words, hiring in ((words_en(settings, keywords), HIRING_EN), (words_cn(settings, keywords), HIRING_CN)) if words]
+    found += filter(None, [where_they_want(settings, keywords)])
+    return [{"label": "q:" + hashlib.sha1(q.encode()).hexdigest()[:12], "query": q} for q in found]
+
+
+def where_they_want(settings: dict, keywords=()) -> str | None:
+    """A third search, for the places the account wants. Most hiring posts are from the US, and of the 29 openings the
+    other two found by 2026-12-23 none was in a wanted place. With the place named, looser words will do: the ones that
+    say what the job is about ("LLM Algorithm Engineer" → LLM, algorithm)."""
+    from .discovery import telling_words
+
+    words = telling_words([w.strip('"') for w in words_en(settings, keywords)] + [k for k in keywords if k.isascii()])[:8]
+    names: list[str] = []
+    for label in (k for k, on in (settings.get("cities") or {}).items() if on and place(k)):
+        p = place(label)
+        cities = [c for c in PLACES.values() if p.is_country and c.country == p.label and not c.is_country][:2]
+        names += [re.sub(r" SAR$", "", c.en) for c in (p, *cities)]
+    if not words or not names:
+        return None
+    quoted = lambda items: " OR ".join(f'"{x}"' if re.search(r"[^\w]", x) else x for x in items)  # noqa: E731
+    names = list(dict.fromkeys(names))
+    while names:  # as many places as X's query length allows
+        query = f"{HIRING_EN} ({quoted(words)}) ({quoted(names)}) -is:retweet -is:reply"
+        if len(query) <= MAX_QUERY:
+            return query
+        names.pop()
+    return None
 
 
 def everyones_queries(conn: sqlite3.Connection) -> list[dict]:
@@ -164,6 +189,11 @@ def run_x(conn: sqlite3.Connection, settings: Settings, prefs: dict, http: httpx
     if prefs["sources"].get("X 直招") is not True:
         return {"skipped": "X 直招没有打开"}
     run_id = start_run(conn, "x")
+    with regions_wanted(everyone_regions(conn)):  # a post naming several cities is put where someone wants to work
+        return _run_x(conn, settings, http, llm, run_id)
+
+
+def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm: GLMClient, run_id: int) -> dict:
     summary = {"fetched": 0, "jobs": 0, "new": 0, "existing": 0}
     try:
         posts: dict[str, dict] = {}

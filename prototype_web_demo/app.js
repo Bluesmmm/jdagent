@@ -330,7 +330,7 @@
   function prefVisibleWith(j, s) {
     if (j.sourceType === "手动添加") return true;
     const regions = s.cities || {};
-    if (Object.keys(regions).length && regionMatch(regions, j.city, j.country || countryOf(j.city)) !== true) return false;
+    if (Object.keys(regions).length && !j.nowhere && regionMatch(regions, j.city, j.country || countryOf(j.city)) !== true) return false;
     if (s.smallTeams === "hide" && j.companySize === "0-20人") return false;
     // Not knowing never hides a job: a posting that doesn't mention visas, a company whose WLB isn't looked up yet.
     // The server folds the same way (prefs.py); backend/tests/test_page_rules.py keeps the two in step.

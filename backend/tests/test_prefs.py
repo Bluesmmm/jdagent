@@ -24,7 +24,7 @@ def test_pre_filter_keeps_target_city_jobs():
 
 def test_pre_filter_folds_other_cities_and_switched_off_cities():
     s = default_settings()
-    assert pre_filter(job(city=None), COMPANY, s) == "不在目标城市"
+    assert pre_filter(job(city=None, location_raw="Boise"), COMPANY, s) == "不在目标城市"
     s["cities"]["新加坡"] = False
     assert pre_filter(job(), COMPANY, s) == "不看新加坡"
 

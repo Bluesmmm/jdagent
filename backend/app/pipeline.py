@@ -406,6 +406,24 @@ def visible_under(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER
     return visible
 
 
+def place_again(conn: sqlite3.Connection) -> int:
+    """Open jobs named in several places ("London/Seoul/Paris") are put where people want them now: what they want
+    changes, and jobs from X and the login sites were put at the first one until 2026-12-23."""
+    from .db import everyone_regions
+
+    wanted, moved = everyone_regions(conn), 0
+    for r in conn.execute("""SELECT id, city, country, location_raw FROM jobs WHERE status = 'open' AND source != 'manual'
+                             AND location_raw IS NOT NULL AND location_raw != ''""").fetchall():
+        if r["city"] in wanted or r["country"] in wanted:
+            continue
+        city, country = locate(r["location_raw"], wanted)
+        if (city in wanted or country in wanted) and (city, country) != (r["city"], r["country"]):
+            conn.execute("UPDATE jobs SET city = ?, country = ? WHERE id = ?", (city, country, r["id"]))
+            moved += 1
+    conn.commit()
+    return moved
+
+
 # ---------- score ----------
 NEAR_MISS = 10  # points under the floor
 

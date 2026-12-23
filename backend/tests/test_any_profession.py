@@ -41,7 +41,9 @@ def test_regions_are_cities_or_whole_countries():
     assert pre_filter(job("北京", "中国"), COMPANY, s) == "不在目标城市"  # 上海 is wanted, not all of 中国
     assert pre_filter(job("东京", "日本"), COMPANY, s) is None  # 日本 is wanted as a whole …
     assert pre_filter(job("大阪", "日本"), COMPANY, s) == "不看大阪"  # … except 大阪
-    assert pre_filter(job(None, None), COMPANY, s) == "不在目标城市"
+    assert pre_filter(job(None, None, location_raw="Fajara, The Gambia"), COMPANY, s) == "不在目标城市"
+    for unsaid in (None, "", "Remote", "Remote / Worldwide", "远程办公"):  # not knowing where never hides a job
+        assert pre_filter(job(None, None, location_raw=unsaid), COMPANY, s) is None
     anywhere = chef_settings(cities={})
     assert pre_filter(job(None, None), COMPANY, anywhere) is None  # no regions at all: anywhere
 
