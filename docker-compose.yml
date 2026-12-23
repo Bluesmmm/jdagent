@@ -25,6 +25,8 @@ services:
       # 脉脉 go out through the forward proxy on the Hong Kong relay, which only lets this server in
       # (deploy/hk-relay/setup-proxy.sh, docs/hong-kong-relay.md). Other sites go straight out from here.
       SITE_PROXY_MAIMAI: http://192.0.2.20:8888
+      # Careers sites that can't be reached from here, like 腾讯's, are read through the same proxy (app/net.py).
+      HK_PROXY: http://192.0.2.20:8888
     depends_on:
       - browser
     restart: unless-stopped

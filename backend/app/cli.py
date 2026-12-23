@@ -6,20 +6,15 @@ import json
 import sys
 from pathlib import Path
 
-import httpx
-
 from . import db
 from .config import BACKEND_DIR, load_settings
 from .llm import GLMClient
+from .net import web_client
 from .pipeline import MAX_AGE_DAYS, add_manual, collect, prune_old_jobs, refresh_filters, score_pending, upsert_company
 from .prefs import default_settings, effective_settings  # noqa: F401
 from .userprefs import user_settings
 
 SEED_DIR = BACKEND_DIR / "seed"
-
-
-def _http(timeout: float) -> httpx.Client:
-    return httpx.Client(timeout=timeout, follow_redirects=True, headers={"User-Agent": "job-board-collector/0.1"})
 
 
 def cmd_init(conn, args, settings) -> None:
@@ -41,7 +36,7 @@ def cmd_init(conn, args, settings) -> None:
 
 
 def cmd_collect(conn, args, settings) -> None:
-    with _http(settings.http_timeout) as http:
+    with web_client(settings) as http:
         summary = collect(conn, http, only=args.company)
     for name, counts in summary.items():
         print(f"{name:<14} {counts}")
@@ -110,7 +105,7 @@ def _feishu(settings, http):
 def cmd_sync_companies(conn, args, settings) -> None:
     from .feishu_sync import sync_companies
 
-    with _http(settings.http_timeout) as http:
+    with web_client(settings) as http:
         print(json.dumps(sync_companies(conn, *_feishu(settings, http)), ensure_ascii=False, indent=2))
 
 
@@ -118,7 +113,7 @@ def cmd_add_companies(conn, args, settings) -> None:
     from .feishu_sync import add_companies
 
     names = [n.strip() for n in args.names.split(",") if n.strip()]
-    with _http(settings.http_timeout) as http:
+    with web_client(settings) as http:
         base, table = _feishu(settings, http)
         print(f"added {add_companies(base, table, names, industry=args.industry, size=args.size)} row(s) to Feishu")
 
