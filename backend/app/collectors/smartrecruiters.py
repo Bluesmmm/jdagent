@@ -11,7 +11,7 @@ import time
 import httpx
 
 from ..normalize import html_to_text, normalize_city, wanted_countries
-from . import Posting
+from . import Posting, only_listing
 
 LIST_API = "https://api.smartrecruiters.com/v1/companies/{slug}/postings"
 DETAIL_API = "https://api.smartrecruiters.com/v1/companies/{slug}/postings/{id}"
@@ -91,6 +91,9 @@ def fetch(http: httpx.Client, slug: str) -> list[Posting]:
                 break
             for stub in parse(resp.json()):
                 if not normalize_city(stub.location_raw):
+                    continue
+                if only_listing():
+                    postings.append(stub)
                     continue
                 detail = http.get(DETAIL_API.format(slug=slug, id=stub.external_id))
                 detail.raise_for_status()

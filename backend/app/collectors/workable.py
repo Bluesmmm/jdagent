@@ -12,7 +12,7 @@ import time
 import httpx
 
 from ..normalize import html_to_text, normalize_city
-from . import Posting
+from . import Posting, only_listing
 
 LIST_API = "https://apply.workable.com/api/v1/widget/accounts/{slug}"
 DETAIL_API = "https://apply.workable.com/api/v2/accounts/{slug}/jobs/{shortcode}"
@@ -101,6 +101,9 @@ def fetch(http: httpx.Client, slug: str) -> list[Posting]:
     postings = []
     for stub in parse(resp.json()):
         if not normalize_city(stub.location_raw):
+            continue
+        if only_listing():
+            postings.append(stub)
             continue
         detail = http.get(DETAIL_API.format(slug=slug, shortcode=stub.external_id))
         detail.raise_for_status()

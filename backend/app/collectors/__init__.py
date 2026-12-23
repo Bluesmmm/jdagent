@@ -85,8 +85,25 @@ def known_postings(ids):
         _known.reset(token)
 
 
+# Set while someone only wants to see what a company hires for (推荐新公司): jobs are listed, none is opened.
+_listing: ContextVar[bool] = ContextVar("listing_only", default=False)
+
+
+@contextmanager
+def listing_only():
+    token = _listing.set(True)
+    try:
+        yield
+    finally:
+        _listing.reset(token)
+
+
+def only_listing() -> bool:
+    return _listing.get()
+
+
 def is_known(external_id: str) -> bool:
-    return external_id in _known.get()
+    return only_listing() or external_id in _known.get()
 
 
 MAX_AGE_DAYS = 21  # the board keeps jobs three weeks (pipeline.MAX_AGE_DAYS); older ones aren't worth a request

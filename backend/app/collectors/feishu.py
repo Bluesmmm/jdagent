@@ -7,8 +7,11 @@ JSON endpoints:
 - GET  /api/v1/config/job/filters/1      -> filter options (city codes, recruit types)
 - POST /api/v1/search/job/posts          -> job list with full descriptions
 
+The search answers browsers only (405 for anything else, seen 2026-12), so requests carry a browser's User-Agent.
+
 fetch() slug: the full portal host, e.g. "cq6qe6bvfr6.jobs.feishu.cn" from
-https://cq6qe6bvfr6.jobs.feishu.cn/ or "jobs.bytedance.com".
+https://cq6qe6bvfr6.jobs.feishu.cn/ or "jobs.bytedance.com", or a company's own domain for the same portal
+("jobs.kunlun.com"; sniff.py recognises those).
 """
 from __future__ import annotations
 
@@ -18,11 +21,14 @@ from datetime import datetime, timezone
 import httpx
 
 from ..normalize import normalize_city
-from . import Posting
+from . import Posting, only_listing
 
 PAGE_SIZE = 100
 MAX_PAGES = 100
+LISTING_PAGES = 10  # a first look at a company (listing_only): ByteDance has thousands of openings in one city
 SLEEP = 0.3
+HEADERS = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) "
+                         "Chrome/131.0.0.0 Safari/537.36"}
 
 _SOCIAL_NAMES = {"社招", "experienced"}
 
@@ -100,7 +106,7 @@ def social_recruit_ids(payload: dict) -> list[str]:
 def fetch(http: httpx.Client, slug: str) -> list[Posting]:
     base = f"https://{slug}"
 
-    resp = http.get(base + "/api/v1/config/job/filters/1")
+    resp = http.get(base + "/api/v1/config/job/filters/1", headers=HEADERS)
     resp.raise_for_status()
     filters = resp.json()
     codes = city_codes(filters)
@@ -109,7 +115,7 @@ def fetch(http: httpx.Client, slug: str) -> list[Posting]:
     recruit_ids = social_recruit_ids(filters)
 
     postings: list[Posting] = []
-    for page in range(MAX_PAGES):
+    for page in range(LISTING_PAGES if only_listing() else MAX_PAGES):
         body: dict = {
             "limit": PAGE_SIZE,
             "offset": page * PAGE_SIZE,
@@ -118,7 +124,7 @@ def fetch(http: httpx.Client, slug: str) -> list[Posting]:
         }
         if recruit_ids:
             body["recruitment_id_list"] = recruit_ids
-        resp = http.post(base + "/api/v1/search/job/posts", json=body)
+        resp = http.post(base + "/api/v1/search/job/posts", json=body, headers=HEADERS)
         resp.raise_for_status()
         payload = resp.json()
         jobs = payload.get("data", {}).get("job_post_list") or []

@@ -23,7 +23,7 @@ import httpx
 
 from ..normalize import html_to_text, normalize_city, wanted_countries
 from ..places import mentions
-from . import Posting
+from . import Posting, only_listing
 
 PAGE_SIZE = 20  # the cxs API clamps to 20 no matter what limit is sent
 MAX_PAGES = 25  # 500 rows; target-city facets usually stay far below this
@@ -171,6 +171,8 @@ def fetch(http: httpx.Client, slug: str) -> list[Posting]:
         offset += len(jobs)
         time.sleep(LIST_SLEEP)
     named = [s for s in stubs if normalize_city(s.location_raw)]
+    if only_listing():
+        return named
     other = [s for s in stubs if not normalize_city(s.location_raw)]  # "3 Locations" rows
     postings: list[Posting] = []
     for stub in (named + other)[:MAX_DETAILS]:
