@@ -433,7 +433,10 @@ CREATE TABLE IF NOT EXISTS company_suggestions (
   decided_at     TEXT,
   batch          INTEGER,                     -- company_batches.id: shown together
   theme          TEXT,                        -- the kind of company the batch is about, and
-  alike          TEXT                         -- JSON: companies of that kind on the list
+  alike          TEXT,                        -- JSON: companies of that kind on the list
+  logo           BLOB,                        -- its icon, from its own site
+  logo_type      TEXT,                        -- image/png or image/svg+xml
+  logo_at        TEXT                         -- when it was looked for
 );
 """
 
@@ -493,6 +496,9 @@ _LATER_COLUMNS = [
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),
+    ("company_suggestions", "logo", "BLOB"),
+    ("company_suggestions", "logo_type", "TEXT"),
+    ("company_suggestions", "logo_at", "TEXT"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.

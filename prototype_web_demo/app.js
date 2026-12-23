@@ -983,8 +983,6 @@
   }
 
   // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
-  // Some companies' hiring pages can't be found from outside; the link then opens their home page, and says so.
-  const CAREERS_PAGE = /career|job|recruit|hire|hiring|talent|join|employ|vacanc|saiyo|zhaopin|招聘|加入|採用/i;
   function renderCompanySuggestions() {
     if (!API) return "";
     const list = state.companySuggestions, p = state.companyPick;
@@ -992,37 +990,43 @@
       ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
       : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "获取推荐"}</button>`;
     const hint = p.looking ? (list.length ? "" : "预计需要两至三分钟，您可先浏览其他内容") : p.note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
+    const basis = [
+      (p.traits || []).length && ["推荐依据", `您名单中 ${p.listed} 家公司的共同特征：${esc(p.traits.join("、"))}`],
+      list.length && p.theme && ["本批方向", `<b>${esc(p.theme)}</b>${p.alike.length ? `，参考 ${esc(p.alike.join("、"))}` : ""}`]
+    ].filter(Boolean);
     return `
       <section class="rp-sec">
-        <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? ` · ${list.length}` : ""}</h2>${next}</div>
-        ${(p.traits || []).length ? `
-          <div class="pick-taste">
-            <b>您名单中 ${p.listed} 家公司的共同特征</b>
-            <div class="tags">${p.traits.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>
-          </div>` : ""}
-        ${list.length && p.theme ? `<p class="pick-theme">本批推荐：<b>${esc(p.theme)}</b>${p.alike.length ? `，参考 ${esc(p.alike.join("、"))}` : ""}</p>` : ""}
-        ${hint ? `<p class="pick-theme">${esc(hint)}</p>` : ""}
-        ${p.looking && !list.length ? `<div class="rp-cos" aria-hidden="true">${[0, 1, 2].map(k => `<div class="rp-co is-coming" style="--k:${k}"><i></i><i></i><i></i></div>`).join("")}</div>` : ""}
-        <div class="rp-cos">
-          ${list.map(c => `
-            <article class="rp-co">
-              <div class="rp-co-head">
-                <b>${esc(c.name)}</b>
-                ${c.regions.map(r => `<span class="chip">${esc(r)}</span>`).join("")}
-                ${c.companyType ? `<span class="rp-co-type">${esc(c.companyType)}</span>` : ""}
-                <span class="rp-co-badge ${c.state === "fits" ? "is-ok" : ""}">${c.state === "fits" ? `${icon("check", 12, "", 2.8)}${c.evidence.length}${c.evidence.length >= 5 ? "+" : ""} 个匹配岗位` : c.state === "none" ? "暂无匹配岗位" : "请前往官网查看"}</span>
-              </div>
-              ${c.why ? `<p class="rp-co-why">${esc(c.why)}</p>` : ""}
-              ${c.evidence.length ? `<ul class="rp-co-ev">${c.evidence.slice(0, 3).map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title)}${icon("arrowUpRight", 12, "", 2.4)}</a></li>`).join("")}</ul>` : ""}
-              <div class="rp-links">
-                <button class="pill pill-dark pill-sm" data-action="accept-company" data-id="${c.id}">${icon("plus", 14, "", 2.4)}关注</button>
-                <button class="pill pill-ghost pill-sm" data-action="dismiss-company" data-id="${c.id}">不感兴趣</button>
-                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">${CAREERS_PAGE.test(c.careersUrl) ? "招聘页面" : "公司官网"}${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
-              </div>
-            </article>`).join("")}
+        <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
+        ${basis.length ? `<dl class="pick-basis">${basis.map(([dt, dd]) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`).join("")}</dl>` : ""}
+        ${hint ? `<p class="pick-hint">${esc(hint)}</p>` : ""}
+        <div class="co-grid">
+          ${p.looking && !list.length ? [0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("") : list.map(renderCompanyCard).join("")}
         </div>
         ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-companies" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
       </section>`;
+  }
+
+  // Some companies' hiring pages can't be found from outside; the link then opens their home page, and says so.
+  const CAREERS_PAGE = /career|job|recruit|hire|hiring|talent|join|employ|vacanc|saiyo|zhaopin|招聘|加入|採用/i;
+  function renderCompanyCard(c) {
+    const n = c.evidence.length, fits = c.state === "fits";
+    return `
+      <article class="co-card">
+        <div class="co-top">
+          ${companyMark(c.name, c.logo)}
+          <div class="co-id"><b>${esc(c.name)}</b><span>${esc([c.regions.join("、"), c.companyType].filter(Boolean).join(" · "))}</span></div>
+        </div>
+        ${c.why ? `<p class="co-why">${esc(c.why)}</p>` : ""}
+        <div class="co-open">
+          <span class="${fits ? "is-ok" : ""}">${fits ? `${n >= 5 ? "5 个以上" : `${n} 个`}匹配岗位` : c.state === "none" ? "暂无匹配岗位" : "在招岗位请前往官网查看"}</span>
+          ${c.evidence.slice(0, 3).map(e => `<a href="${esc(e.url)}" target="_blank" rel="noreferrer"><span>${esc(e.title)}</span>${icon("arrowUpRight", 13, "", 2.2)}</a>`).join("")}
+        </div>
+        <div class="co-foot">
+          <button class="pill pill-dark pill-sm" data-action="accept-company" data-id="${c.id}">${icon("plus", 14, "", 2.4)}关注</button>
+          <button class="pill pill-ghost pill-sm" data-action="dismiss-company" data-id="${c.id}">不感兴趣</button>
+          ${c.careersUrl ? `<a class="co-site" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">${CAREERS_PAGE.test(c.careersUrl) ? "招聘页面" : "公司官网"}${icon("arrowUpRight", 13, "", 2.2)}</a>` : ""}
+        </div>
+      </article>`;
   }
 
   function setNewCompanies(out) {

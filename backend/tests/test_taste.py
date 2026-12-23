@@ -123,6 +123,57 @@ def test_a_find_of_twelve_makes_two_batches_and_the_page_says_what_was_found(boa
     assert taste.batches_today(conn, owner) == 2
 
 
+def test_each_new_company_brings_its_own_icon(board):
+    """From the site that calls itself by the company's name: never from a namesake's, nor from the hiring system's."""
+    from app import api
+    from app.discovery import draw_waiting
+    from tests.test_company_site import picture
+
+    conn, owner, _ = board
+    sites = {"远山智能 Alpha": "https://alpha.example", "Beta": "https://careers.beta.example/jobs", "Gamma": "https://taken.example", "Delta": None}
+    icon, seen = picture(96), []
+    pages = {"www.alpha.example": "", "alpha.example": "<title>远山智能 - 首页</title>", "www.beta.example": "<title>Beta | Home</title>",
+             "taken.example": "<title>Someone Else</title>", "jobs.ashbyhq.com": "<title>Delta Jobs</title>", "www.ashbyhq.com": "<title>Ashby</title>"}
+
+    class Knows(Model):
+        def chat_json(self, *, purpose, **kw):
+            out = super().chat_json(purpose=purpose, **kw)
+            for c in out.get("companies") or []:
+                c.update({"site": sites[c["name"]]} if sites[c["name"]] else {}, careers_url=f"https://jobs.ashbyhq.com/{c['name'][-5:].strip().lower()}")
+            return out
+
+    def handle(request):
+        host, path = request.url.host, request.url.path
+        seen.append(host)
+        if host == "api.ashbyhq.com":
+            return httpx.Response(200, json=jobs("Research Scientist"))
+        if pages.get(host) and path.endswith("icon.png"):
+            return httpx.Response(200, content=icon, headers={"content-type": "image/png"})
+        if pages.get(host):
+            return httpx.Response(200, text=f'<link rel="apple-touch-icon" href="/icon.png">{pages[host]}')
+        return httpx.Response(404, json={})
+
+    http = httpx.Client(transport=httpx.MockTransport(handle))
+    find(conn, owner, Knows(list(sites)), http)
+    items = {c["name"]: c for c in taste.overview(conn, owner)["items"]}
+    assert {n: bool(c["logo"]) for n, c in items.items()} == {"远山智能 Alpha": True, "Beta": True, "Gamma": False, "Delta": False}
+
+    client, other = TestClient(api.app), TestClient(api.app)
+    assert client.post("/api/auth/login", json={"username": "owner", "password": "owner-password"}).status_code == 200
+    assert other.post("/api/auth/login", json={"username": "member", "password": "member-password"}).status_code == 200
+    drawn = client.get(items["Beta"]["logo"])
+    assert drawn.status_code == 200 and drawn.content.startswith(b"\x89PNG") and "sandbox" in drawn.headers["content-security-policy"]
+    assert other.get(items["Beta"]["logo"]).status_code == 404  # what is recommended to someone is theirs to know
+    assert client.get(f"/api/company-suggestions/{items['Gamma']['id']}/logo").status_code == 404
+
+    # The ones from before there were icons get theirs as the site starts, and are asked for once.
+    conn.execute("UPDATE company_suggestions SET logo = NULL, logo_type = NULL, logo_at = NULL")
+    conn.execute("UPDATE company_suggestions SET careers_url = 'https://careers.beta.example/jobs' WHERE name = 'Beta'")
+    assert draw_waiting(conn, http) == 1 and seen
+    seen.clear()
+    assert draw_waiting(conn, http) == 1 and not seen
+
+
 def test_a_namesakes_board_is_not_taken_for_the_companys(board):
     """Guessed by name, 月之暗面 (Moonshot AI) had the openings of a Moonshot that hires assembly technicians."""
     conn, owner, _ = board

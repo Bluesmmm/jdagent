@@ -147,8 +147,11 @@ def company_suggestions(conn: sqlite3.Connection, user_id: int, batch: int) -> l
          # what was found on its board: fitting openings, none now, or a board that can't be read here
          "state": "fits" if r["verified"] else "none" if r["ats"] in VERIFY_ATS else "unread",
          "why": r["why"] or "", "evidence": json.loads(r["evidence"]), "verified": bool(r["verified"]),
+         "logo": f"/api/company-suggestions/{r['id']}/logo?v={re.sub(r'\D', '', r['logo_at'])}" if r["drawn"] else None,
          "careersUrl": r["careers_url"] or "", "supported": (r["ats"] or "") in _MODULES}
-        for r in conn.execute("""SELECT * FROM company_suggestions WHERE status = 'new' AND user_id = ? AND COALESCE(batch, 0) = ?
+        for r in conn.execute("""SELECT id, name, regions, company_type, why, evidence, verified, careers_url, ats, logo_at,
+                                        logo IS NOT NULL AS drawn
+                                 FROM company_suggestions WHERE status = 'new' AND user_id = ? AND COALESCE(batch, 0) = ?
                                  ORDER BY verified DESC, id""", (user_id, batch))
     ]
 

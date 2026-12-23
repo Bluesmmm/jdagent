@@ -31,7 +31,7 @@ import httpx
 
 from . import research_prompts as ask
 from .collectors import detect_ats
-from .company_site import (SOCIAL, Page, articles, as_png, describe, domain_of, favicon, fetch, github_icon, home, icon, is_news,
+from .company_site import (SOCIAL, Page, Picture, articles, as_png, describe, domain_of, favicon, fetch, github_icon, home, icon, is_news,
                            names_itself, news_links, readable, text_of, turns_away, updates)
 from .db import now_iso
 from .discovery import name_key
@@ -606,14 +606,41 @@ def _page_rows(pages: list[dict], mark: str, limit: int) -> str:
                        f"{p['snippet'][:limit]}" for n, p in enumerate(pages, 1))
 
 
+def _front(url: str | None) -> str | None:
+    """The home page of the site an address is on."""
+    host = urlparse(url or "").hostname or ""
+    return f"https://{'www.' if host.count('.') > 1 or host.startswith('www.') else ''}{domain_of(url)}" if host else None
+
+
 def _own_site(url: str | None) -> str | None:
     """The home page of the site an address is on, when that is a company's own rather than a hiring system's."""
     from .following import is_job_board
 
-    host = urlparse(url or "").hostname or ""
-    if not host or detect_ats(url)[0] != "generic" or domain_of(url) in SOCIAL or is_job_board(url):
-        return None
-    return f"https://{'www.' if host.count('.') > 1 or host.startswith('www.') else ''}{domain_of(url)}"
+    return None if detect_ats(url)[0] != "generic" or domain_of(url or "") in SOCIAL or is_job_board(url) else _front(url)
+
+
+def icon_of(http: httpx.Client, name: str, *urls: str | None) -> Picture | None:
+    """The icon of a company that isn't read yet (推荐新公司), from its own site: one that calls itself by the company's
+    name. Someone else's icon is worse than none."""
+    from .following import is_job_board
+
+    names = names_of(name, *re.findall(r"[一-鿿]{2,}|[A-Za-z0-9][\w.&' -]+", name))
+    sites: dict[str, list[str]] = {}
+    for url in filter(None, urls):
+        if (front := _front(url)) and domain_of(url) not in SOCIAL and not is_job_board(url):
+            # Its page on a hiring system bears its name too, and says nothing about whose site that is.
+            sites.setdefault(front, []).extend([url] if detect_ats(url)[0] == "generic" else [])
+    for front, others in sites.items():
+        pages = [p for p in (home(http, u) for u in dict.fromkeys([front, *others])) if p]
+        labels = {part for p in pages for part in (urlparse(p.url).hostname or "").split(".")}
+        if not any(_named(names, p) for p in pages) and not labels & {name_key(n) for n in names}:
+            continue
+        found = [icon(http, pages[0])]
+        if not found[0] or found[0].size < 64:
+            found.append(favicon(http, urlparse(pages[0].url).hostname or ""))
+        if best := max(filter(None, found), key=lambda p: p.size, default=None):
+            return best
+    return None
 
 
 def _latin(company: str, about: dict) -> str:
