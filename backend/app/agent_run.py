@@ -2,7 +2,8 @@
 
 For each site an account switched on: open a context of its own filled with that account's saved login, open its
 searches, read the result cards, let the model pick the ones worth opening, open those one at a time with a long pause
-between pages, and add each to that account's board (read and scored like any other job, seen by nobody else). The
+between pages, and add each to that account's board (read and scored like any other job, seen by nobody else). 脉脉's
+job list is leafed through a few pages at a time instead of searched. The
 cookies the site set meanwhile are saved back. A login wall or a verification page stops the run; the site then waits
 until the account deals with it on the 数据源 page. Runs from cron (`python -m app.agent_run`, once a day) or when
 you press 现在看一次. One run at a time: there is one browser.
@@ -11,13 +12,14 @@ from __future__ import annotations
 
 import fcntl
 import json
+import re
 import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
 
 from . import db, logins
-from .agent import (SITES, get_state, logged_in, look_start, pick, plan, read_page_expression, record_run,
+from .agent import (SITES, get_state, logged_in, look_start, may_fit, pages, pick, plan, read_page_expression, record_run,
                     running_now, set_state)
 from .userprefs import user_settings as _settings
 from .browser import BrowserError, Context, devtools_url
@@ -26,6 +28,7 @@ from .db import now_iso
 from .importer import import_items
 from .llm import GLMClient, LLMError, for_user
 from .normalize import parse_time
+from .prefs import floor_cny_year, pay_cny_year
 
 MANUAL_COOLDOWN = timedelta(hours=1)  # a site you ran by hand rests an hour before the next run
 
@@ -96,7 +99,38 @@ def read(page, url: str, site: dict, listing: bool, sleep) -> dict:
             again = {}
         if again.get("blocked") or len(again.get("cards") or []) > len(got["cards"]):
             got = again
+        if site.get("scroll") and not got.get("blocked"):
+            _scroll(page, expression, got, sleep)
     return got
+
+
+# Moves the page, and any list inside it, down by most of a screen. True while there is more to see.
+SCROLL_JS = """(() => {
+  let moved = false;
+  for (const el of new Set([document.scrollingElement, ...document.querySelectorAll("div, ul, main, section")])) {
+    if (!el || el.scrollHeight < el.clientHeight + 200 || el.clientHeight < 200) continue;
+    if (el !== document.scrollingElement && !/auto|scroll/.test(getComputedStyle(el).overflowY)) continue;
+    const at = el.scrollTop;
+    el.scrollTop = at + el.clientHeight * 0.8;
+    moved = moved || el.scrollTop > at + 1;
+  }
+  return moved;
+})()"""
+
+
+def _scroll(page, expression: str, got: dict, sleep) -> None:
+    """Adds the cards that only show further down the list to `got`."""
+    seen = {c["url"] for c in got["cards"]}
+    for _ in range(8):
+        try:
+            if not page.evaluate(SCROLL_JS):
+                return
+            sleep(2)
+            more = (page.evaluate(expression) or {}).get("cards") or []
+        except BrowserError:
+            return
+        got["cards"] += [c for c in more if c["url"] not in seen]
+        seen |= {c["url"] for c in more}
 
 
 def _visit(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, browser, sleep) -> dict:
@@ -128,12 +162,41 @@ def _visit(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int,
     return result
 
 
+PAY = re.compile(r"\d+[kK]?\s*[-–]\s*\d+[kK](?:·\d+薪)?|\d+[kK](?:以上|以下)(?:·\d+薪)?")
+
+
+def pay_in(text: str) -> str:
+    """A salary as 脉脉 writes it, the way the board reads it: 40k-70k·16薪 → 40-70K·16薪."""
+    pay = PAY.search(text)
+    return re.sub(r"[kK]\s*([-–])", r"\1", pay.group(0)).replace("k", "K") if pay else ""
+
+
+def fits(card: dict, title: re.Pattern, floor: float) -> bool:
+    """Whether a job in a list of everything may be for this person: its title (the card's first line) and its pay."""
+    pay = pay_cny_year(pay_in(card["text"])) if floor else None
+    return bool(title.search(card["text"].strip().split("\n", 1)[0])) and not (pay and pay[1] < floor)
+
+
+def as_item(source: str, url: str, got: dict) -> dict:
+    """A job page as importer.import_items takes it. What a page says about itself (schema.org) needs no model."""
+    about, text = got.get("about") or {}, got.get("text") or ""
+    if not (about.get("title") and about.get("company") and len(about.get("description") or "") >= 200):
+        return {"source": source, "url": url, "text": text}
+    return {"source": source, "url": url, "text": about["description"], "title": about["title"], "company": about["company"],
+            "city": (about.get("city") or "").replace("· 全部", "").strip(" ·"), "posted_at": about.get("posted"),
+            "salary": pay_in(text[:600])}
+
+
 def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, prefs: dict, conf: dict, context,
           sleep) -> dict:
+    from .userprefs import get_profile
+
     site = SITES[key]
     llm = for_user(GLMClient(settings, conn), user_id)
     counts = {"searched": 0, "found": 0, "opened": 0, "imported": 0, "kept": 0}
-    total = len(conf["searches"]) + conf["maxOpen"]
+    start = get_state(conn, key, user_id)["page"] or 1
+    todo = pages(conf["searches"], start)
+    total = len(todo) + conf["maxOpen"]
     first = True
 
     def step(phase: str, done: int) -> None:
@@ -149,24 +212,37 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
     try:
         cards: list[dict] = []
         debug: list[dict] = []
-        for i, search in enumerate(conf["searches"]):
+        ended: set[str] = set()  # lists that were leafed through to the end
+        for i, search in enumerate(todo):
+            if search["label"] in ended:
+                continue
             step(f"检索「{search['label']}」", i)
             got = read(page, search["url"], site, True, sleep)
             counts["searched"] += 1
             if got.get("blocked"):
                 return {**counts, "status": got["blocked"], "url": got.get("url")}
-            cards += got.get("cards") or []
-            if not got.get("cards") and len(debug) < 3:
-                debug.append({k: got.get(k) for k in ("url", "title", "head", "links")})
+            here = got.get("cards") or []
+            cards += here
+            if not here and (search["page"] or 1) > 1:
+                ended.add(search["label"])
+            elif len(here) < 5 and len(debug) < 3:  # the site may have changed: what its page looks like now
+                debug.append({k: got.get(k) for k in ("url", "title", "head", "hints", "links")})
+        leafed = [s["pages"] for s in conf["searches"] if s.get("pages")]
+        if leafed:  # the next look goes on from here, or from the front once every list has ended
+            set_state(conn, key, user_id=user_id, page=1 if len(ended) == len(conf["searches"]) else start + max(leafed))
+        seen = {"debug": debug} if debug else {}
         if not cards:
-            return {**counts, "status": "nothing", "note": "未能识别检索结果", "debug": debug}
+            return {**counts, "status": "nothing", "note": "暂无新岗位" if ended else "未能识别检索结果", **seen}
 
+        if leafed:  # a list of everything: only what may fit is worth the model's time
+            title = may_fit(prefs, get_profile(conn, user_id)["keywords"])
+            cards = [c for c in cards if fits(c, title, floor_cny_year(prefs))]
         chosen = pick(conn, llm, settings.score_model, prefs, key, cards, conf["maxOpen"], user_id=user_id)
         counts["found"] = chosen["found"]
         total = counts["searched"] + len(chosen["open"])
         set_state(conn, key, user_id=user_id, total=total)
         if not chosen["open"]:
-            return {**counts, "status": "ok", "note": "暂无新岗位"}
+            return {**counts, "status": "ok", "note": "暂无新岗位", **seen}
 
         unsaved = 0
         for j, url in enumerate(chosen["open"]):
@@ -175,12 +251,11 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
             if got.get("blocked"):
                 return {**counts, "status": got["blocked"], "url": got.get("url")}
             counts["opened"] += 1
-            text = got.get("text") or ""
-            if len(text) < 200:
+            item = as_item(key, got.get("url") or url, got)
+            if len(item["text"]) < 200:
                 continue
             try:
-                out = import_items(conn, llm, [{"source": key, "url": got.get("url") or url, "text": text}],
-                                   model=settings.score_model, user_ids=[user_id], owner_id=user_id)
+                out = import_items(conn, llm, [item], model=settings.score_model, user_ids=[user_id], owner_id=user_id)
             except (LLMError, RuntimeError):
                 unsaved += 1
                 continue
@@ -193,7 +268,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
                         WHERE user_id = ? AND job_id IN ({marks}) AND filter_reason IS NULL""",
                     [user_id, *out["job_ids"]]).fetchone()["n"]
         set_state(conn, key, user_id=user_id, done=total)
-        return {**counts, "status": "ok", "note": f"{unsaved} 个岗位保存失败" if unsaved else ""}
+        return {**counts, "status": "ok", "note": f"{unsaved} 个岗位保存失败" if unsaved else "", **seen}
     finally:
         page.close()
 

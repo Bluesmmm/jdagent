@@ -17,6 +17,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from .collectors import Posting
 from .llm import GLMClient, LLMError, LLMFormatError
 from .db import OWNER_ID
+from .normalize import regions_wanted
 from .pipeline import score_pending, store_postings, upsert_company
 
 SOURCES = {"boss", "maimai", "linkedin", "manual"}
@@ -150,6 +151,7 @@ def _read(llm: GLMClient, model: str, item: dict) -> dict:
             found = extract_fields(llm, model, out["url"], out["description"])
             out["fields"] = {k: fields[k] or found[k] for k in ("company", "title", "city", "salary")}
             out["description"] = found["description"]
+        out["posted_at"] = str(item.get("posted_at") or "").strip() or None
     except (LLMError, ValueError) as exc:
         out["error"] = str(exc)[:200]
     return out
@@ -161,7 +163,12 @@ def import_items(conn: sqlite3.Connection, llm: GLMClient, items: list[dict], *,
     the first account with `settings`. With `owner_id`, new jobs are that account's alone (found through its login)."""
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
         ready = list(pool.map(lambda item: _read(llm, model, item), items))
+    from .db import everyone_regions
+    from .userprefs import user_settings
+
     new, existing, expired, failed, job_ids = 0, 0, 0, [], []
+    wanted = everyone_regions(conn) if owner_id is None else {
+        label for label, on in (user_settings(conn, owner_id).get("cities") or {}).items() if on}
     for r in ready:  # every database write stays on this thread
         if r["error"]:
             failed.append({"url": r["url"], "error": r["error"]})
@@ -177,14 +184,14 @@ def import_items(conn: sqlite3.Connection, llm: GLMClient, items: list[dict], *,
             location_raw=fields["city"],
             description=r["description"][:MAX_TEXT],
             salary_raw=fields["salary"] or None,
+            posted_at=r["posted_at"],
         )
-        counts, seen = store_postings(conn, company, [posting], owner_id=owner_id)
+        with regions_wanted(wanted):  # a job in several places is put where someone wants it
+            counts, seen = store_postings(conn, company, [posting], owner_id=owner_id)
         new += counts["new"]
         existing += counts["updated"] + counts["unchanged"] + counts["duplicate"]
         expired += counts["old"]
         job_ids += sorted(seen)
-    from .userprefs import user_settings
-
     targets = ([(uid, user_settings(conn, uid)) for uid in user_ids] if user_ids is not None
                else [(OWNER_ID, settings or user_settings(conn, OWNER_ID))])
     scores: dict = {}

@@ -42,8 +42,8 @@ SITES = {
     },
     "maimai": {
         "name": "脉脉", "max_open": 10, "pause": 30,
-        "login": "https://maimai.cn/platform/login?to=https%3A%2F%2Fmaimai.cn%2Fn%2Fplatform%2Fhomepage%2Fjobs",
-        "home": "https://maimai.cn/n/platform/homepage/jobs",
+        "login": "https://maimai.cn/platform/login?to=https%3A%2F%2Fmaimai.cn%2Fn%2Fplatform%2Fjob-list",
+        "home": "https://maimai.cn/n/platform/job-list",
         "domain": "maimai.cn", "cookie_url": "https://maimai.cn/", "login_cookies": ["access_token"], "cookies_certain": False,
         "job": r"maimai\.cn/(?:n/job/(?:geo|detail)/([\w-]+)|[^#]*[?&]e?jid=([\w-]+)|[^?#]*job[_/-]?detail[^?#]*)",
         "canonical": None,
@@ -57,6 +57,8 @@ SITES = {
         "domain": "linkedin.com", "cookie_url": "https://www.linkedin.com/", "login_cookies": ["li_at"], "cookies_certain": True,
         "job": r"linkedin\.com/(?:jobs/view/(?:[\w%-]*-)?(\d{6,})|[^#]*[?&]currentJobId=(\d{6,}))",
         "canonical": "https://www.linkedin.com/jobs/view/{id}/",
+        "ids": r"(?<!\d)([34]\d{9})(?!\d)",  # its lists may be drawn without links: the job's number is in the card's attributes
+        "scroll": True,  # and only the cards in view are filled in
         "login_page": r"linkedin\.com/(?:login|uas/login|authwall|signup)",
         "verify_page": r"linkedin\.com/checkpoint",
         "verify_text": "security verification|quick security check|安全验证",
@@ -71,6 +73,21 @@ KW_CN = {"后训练": "后训练", "自进化 Harness": "Agent", "强化学习":
 KW_EN = {"后训练": '"post-training"', "自进化 Harness": '"AI agent"', "强化学习": '"reinforcement learning"',
          "大模型算法": "LLM", "模型评测": '"LLM evaluation"', "推理与平台": '"LLM inference"', "安全与对齐": '"AI safety"'}
 LINKEDIN_PER_LOOK = 3  # regions searched per look, in rotation
+# 脉脉's site has a job list to leaf through (kind of work, city) and no keyword search: since late 2026 its search page
+# only finds posts and people. The list is in no useful order, so each look goes on where the last one stopped.
+MAIMAI_PAGES = 8  # list pages per look, 50 jobs each
+MAIMAI_KINDS = [  # its kinds of work, by words in someone's directions and keywords
+    ("ai", "人工智能", r"算法|大模型|机器学习|深度学习|人工智能|强化学习|多模态|后训练|预训练|推理|\bai\b|\bml\b|\brl\b|llm|agent|nlp|视觉"),
+    ("semiconductor", "芯片", r"芯片|半导体|集成电路|\bic\b|\bsoc\b|流片|封装"),
+    ("biomedicine", "生物医药", r"医药|药物|生物|临床|医学|制药"),
+    ("product", "产品", r"产品|product manager"),
+    ("operations", "运营", r"运营|operations"),
+    ("design", "设计策划", r"设计|策划|\bux\b|\bui\b|美术|designer"),
+    ("marketing", "市场销售", r"市场|销售|商务|品牌|营销|\bbd\b|marketing|sales"),
+    ("manufacturing", "智能制造", r"制造|工艺|机械|生产|供应链|质量"),
+    ("development", "研发技术", r"开发|工程师|研发|前端|后端|测试|运维|架构|程序|developer|engineer"),
+]
+MAIMAI_CITIES = ("北京", "上海", "深圳", "杭州", "广州", "成都", "苏州", "厦门", "武汉", "南京", "青岛")
 LOOKS = ((9, 30), (15, 30))  # Singapore time: the agent (and X) look twice a day; deploy/jobboard.cron agrees
 WEB_EVERY_HOURS = 3  # company careers sites are read this often
 _TIMES = "、".join(f"{h}:{m:02d}" for h, m in LOOKS)
@@ -79,7 +96,7 @@ SCHEDULE = {"web": f"每 {WEB_EVERY_HOURS} 小时", "x": f"每日 {_TIMES}", "lo
 
 # Runs inside a page, called with the site's patterns. Reads, never clicks or types.
 READ_PAGE_JS = r"""
-function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list) {
+function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc) {
   const address = location.origin + location.pathname;
   const text = document.body ? document.body.innerText : "";
   const out = { url: location.href, title: document.title, length: text.length, blocked: null };
@@ -94,6 +111,18 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list) {
   if (!list) {
     if (!out.blocked && text.length < 1500 && verifyText.test(text)) out.blocked = "verify";
     out.text = text.slice(0, 20000);
+    // What the page tells search engines about its job (schema.org JobPosting), when it does.
+    for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        const data = JSON.parse(s.textContent);
+        const p = [].concat(data["@graph"] || data).find(x => x && x["@type"] === "JobPosting");
+        if (!p) continue;
+        const at = [].concat(p.jobLocation || [])[0], a = at && at.address;
+        out.about = { title: p.title, company: p.hiringOrganization && p.hiringOrganization.name, posted: p.datePosted,
+          city: typeof a === "string" ? a : a ? [a.addressLocality, a.addressRegion, a.addressCountry].filter(x => typeof x === "string").join(", ") : "",
+          description: String(p.description || "").slice(0, 20000) };
+      } catch (e) { /* not JSON */ }
+    }
     return out;
   }
   const job = new RegExp(jobSrc, "i");
@@ -114,10 +143,26 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list) {
     cards.push({ url, text: (card.innerText || "").trim().slice(0, 400) });
     if (cards.length >= 80) break;
   }
+  if (idSrc && canonical) {
+    // A list without links: each card is the element with one job's number in its attributes and a card's worth of text.
+    const ids = new RegExp(idSrc, "g"), best = new Map();
+    for (const el of [...document.querySelectorAll("body *")].slice(0, 20000)) {
+      const found = new Set();
+      for (const a of el.attributes) if (!/^(class|style|d|src|srcset)$/.test(a.name) && a.value.length < 2000) for (const m of a.value.matchAll(ids)) found.add(m[1]);
+      if (found.size !== 1) continue;
+      const id = [...found][0], words = (el.innerText || "").trim();
+      if (seen.has(id) || words.length < 15 || words.length > 900) continue;
+      if (words.length > (best.get(id) || "").length) best.set(id, words);
+    }
+    for (const [id, words] of best) if (cards.length < 80) cards.push({ url: canonical.replace("{id}", id), text: words.slice(0, 400) });
+  }
   out.cards = cards;
-  if (!cards.length) {
-    if (!out.blocked && verifyText.test(text.slice(0, 5000))) out.blocked = "verify";
+  if (cards.length < 5) {
+    if (!cards.length && !out.blocked && verifyText.test(text.slice(0, 5000))) out.blocked = "verify";
     out.url = address;
+    // Which attributes hold long numbers here: how a page that changed can be read again.
+    out.hints = [...new Set([...document.querySelectorAll("body *")].slice(0, 20000).flatMap(el => [...el.attributes]
+      .filter(a => a.name !== "class" && a.name !== "style" && a.value.length < 300 && /\d{9,}/.test(a.value)).map(a => `${el.tagName} ${a.name}=${a.value.slice(0, 90)}`)))].slice(0, 25);
     out.head = text.slice(0, 300);
     out.links = [...new Set([...document.querySelectorAll("a[href]")].map(a => a.href.split(/[?#]/)[0]).filter(h => /^https?:/.test(h)))].slice(0, 60);
   }
@@ -127,13 +172,13 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list) {
 
 
 def read_page_expression(site: dict, listing: bool) -> str:
-    args = [site["job"], site["canonical"], site["login_page"], site["verify_page"], site["verify_text"], listing]
+    args = [site["job"], site["canonical"], site["login_page"], site["verify_page"], site["verify_text"], listing, site.get("ids")]
     return f"({READ_PAGE_JS})({', '.join(json.dumps(a, ensure_ascii=False) for a in args)})"
 
 
 # ---------- state ----------
 STATE_DEFAULTS = {"logged_in_at": None, "risk": None, "risk_url": None, "running": 0, "stop": 0, "phase": None,
-                  "done": 0, "total": 0, "updated_at": None}
+                  "done": 0, "total": 0, "updated_at": None, "page": None}  # page: where the next look goes on in a list
 STALE_RUN_SECONDS = 15 * 60  # a run that stopped reporting this long ago died with its process
 
 
@@ -214,6 +259,32 @@ def words_en(settings: dict, keywords=()) -> list[str]:
     return list(dict.fromkeys(words))[:4] or top_directions(settings, 3)
 
 
+def maimai_kinds(settings: dict, keywords=()) -> list[tuple[str, str]]:
+    """脉脉's kinds of work closest to someone's directions and keywords, two at most; all of them when none is."""
+    words = top_directions(settings, 4) + list(keywords)[:8]
+    hits = Counter()
+    for w in words:
+        kind = next(((k, name) for k, name, rx in MAIMAI_KINDS if re.search(rx, w, re.I)), None)
+        if kind:
+            hits[kind] += 1
+    return [k for k, n in hits.most_common(2) if n * 3 >= hits.most_common(1)[0][1]] or [("", "全部职位")]
+
+
+def may_fit(settings: dict, keywords=()) -> re.Pattern:
+    """Titles in a list of everything that may be for this person; the model picks among those."""
+    from .discovery import relevant_title
+
+    kinds = {kind for kind, _ in maimai_kinds(settings, keywords)}
+    words = top_directions(settings, 6) + list(keywords)
+    return re.compile("|".join([rx for kind, _, rx in MAIMAI_KINDS if kind in kinds] + [relevant_title(words).pattern]), re.I)
+
+
+def pages(found: list[dict], start: int) -> list[dict]:
+    """The pages one look opens for these searches; a list to leaf through is opened from page `start` on."""
+    return [{**s, "page": p, "url": s["url"] + (f"&page={p}" if p else "")}
+            for s in found for p in (range(start, start + s["pages"]) if s.get("pages") else (None,))]
+
+
 def _wanted(settings: dict) -> list[str]:
     return [label for label, on in (settings.get("cities") or {}).items() if on and place(label)]
 
@@ -244,8 +315,13 @@ def searches(site: str, settings: dict, today: date, look: int = 0, keywords=())
         return [{"label": w, "url": f"https://www.zhipin.com/web/geek/job?query={quote(w)}&city={cities[0].boss}"}
                 for w in words_cn(settings, keywords)] if cities else []
     if site == "maimai":
-        return [{"label": w, "url": f"https://maimai.cn/web/search_center?type=job&query={quote(w)}&highlight=true"}
-                for w in words_cn(settings, keywords)] if china_places(settings) else []
+        cities = [p.label for p in china_places(settings)]
+        if not cities:
+            return []
+        cities = cities if all(c in MAIMAI_CITIES for c in cities) else [""]  # a city its list doesn't offer: all of them
+        lists = [(kind, name, city) for kind, name in maimai_kinds(settings, keywords) for city in cities][:MAIMAI_PAGES // 2]
+        return [{"label": " · ".join(filter(None, (name, city))), "pages": MAIMAI_PAGES // len(lists),
+                 "url": f"https://maimai.cn/n/platform/job-list?direction={kind}&city={quote(city)}"} for kind, name, city in lists]
     if site == "linkedin":
         words = " OR ".join(words_en(settings, keywords))
         if not words:
