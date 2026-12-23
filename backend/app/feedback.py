@@ -1,7 +1,7 @@
 """意见与建议: what people tell the admins, from 设置 or through Ask Me, and the admins' replies.
 
 People see their own notes and the replies in 设置 (a dot on 设置 marks a reply they haven't read); admins see all of
-them on the 平台 page (a dot on 平台 marks new ones), reply, and mark them 处理好了.
+them on the 平台 page (a dot on 平台 marks new ones), reply, and mark them 已处理.
 """
 from __future__ import annotations
 
@@ -21,9 +21,9 @@ class FeedbackError(ValueError):
 def add(conn: sqlite3.Connection, user_id: int, text: str, *, source: str = "form", context: str = "") -> dict:
     text = str(text or "").strip()
     if len(text) < 2:
-        raise FeedbackError("多写几个字吧")
+        raise FeedbackError("请输入更详细的内容")
     if len(text) > MAX_TEXT:
-        raise FeedbackError(f"最多 {MAX_TEXT} 个字")
+        raise FeedbackError(f"内容不得超过 {MAX_TEXT} 个字")
     cur = conn.execute("INSERT INTO feedback (user_id, text, source, context, created_at) VALUES (?, ?, ?, ?, ?)",
                        (user_id, text, source if source in ("form", "askme") else "form", (context or "")[:80], now_iso()))
     conn.commit()
@@ -76,12 +76,12 @@ def mark_read(conn: sqlite3.Connection) -> None:
 def reply(conn: sqlite3.Connection, fid: int, admin_id: int, text: str) -> dict:
     text = str(text or "").strip()
     if not text:
-        raise FeedbackError("回复不能是空的")
+        raise FeedbackError("回复内容不能为空")
     if len(text) > MAX_TEXT:
-        raise FeedbackError(f"最多 {MAX_TEXT} 个字")
+        raise FeedbackError(f"内容不得超过 {MAX_TEXT} 个字")
     if not conn.execute("UPDATE feedback SET reply = ?, replied_at = ?, reply_seen = 0, status = CASE status WHEN 'new' THEN 'read' ELSE status END WHERE id = ?",
                         (text, now_iso(), fid)).rowcount:
-        raise FeedbackError("没有这条意见")
+        raise FeedbackError("该意见不存在")
     conn.commit()
     log_event(conn, admin_id, "feedback-reply", text[:60])
     return item(conn, fid)
@@ -89,8 +89,8 @@ def reply(conn: sqlite3.Connection, fid: int, admin_id: int, text: str) -> dict:
 
 def set_status(conn: sqlite3.Connection, fid: int, status: str) -> dict:
     if status not in STATUSES:
-        raise FeedbackError("状态不对")
+        raise FeedbackError("状态无效")
     if not conn.execute("UPDATE feedback SET status = ? WHERE id = ?", (status, fid)).rowcount:
-        raise FeedbackError("没有这条意见")
+        raise FeedbackError("该意见不存在")
     conn.commit()
     return item(conn, fid)

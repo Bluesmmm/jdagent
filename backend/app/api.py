@@ -117,7 +117,7 @@ async def require_login(request: Request, call_next):
     """The board is private. Without a session, pages go to the login page and API calls get 401. Changes must
     come from the board's own pages. Everyone changes their own things; only admins change the board's."""
     if request.method not in ("GET", "HEAD", "OPTIONS") and not _same_origin(request.headers):
-        return JSONResponse({"detail": "请求来源不对"}, status_code=403)
+        return JSONResponse({"detail": "请求来源无效"}, status_code=403)
     if request.url.path in PUBLIC_PATHS:
         return await call_next(request)
     user = await run_in_threadpool(_user_for, request.cookies.get(COOKIE))
@@ -126,7 +126,7 @@ async def require_login(request: Request, call_next):
             return JSONResponse({"detail": "请先登录"}, status_code=401)
         return RedirectResponse("/login", status_code=303)
     if request.url.path.startswith(ADMIN_PREFIXES) and user["role"] != "admin":
-        return JSONResponse({"detail": "只有管理员能用"}, status_code=403)
+        return JSONResponse({"detail": "仅限管理员操作"}, status_code=403)
     request.state.user = user
     return await call_next(request)
 
@@ -142,7 +142,7 @@ def get_conn() -> Iterator:
 def _job_id(ref: str) -> int:
     m = re.fullmatch(r"(?:job-)?(\d+)", ref)
     if not m:
-        raise HTTPException(404, "没有这个岗位")
+        raise HTTPException(404, "该岗位不存在")
     return int(m.group(1))
 
 
@@ -183,14 +183,14 @@ def auth_login(body: Credentials, request: Request, conn=Depends(get_conn)) -> J
     key = body.username.strip().lower()
     wait = throttle.wait_seconds(key)
     if wait:
-        raise HTTPException(429, f"错的次数太多了，{max(1, -(-wait // 60))} 分钟后再试")
+        raise HTTPException(429, f"尝试次数过多，请在 {max(1, -(-wait // 60))} 分钟后重试")
     user = check_login(conn, body.username, body.password)
     if not user:
         throttle.failed(key)
-        raise HTTPException(401, "账号或密码不对")
+        raise HTTPException(401, "账号或密码有误")
     throttle.clear(key)
     if user["status"] != "active":
-        raise HTTPException(403, "账号还在等管理员通过")
+        raise HTTPException(403, "账号正在等待管理员审核")
     return _signed_in(conn, user["id"], request)
 
 
@@ -199,7 +199,7 @@ def auth_signup(body: SignupIn, request: Request, conn=Depends(get_conn)) -> dic
     """创建账号 on the login page, with a 昵称: the account can sign in once an admin lets it in."""
     address = _address(request)
     if signups.wait_seconds(address):
-        raise HTTPException(429, "创建得太频繁了，过一会儿再试")
+        raise HTTPException(429, "创建过于频繁，请稍后重试")
     try:
         uid = create_user(conn, body.username, body.password, pending=True, nickname=body.nickname)
     except AuthError as exc:
@@ -242,16 +242,16 @@ def _email(raw: str) -> str:
 def _mail_code(conn, request: Request, email: str) -> dict:
     settings = load_settings()
     if not mail_ready(settings):
-        raise HTTPException(503, "邮箱登录还没开通")
+        raise HTTPException(503, "邮箱登录尚未开放")
     address = _address(request)
     if mail_codes.wait_seconds(address):
-        raise HTTPException(429, "验证码发得太多了，过一会儿再试")
+        raise HTTPException(429, "验证码发送过于频繁，请稍后重试")
     try:
         signin.send_code(conn, settings, email)
     except signin.TooSoon as exc:
         raise HTTPException(429, str(exc)) from exc
     except MailError as exc:
-        raise HTTPException(502, "验证码没发出去，稍后再试") from exc
+        raise HTTPException(502, "验证码发送失败，请稍后重试") from exc
     mail_codes.failed(address)
     return {"ok": True, "resendIn": signin.RESEND_SECONDS}
 
@@ -260,10 +260,10 @@ def _check_mail_code(conn, email: str, code: str) -> None:
     key = f"email:{email}"
     wait = throttle.wait_seconds(key)
     if wait:
-        raise HTTPException(429, f"错的次数太多了，{max(1, -(-wait // 60))} 分钟后再试")
+        raise HTTPException(429, f"尝试次数过多，请在 {max(1, -(-wait // 60))} 分钟后重试")
     if not signin.check_code(conn, email, code):
         throttle.failed(key)
-        raise HTTPException(401, "验证码不对，或者已经过期了")
+        raise HTTPException(401, "验证码有误或已过期")
     throttle.clear(key)
 
 
@@ -281,7 +281,7 @@ def email_verify(body: EmailCodeIn, request: Request, conn=Depends(get_conn)) ->
     row = conn.execute("SELECT * FROM users WHERE email = ?", (email,)).fetchone()
     if row:
         if row["status"] != "active":
-            raise HTTPException(403, "账号还在等管理员通过")
+            raise HTTPException(403, "账号正在等待管理员审核")
         return _signed_in(conn, row["id"], request, "邮箱")
     name = email.split("@")[0]
     return JSONResponse({"needNickname": True, "name": name[:20],
@@ -370,10 +370,10 @@ def auth_finish(body: FinishIn, request: Request, conn=Depends(get_conn)) -> dic
         raise HTTPException(422, str(exc)) from exc
     address = _address(request)
     if signups.wait_seconds(address):
-        raise HTTPException(429, "创建得太频繁了，过一会儿再试")
+        raise HTTPException(429, "创建过于频繁，请稍后重试")
     ticket = signin.take_ticket(conn, body.ticket)
     if not ticket or ticket["link_user_id"]:
-        raise HTTPException(410, "这一步过期了，重新登录一次")
+        raise HTTPException(410, "操作已过期，请重新登录")
     email = ticket["email"] if ticket["kind"] == "email" or not conn.execute(
         "SELECT 1 FROM users WHERE email = ?", (ticket["email"],)).fetchone() else None
     base = ticket["github_login"] if ticket["kind"] == "github" else (ticket["email"] or "").split("@")[0]
@@ -412,7 +412,7 @@ def auth_password(body: PasswordIn, request: Request, conn=Depends(get_conn)) ->
     user = request.state.user
     row = conn.execute("SELECT password_hash FROM users WHERE id = ?", (user["id"],)).fetchone()
     if not row or (row["password_hash"] != NO_PASSWORD and not verify_password(body.old, row["password_hash"])):
-        raise HTTPException(403, "原密码不对")
+        raise HTTPException(403, "原密码有误")
     try:
         set_password(conn, user["id"], body.new, keep_token=request.cookies.get(COOKIE))
     except AuthError as exc:
@@ -423,7 +423,7 @@ def auth_password(body: PasswordIn, request: Request, conn=Depends(get_conn)) ->
 # ---------- accounts (admins) ----------
 def _admin_only(request: Request) -> None:
     if request.state.user["role"] != "admin":
-        raise HTTPException(403, "只有管理员能用")
+        raise HTTPException(403, "仅限管理员操作")
 
 
 @app.get("/api/accounts")
@@ -444,7 +444,7 @@ def _name_of(conn, user_id: int) -> str:
 @app.post("/api/accounts/{user_id}/approve")
 def approve_account(user_id: int, request: Request, conn=Depends(get_conn)) -> dict:
     if not conn.execute("UPDATE users SET status = 'active' WHERE id = ? AND status = 'pending'", (user_id,)).rowcount:
-        raise HTTPException(404, "没有这个待通过的账号")
+        raise HTTPException(404, "该待审核账号不存在")
     conn.commit()
     log_event(conn, request.state.user["id"], "approve", _name_of(conn, user_id))
     return {"ok": True}
@@ -453,14 +453,14 @@ def approve_account(user_id: int, request: Request, conn=Depends(get_conn)) -> d
 @app.post("/api/accounts/{user_id}/remove")
 def remove_account(user_id: int, request: Request, conn=Depends(get_conn)) -> dict:
     if user_id == request.state.user["id"]:
-        raise HTTPException(409, "不能移除自己")
+        raise HTTPException(409, "无法移除当前账号")
     name = _name_of(conn, user_id)
     try:
         askme.delete_records(askme.sessions_of(conn, user_id))
     except askme.AskMeError as exc:
         raise HTTPException(503, str(exc)) from exc
     if not delete_account(conn, user_id):
-        raise HTTPException(404, "没有这个账号")
+        raise HTTPException(404, "该账号不存在")
     log_event(conn, request.state.user["id"], "remove", name)
     return {"ok": True}
 
@@ -473,10 +473,10 @@ class RoleIn(BaseModel):
 def set_role(user_id: int, body: RoleIn, request: Request, conn=Depends(get_conn)) -> dict:
     """设为管理员 / 改回成员. Nobody changes their own role, so the board always keeps an admin."""
     if user_id == request.state.user["id"]:
-        raise HTTPException(409, "不能改自己的身份")
+        raise HTTPException(409, "无法修改当前账号的身份")
     if not conn.execute("UPDATE users SET role = ? WHERE id = ? AND status = 'active'",
                         ("admin" if body.admin else "member", user_id)).rowcount:
-        raise HTTPException(404, "没有这个账号")
+        raise HTTPException(404, "该账号不存在")
     conn.commit()
     log_event(conn, request.state.user["id"], "role", f"{_name_of(conn, user_id)} → {'管理员' if body.admin else '成员'}")
     return {"ok": True}
@@ -514,7 +514,7 @@ def bind_email_code(body: EmailIn, request: Request, conn=Depends(get_conn)) -> 
     """绑定邮箱, step one: a code to the new address."""
     email = _email(body.email)
     if conn.execute("SELECT 1 FROM users WHERE email = ? AND id != ?", (email, request.state.user["id"])).fetchone():
-        raise HTTPException(409, "这个邮箱已经绑在别的账号上了")
+        raise HTTPException(409, "该邮箱已绑定其他账号")
     return _mail_code(conn, request, email)
 
 
@@ -524,7 +524,7 @@ def bind_email_verify(body: EmailCodeIn, request: Request, conn=Depends(get_conn
     _check_mail_code(conn, email, body.code)
     uid = request.state.user["id"]
     if conn.execute("SELECT 1 FROM users WHERE email = ? AND id != ?", (email, uid)).fetchone():
-        raise HTTPException(409, "这个邮箱已经绑在别的账号上了")
+        raise HTTPException(409, "该邮箱已绑定其他账号")
     conn.execute("UPDATE users SET email = ? WHERE id = ?", (email, uid))
     conn.commit()
     log_event(conn, uid, "bind", "邮箱")
@@ -565,7 +565,7 @@ def chat_new(request: Request, conn=Depends(get_conn)) -> dict:
 def chat_messages(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
     conv = askme.conversation(conn, request.state.user["id"], cid)
     if not conv:
-        raise HTTPException(404, "没有这个对话")
+        raise HTTPException(404, "该对话不存在")
     return {"id": cid, "kind": conv["kind"], "title": conv["title"], "messages": askme.messages(conn, cid)}
 
 
@@ -573,9 +573,9 @@ def chat_messages(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
 def chat_delete(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
     conv = askme.conversation(conn, request.state.user["id"], cid)
     if not conv or conv["kind"] != "chat":
-        raise HTTPException(404, "没有这个对话")
+        raise HTTPException(404, "该对话不存在")
     if cid in _in_flight:
-        raise HTTPException(409, "这个对话还在回答，等它写完再删")
+        raise HTTPException(409, "该对话正在回复，请稍后再删除")
     try:
         askme.delete_conversation(conn, conv)
     except askme.AskMeError as exc:
@@ -590,12 +590,12 @@ async def chat_upload(request: Request, name: str) -> dict:
     user = request.state.user
     size = int(request.headers.get("content-length") or 0)
     if size > MAX_BYTES:
-        raise HTTPException(413, "文件超过 10 MB 了")
+        raise HTTPException(413, "文件大小不能超过 10 MB")
     settings = load_settings()
     conn = db.connect(settings.db_path)
     try:
         if user["role"] != "admin" and askme.files_today(conn, user["id"]) >= askme.MEMBER_DAILY_FILES:
-            raise HTTPException(429, "今天传的文件太多了，明天再来")
+            raise HTTPException(429, "今日上传次数已达上限，请明日再试")
     finally:
         conn.close()
     data = await request.body()
@@ -606,7 +606,7 @@ async def chat_upload(request: Request, name: str) -> dict:
             result = read_upload(name, data, settings=settings, conn=conn, user_id=user["id"])
             saved = askme.save_file(conn, user["id"], name, result.kind, len(data), result.text)
             masked = sum(result.masked.values())
-            log_event(conn, user["id"], "upload", f"{result.kind.upper()} · 打码 {masked} 处")
+            log_event(conn, user["id"], "upload", f"{result.kind.upper()} · 脱敏 {masked} 处")
             return {**saved, "masked": masked, "maskedKinds": result.masked}
         finally:
             conn.close()
@@ -626,7 +626,7 @@ class SendIn(BaseModel):
 
 async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
     system = askme.chat_system(conn, user, focus_job=job_id)
-    prompt = (text or "（我发了附件，看看）") + askme.files_block(files)
+    prompt = (text or "（用户上传了附件，请查阅）") + askme.files_block(files)
     visible = askme.Visible()
 
     async def on_delta(piece: str) -> None:
@@ -653,7 +653,7 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
     refs = list(dict.fromkeys(re.findall(r"job-(\d+)", shown)))[:6]
     if refs:
         extra["jobRefs"] = [f"job-{r}" for r in refs]
-    await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（没有回答）", extra or None)})
+    await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（暂无回复）", extra or None)})
 
 
 @app.post("/api/chat/send")
@@ -665,14 +665,14 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
     try:
         conv = askme.conversation(conn, user["id"], body.conversation_id)
         if not conv:
-            raise HTTPException(404, "没有这个对话")
+            raise HTTPException(404, "该对话不存在")
         if user["role"] != "admin" and askme.messages_today(conn, user["id"]) >= askme.MEMBER_DAILY_MESSAGES:
-            raise HTTPException(429, "今天聊得太多了，明天再来")
+            raise HTTPException(429, "今日对话次数已达上限，请明日再试")
         files = askme.user_files(conn, user["id"], body.file_ids)
         if not body.text.strip() and not files:
-            raise HTTPException(422, "说点什么，或者传个文件")
+            raise HTTPException(422, "请输入内容或上传文件")
         if body.conversation_id in _in_flight or user["id"] in _in_flight_users:
-            raise HTTPException(409, "上一条还在回答，等它写完")
+            raise HTTPException(409, "上一条消息正在回复，请稍候")
         job_id = int(body.job_id[4:]) if body.job_id and re.fullmatch(r"job-\d+", body.job_id) else None
     finally:
         conn.close()
@@ -701,7 +701,7 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
             except askme.AskMeError as exc:
                 await emit({"type": "error", "message": str(exc)})
             except Exception as exc:  # noqa: BLE001 - tell the board instead of cutting the stream
-                await emit({"type": "error", "message": f"出了点问题：{type(exc).__name__}"})
+                await emit({"type": "error", "message": f"系统异常，请稍后重试（{type(exc).__name__}）"})
             finally:
                 await queue.put(None)
 
@@ -725,16 +725,16 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
 
 @app.post("/api/chat/messages/{mid}/{decision}")
 def chat_decide(mid: int, decision: Literal["apply", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
-    """记住 or 算了 on a change the agent proposed."""
+    """确认修改 or 取消 on a change the agent proposed."""
     user = request.state.user
     row = conn.execute("""SELECT m.* FROM messages m JOIN conversations c ON c.id = m.conversation_id
                           WHERE m.id = ? AND c.user_id = ?""", (mid, user["id"])).fetchone()
     extra = json.loads(row["extra"]) if row and row["extra"] else {}
     proposal = extra.get("proposal")
     if not proposal:
-        raise HTTPException(404, "没有这个改动")
+        raise HTTPException(404, "该修改不存在")
     if proposal.get("status"):
-        raise HTTPException(409, "已经处理过了")
+        raise HTTPException(409, "该修改已处理")
     result = {}
     if decision == "apply":
         effect = askme.clean_effect(conn, user, proposal["effect"])  # checked again: files or jobs may be gone
@@ -765,7 +765,7 @@ class InterviewConfirm(BaseModel):
 
 @app.post("/api/interview/confirm")
 def interview_confirm(request: Request, body: InterviewConfirm | None = None, conn=Depends(get_conn)) -> dict:
-    """就这样: the draft becomes the account's setup. Its companies' careers sites are looked for, its jobs scored, and
+    """确认并开始匹配: the draft becomes the account's setup. Its companies' careers sites are looked for, its jobs scored, and
     X bloggers in its field looked for."""
     user = request.state.user
     try:
@@ -809,7 +809,7 @@ def set_action(ref: str, body: ActionIn, request: Request, conn=Depends(get_conn
     uid = request.state.user["id"]
     job_id = _job_id(ref)
     if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
-        raise HTTPException(404, "没有这个岗位")
+        raise HTTPException(404, "该岗位不存在")
     if body.on:
         conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, ?, ?)",
                      (uid, job_id, body.kind, db.now_iso()))
@@ -868,20 +868,20 @@ def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
         added = conn.execute("SELECT COUNT(*) AS n FROM jobs WHERE owner_id = ? AND first_seen_at >= ?",
                              (request.state.user["id"], db.now_iso()[:10])).fetchone()["n"]
         if added >= 30:
-            raise HTTPException(429, "今天添加得太多了，明天再来")
+            raise HTTPException(429, "今日添加次数已达上限，请明日再试")
     settings = load_settings()
     company, title, jd = body.company.strip(), body.title.strip(), body.jd.strip()
     url = (body.url or "").strip() or None
     location_raw, salary = body.city, None
     if not (company and title) and len(jd) < 30:
-        raise HTTPException(422, "填上公司和岗位，或者把岗位页面整页粘进来")
+        raise HTTPException(422, "请填写公司与岗位，或粘贴岗位页面内容")
     if not (company and title and body.city) and len(jd) >= 30:
         found = None
         try:
             found = extract_fields(for_user(GLMClient(settings, conn), request.state.user["id"]), settings.score_model, url, jd)
         except (LLMError, ValueError, RuntimeError) as exc:
             if not (company and title):
-                raise HTTPException(502, f"没认出公司和岗位，手动填一下吧（{exc}）") from exc
+                raise HTTPException(502, f"未能识别公司与岗位，请手动填写（{exc}）") from exc
         if found:  # what you typed wins over what the model read
             company, title = company or found["company"], title or found["title"]
             location_raw = body.city or found["city"] or None
@@ -896,9 +896,9 @@ def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
         summary = score_pending(conn, llm, _settings(conn, uid), settings.score_model, ignore_filters=True, job_ids=[job_id],
                                 user_id=uid)
     except (LLMError, RuntimeError) as exc:
-        raise HTTPException(502, f"岗位已保存，但打分失败：{exc}") from exc
+        raise HTTPException(502, f"岗位已保存，评分失败：{exc}") from exc
     if summary["failed"]:
-        raise HTTPException(502, f"岗位已保存，但打分失败：{summary['failed'][0]['error']}")
+        raise HTTPException(502, f"岗位已保存，评分失败：{summary['failed'][0]['error']}")
     return board_jobs(conn, uid, job_ids=[job_id])[0]
 
 
@@ -959,13 +959,13 @@ def x_run_now(request: Request, conn=Depends(get_conn)) -> dict:
     """现在搜一次 X: runs in the background; the 数据源 page shows when it's done."""
     settings = load_settings()
     if not settings.x_bearer_token:
-        raise HTTPException(409, "还没有配置 X 的密钥")
+        raise HTTPException(409, "X 尚未完成配置")
     prefs = _settings(conn)
     if prefs["sources"].get("X 直招") is not True:
-        raise HTTPException(409, "先打开 X 直招")
+        raise HTTPException(409, "请先启用 X 直招")
     if get_state(conn, "x")["running"]:
-        raise HTTPException(409, "正在搜，等它搜完")
-    set_state(conn, "x", running=1, phase="搜索中")
+        raise HTTPException(409, "检索正在进行，请稍候")
+    set_state(conn, "x", running=1, phase="检索中")
     start_x_in_background(settings)
     log_event(conn, request.state.user["id"], "x-run", "")
     return {"started": True}
@@ -973,7 +973,7 @@ def x_run_now(request: Request, conn=Depends(get_conn)) -> dict:
 
 def _site(site: str) -> str:
     if site not in SITES:
-        raise HTTPException(404, "不认识这个网站")
+        raise HTTPException(404, "不支持该网站")
     return site
 
 
@@ -983,13 +983,13 @@ def agent_run_now(site: str, request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
     _site(site)
     if _settings(conn, uid)["sources"].get(SITES[site]["name"]) is not True:
-        raise HTTPException(409, "先打开这个数据源")
+        raise HTTPException(409, "请先启用该数据源")
     if not logins.cookies(conn, uid, site):
-        raise HTTPException(409, "先登录这个网站")
+        raise HTTPException(409, "请先登录该网站")
     reason = why_not_now(conn, site, uid)
     if reason:
         raise HTTPException(409, reason)
-    set_state(conn, site, user_id=uid, running=1, stop=0, phase="准备", done=0, total=0)
+    set_state(conn, site, user_id=uid, running=1, stop=0, phase="准备中", done=0, total=0)
     start_in_background(load_settings(), site, uid)
     log_event(conn, uid, "agent-run", SITES[site]["name"])
     return {"started": True}
@@ -1081,7 +1081,7 @@ async def browser_live(ws: WebSocket, site: str, mode: str = "login") -> None:
         except Exception:  # noqa: BLE001 - the page went away; tell the board
             pass
         try:
-            await ws.send_json({"type": "error", "message": "服务器上的浏览器页面关掉了"})
+            await ws.send_json({"type": "error", "message": "页面连接已中断，请重新打开"})
         except Exception:  # noqa: BLE001 - the board left first
             pass
 
@@ -1147,7 +1147,7 @@ def feishu_push(body: PushIn, request: Request, conn=Depends(get_conn)) -> dict:
     with httpx.Client() as http:
         target = feishu_from_settings(settings, http)
         if not target:
-            raise HTTPException(503, "飞书还没配置好")
+            raise HTTPException(503, "飞书尚未完成配置")
         base, table = target
         try:
             result = push_jobs(conn, base, table, [_job_id(ref) for ref in body.ids], user_id=request.state.user["id"])
@@ -1171,7 +1171,7 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
         taste.put_aside(conn, user["id"], before=waiting[1])
     elif taste.batches_today(conn, user["id"]) >= (
             taste.ADMIN_DAILY_BATCHES if user["role"] == "admin" else taste.MEMBER_DAILY_BATCHES):
-        raise HTTPException(429, "今天找得够多了，明天再来")
+        raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
     else:
         taste.start(load_settings(), user["id"])
     return taste.overview(conn, user["id"])
@@ -1179,12 +1179,12 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
 
 @app.post("/api/company-suggestions/{sid}/{decision}")
 def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
-    """推荐新公司: 关注 (the company is read from then on, and followed) or 不用了. Your own suggestions only; an admin's
+    """推荐新公司: 关注 (the company is read from then on, and followed) or 不感兴趣. Your own suggestions only; an admin's
     关注 also adds the company to the Feishu list."""
     user = request.state.user
     row = conn.execute("SELECT * FROM company_suggestions WHERE id = ? AND user_id = ?", (sid, user["id"])).fetchone()
     if not row:
-        raise HTTPException(404, "没有这条推荐")
+        raise HTTPException(404, "该推荐不存在")
     if row["status"] != "new":
         return {"ok": True, "status": row["status"]}
     in_feishu = False
@@ -1209,7 +1209,7 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
         following.follow(conn, user["id"], [row["name"]])
         conn.execute("""UPDATE user_companies SET company_id = ?, status = ?, note = ?, checked_at = ?
                         WHERE user_id = ? AND name = ?""",
-                     (company_id, "reading" if supported else "new", "从推荐里关注的" if supported else None, db.now_iso(),
+                     (company_id, "reading" if supported else "new", "来自推荐" if supported else None, db.now_iso(),
                       user["id"], row["name"]))
         conn.commit()
         if not supported:
@@ -1240,7 +1240,7 @@ def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> l
     """关注一家公司: its careers site is looked for in the background; the 数据源 page shows what was found."""
     uid = request.state.user["id"]
     if not following.follow(conn, uid, [body.name]):
-        raise HTTPException(409, "已经关注了，或者关注的公司太多了")
+        raise HTTPException(409, "该公司已关注，或关注数量已达上限")
     following.start_in_background(load_settings(), uid)
     return following.followed(conn, uid)
 
@@ -1270,17 +1270,17 @@ def add_blogger(body: BloggerIn, request: Request, conn=Depends(get_conn)) -> li
     uid = request.state.user["id"]
     handle = bloggers.clean_handle(body.username)
     if not handle:
-        raise HTTPException(422, "X 账号只能有字母、数字和下划线，比如 @ai_jobs")
+        raise HTTPException(422, "X 账号仅可包含字母、数字和下划线，例如 @ai_jobs")
     settings = load_settings()
     if not settings.x_bearer_token:
-        raise HTTPException(503, "X 还没接上，暂时不能关注博主")
+        raise HTTPException(503, "X 尚未接入，暂无法关注博主")
     with httpx.Client(timeout=settings.http_timeout) as http:
         try:
             info = bloggers.lookup(http, settings.x_bearer_token, handle)
         except (bloggers.BloggerError, httpx.HTTPError) as exc:
-            raise HTTPException(502, f"没查到：{exc}") from exc
+            raise HTTPException(502, f"查询失败：{exc}") from exc
     if not info:
-        raise HTTPException(404, f"X 上没有 @{handle} 这个账号")
+        raise HTTPException(404, f"X 平台不存在账号 @{handle}")
     if not bloggers.follow(conn, uid, info) and not any(b["username"] == info["username"] for b in bloggers.followed(conn, uid)):
         raise HTTPException(409, f"最多关注 {bloggers.MAX_FOLLOWED} 个博主")
     return bloggers.followed(conn, uid)
@@ -1296,10 +1296,10 @@ def remove_blogger(username: str, request: Request, conn=Depends(get_conn)) -> l
 
 @app.post("/api/blogger-suggestions/{sid}/{decision}")
 def decide_blogger(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
-    """推荐的博主: 关注 or 不用了 (your own suggestions only)."""
+    """推荐的博主: 关注 or 不感兴趣 (your own suggestions only)."""
     result = bloggers.decide(conn, request.state.user["id"], sid, decision == "accept")
     if result is None:
-        raise HTTPException(404, "没有这条推荐")
+        raise HTTPException(404, "该推荐不存在")
     return {"ok": True, **result}
 
 
@@ -1316,7 +1316,7 @@ def post_feedback(body: FeedbackIn, request: Request, conn=Depends(get_conn)) ->
         today = conn.execute("SELECT COUNT(*) AS n FROM feedback WHERE user_id = ? AND created_at >= ?",
                              (uid, db.now_iso()[:10])).fetchone()["n"]
         if today >= 20:
-            raise HTTPException(429, "今天写得太多了，明天再来")
+            raise HTTPException(429, "今日提交次数已达上限，请明日再试")
     try:
         return feedback.add(conn, uid, body.text, source="form", context=body.context)
     except feedback.FeedbackError as exc:
@@ -1354,7 +1354,7 @@ def admin_feedback_reply(fid: int, body: ReplyIn, request: Request, conn=Depends
     try:
         return feedback.reply(conn, fid, request.state.user["id"], body.text)
     except feedback.FeedbackError as exc:
-        raise HTTPException(404 if "没有" in str(exc) else 422, str(exc)) from exc
+        raise HTTPException(404 if "不存在" in str(exc) else 422, str(exc)) from exc
 
 
 class StatusIn(BaseModel):

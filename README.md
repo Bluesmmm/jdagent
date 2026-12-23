@@ -1,13 +1,13 @@
 # 您的专属求职助手
 
-一个自己部署的求职看板：从公司官网、X 和几个招聘网站读取岗位，按每个人自己的方向、地区、薪资和简历用大模型打分，每天挑出最值得投的。新用户先经过一轮问询定下偏好，之后可以随时用 Ask Me 对话修改看板。支持多账号，可以用邮箱、GitHub 或账号密码登录。
+可自行部署的求职看板：从公司官网、X 及多个招聘网站采集岗位，依据每位用户的求职方向、地区、薪资要求与简历，由大模型进行匹配评分，每日推荐匹配度最高的岗位。新用户通过一轮问询设定求职偏好，此后可随时通过 Ask Me 对话调整。支持多账号，可使用邮箱、GitHub 或账号密码登录。
 
 | 位置 | 内容 |
 |---|---|
-| `backend/` | Python 3.12、FastAPI、SQLite：采集、打分、接口、登录。说明见 `backend/README.md` |
+| `backend/` | Python 3.12、FastAPI、SQLite：采集、评分、接口与登录。说明见 `backend/README.md` |
 | `prototype_web_demo/` | 前端，原生 JavaScript |
-| `browser/` | 服务器上的无头浏览器，用于每个人自己登录的 BOSS直聘、脉脉、LinkedIn |
-| `deploy/`、`docker-compose.yml` | 部署：Docker Compose 和 Caddy；`deploy/hk-relay/` 是国内访问用的香港中转 |
+| `browser/` | 服务器端浏览器，供用户以个人账号登录 BOSS直聘、脉脉、LinkedIn |
+| `deploy/`、`docker-compose.yml` | 部署：Docker Compose 和 Caddy；`deploy/hk-relay/` 为中国大陆访问所用的香港中转 |
 
 ## 本地运行
 

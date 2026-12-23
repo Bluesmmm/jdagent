@@ -57,20 +57,20 @@ def verify_password(password: str, stored: str) -> bool:
 
 def check_new_password(password: str) -> None:
     if len(password) < MIN_PASSWORD:
-        raise AuthError(f"密码至少 {MIN_PASSWORD} 位")
+        raise AuthError(f"密码不得少于 {MIN_PASSWORD} 位")
     if len(password) > 200:
-        raise AuthError("密码太长了")
+        raise AuthError("密码长度超出限制")
 
 
 def clean_nickname(name: str) -> str:
     """昵称: what the board calls you. Spaces are squeezed; control characters aren't allowed."""
     name = re.sub(r"\s+", " ", str(name or "")).strip()
     if not name:
-        raise AuthError("起个昵称吧")
+        raise AuthError("请输入昵称")
     if len(name) > MAX_NICKNAME:
-        raise AuthError(f"昵称最多 {MAX_NICKNAME} 个字")
+        raise AuthError(f"昵称不得超过 {MAX_NICKNAME} 个字符")
     if any(unicodedata.category(ch)[0] == "C" for ch in name):
-        raise AuthError("昵称里有不能用的字符")
+        raise AuthError("昵称包含不支持的字符")
     return name
 
 
@@ -100,16 +100,16 @@ def create_user(conn: sqlite3.Connection, username: str, password: str | None, *
     """A new account. `password` None: one made with 邮箱 or GitHub, which signs in that way until it sets one."""
     username = username.strip()
     if not USERNAME.match(username):
-        raise AuthError("账号 2–40 个字符，可以用字母、数字、中文和 _ . @ -")
+        raise AuthError("账号须为 2–40 个字符，可包含字母、数字、中文及 _ . @ -")
     if password is not None:
         check_new_password(password)
     nickname = clean_nickname(nickname) if nickname is not None else None
     if conn.execute("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE", (username,)).fetchone():
-        raise AuthError("这个账号已经有了")
+        raise AuthError("该账号已存在")
     if email and conn.execute("SELECT 1 FROM users WHERE email = ?", (email,)).fetchone():
-        raise AuthError("这个邮箱已经有账号了")
+        raise AuthError("该邮箱已注册")
     if github_id and conn.execute("SELECT 1 FROM users WHERE github_id = ?", (github_id,)).fetchone():
-        raise AuthError("这个 GitHub 账号已经有账号了")
+        raise AuthError("该 GitHub 账号已注册")
     cur = conn.execute(
         """INSERT INTO users (username, password_hash, role, status, created_at, nickname, email, github_id, github_login)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",

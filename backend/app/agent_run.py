@@ -57,7 +57,7 @@ def _lock(settings: Settings):
         fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError as exc:
         handle.close()
-        raise Busy("助手正在看别的网站，等它看完") from exc
+        raise Busy("其他网站正在检索，请稍候") from exc
     return handle
 
 
@@ -107,14 +107,14 @@ def _visit(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int,
     if not conf["enabled"]:
         return {"status": "off"}
     if not conf["searches"]:
-        return {"status": "nothing", "note": "没有要搜的"}
+        return {"status": "nothing", "note": "暂无检索内容"}
     cookies = logins.cookies(conn, user_id, key)
     if not cookies or logged_in(key, cookies, get_state(conn, key, user_id)) is False:
         return {"status": "login"}
     try:
         context = browser.context(cookies, key)
     except BrowserError:
-        return {"status": "error", "note": "服务器上的浏览器没有回应"}
+        return {"status": "error", "note": "浏览服务暂无响应，请稍后重试"}
     try:
         result = _look(conn, settings, key, user_id, prefs, conf, context, sleep)
     finally:
@@ -150,7 +150,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
         cards: list[dict] = []
         debug: list[dict] = []
         for i, search in enumerate(conf["searches"]):
-            step(f"搜「{search['label']}」", i)
+            step(f"检索「{search['label']}」", i)
             got = read(page, search["url"], site, True, sleep)
             counts["searched"] += 1
             if got.get("blocked"):
@@ -159,18 +159,18 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
             if not got.get("cards") and len(debug) < 3:
                 debug.append({k: got.get(k) for k in ("url", "title", "head", "links")})
         if not cards:
-            return {**counts, "status": "nothing", "note": "搜索页里没认出岗位", "debug": debug}
+            return {**counts, "status": "nothing", "note": "未能识别检索结果", "debug": debug}
 
         chosen = pick(conn, llm, settings.score_model, prefs, key, cards, conf["maxOpen"], user_id=user_id)
         counts["found"] = chosen["found"]
         total = counts["searched"] + len(chosen["open"])
         set_state(conn, key, user_id=user_id, total=total)
         if not chosen["open"]:
-            return {**counts, "status": "ok", "note": "没有新岗位"}
+            return {**counts, "status": "ok", "note": "暂无新岗位"}
 
         unsaved = 0
         for j, url in enumerate(chosen["open"]):
-            step("读岗位", counts["searched"] + j)
+            step("解析岗位", counts["searched"] + j)
             got = read(page, url, site, False, sleep)
             if got.get("blocked"):
                 return {**counts, "status": got["blocked"], "url": got.get("url")}
@@ -193,7 +193,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
                         WHERE user_id = ? AND job_id IN ({marks}) AND filter_reason IS NULL""",
                     [user_id, *out["job_ids"]]).fetchone()["n"]
         set_state(conn, key, user_id=user_id, done=total)
-        return {**counts, "status": "ok", "note": f"{unsaved} 个岗位没存上" if unsaved else ""}
+        return {**counts, "status": "ok", "note": f"{unsaved} 个岗位保存失败" if unsaved else ""}
     finally:
         page.close()
 
@@ -204,7 +204,7 @@ def run_site(conn: sqlite3.Connection, settings: Settings, key: str, user_id: in
     handle = _lock(settings)
     started = now_iso()
     try:
-        set_state(conn, key, user_id=user_id, running=1, stop=0, phase="准备", done=0, total=0)
+        set_state(conn, key, user_id=user_id, running=1, stop=0, phase="准备中", done=0, total=0)
         try:
             result = _visit(conn, settings, key, user_id, browser or ServerBrowser(settings), sleep)
         except Stop:
@@ -233,11 +233,11 @@ def why_not_now(conn: sqlite3.Connection, key: str, user_id: int) -> str | None:
     """Why a look by hand can't start right now, or None when it can."""
     busy = running_now(conn)
     if busy:
-        return f"助手正在看{busy}，等它看完"
+        return f"正在检索{busy}，请稍候"
     prev = last_run(conn, key, user_id)
     finished = parse_time(prev["finished_at"]) if prev else None
     if prev and prev.get("status") in ("ok", "nothing") and finished and datetime.now(timezone.utc) - finished < MANUAL_COOLDOWN:
-        return "刚看过一轮，过一小时再来"
+        return "近期已检索，请一小时后重试"
     return None
 
 
@@ -264,12 +264,12 @@ def run_due(conn: sqlite3.Connection, settings: Settings, *, browser=None, sleep
         for uid in logins.switched_on(conn, key):
             name = f"{key}@{uid}"
             if get_state(conn, key, uid)["risk"]:
-                report[name] = {"skipped": "等你处理"}
+                report[name] = {"skipped": "待用户处理"}
                 continue
             prev = last_run(conn, key, uid)
             started = parse_time(prev["started_at"]) if prev else None
             if started and started >= since:
-                report[name] = {"skipped": "这一轮看过了"}
+                report[name] = {"skipped": "本轮已检索"}
                 continue
             try:
                 report[name] = run_site(conn, settings, key, uid, browser=browser, sleep=sleep)

@@ -92,9 +92,9 @@ def test_a_turn_streams_the_reply_and_passes_the_system_prompt_by_file(bridge):
 
 def test_errors_and_bad_requests_come_back_as_errors(bridge):
     assert ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "FAIL please"})[-1] == \
-        {"type": "error", "message": "助手出错了：API Error: quota"}
-    assert ask(bridge, {"session_id": "not-a-uuid", "system": "s", "prompt": "x"})[-1]["message"] == "请求格式不对"
-    assert ask(bridge, {"session_id": SID, "system": "s", "prompt": "   "})[-1]["message"] == "请求格式不对"
+        {"type": "error", "message": "助手服务异常：API Error: quota"}
+    assert ask(bridge, {"session_id": "not-a-uuid", "system": "s", "prompt": "x"})[-1]["message"] == "请求格式有误"
+    assert ask(bridge, {"session_id": SID, "system": "s", "prompt": "   "})[-1]["message"] == "请求格式有误"
 
 
 def test_a_deleted_chat_leaves_no_record_behind(bridge):
@@ -105,7 +105,7 @@ def test_a_deleted_chat_leaves_no_record_behind(bridge):
         ask(bridge, {"session_id": sid, "resume": False, "system": "s", "prompt": "你好"})
     assert kept() == [SID, other]
     for bad in (["../" + SID], ["*"], [SID, "x"], SID, None):
-        assert ask(bridge, {"forget": bad}) == [{"type": "error", "message": "请求格式不对"}]
+        assert ask(bridge, {"forget": bad}) == [{"type": "error", "message": "请求格式有误"}]
     assert kept() == [SID, other]
     assert ask(bridge, {"forget": [SID]}) == [{"type": "done"}]
     assert kept() == [other]
@@ -124,7 +124,7 @@ def test_a_first_turn_that_fails_leaves_no_record(bridge):
 def test_a_session_claude_code_has_deleted_is_reported_as_gone(bridge):
     records = bridge.parent / ".claude" / "projects" / "-work"
     assert ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "还在吗"}) == \
-        [{"type": "error", "gone": True, "message": "这个对话的记录已经不在了"}]
+        [{"type": "error", "gone": True, "message": "该对话记录已不存在"}]
     assert not records.exists()  # Claude Code wasn't even started
     # One that is a day past its month but still there goes on: it counts as used before Claude Code cleans up.
     ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "你好"})

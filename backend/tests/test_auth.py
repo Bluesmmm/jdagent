@@ -62,7 +62,7 @@ def test_members_change_their_own_board_but_not_the_boards_sources(board):
                                ("get", "/api/site-wishes", None), ("get", "/api/accounts", None),
                                ("post", "/api/jobs/import", {"items": [{"text": "x"}]})):
         resp = getattr(board, method)(path, json=body) if body is not None else getattr(board, method)(path)
-        assert resp.status_code == 403 and resp.json()["detail"] == "只有管理员能用", path
+        assert resp.status_code == 403 and resp.json()["detail"] == "仅限管理员操作", path
     with board.websocket_connect("/api/browser/boss/live") as live:  # their own login view, in a context of their own
         assert live.receive_json()["type"] == "error"  # tests have no browser
     assert board.post("/api/auth/password", json={"old": "member-password-1", "new": "member-password-2"}).status_code == 200
@@ -72,7 +72,7 @@ def test_wrong_passwords_lock_the_account_for_a_while(board):
     for _ in range(5):
         assert login(board, "Boss", "nope-nope").status_code == 401
     resp = login(board, "Boss", "admin-password-1")
-    assert resp.status_code == 429 and "分钟后再试" in resp.json()["detail"]
+    assert resp.status_code == 429 and "分钟后重试" in resp.json()["detail"]
     # Another account is not affected.
     assert login(board, "viewer", "member-password-1").status_code == 200
 
@@ -139,7 +139,7 @@ def test_new_accounts_wait_for_an_admin(board):
     assert resp.status_code == 200 and resp.json()["pending"] is True
     assert board.post("/api/auth/signup", json={"username": "NEWCOMER", "password": "x" * 9, "nickname": "又一个"}).status_code == 422
     resp = login(board, "newcomer", "new-password-1")
-    assert resp.status_code == 403 and "等管理员" in resp.json()["detail"]
+    assert resp.status_code == 403 and "等待管理员审核" in resp.json()["detail"]
     assert login(board, "newcomer", "wrong-password").status_code == 401  # pending shows only with the right password
 
     admin = TestClient(api.app)

@@ -63,7 +63,7 @@ def test_an_email_code_signs_up_with_a_nickname_then_signs_in_once_approved(site
     code = code_in(sent)
     # Another code within the minute is refused; the one sent stays good.
     again = client.post("/api/auth/email/code", json={"email": "new.person@example.com"})
-    assert again.status_code == 429 and "秒后可以再发" in again.json()["detail"] and len(sent) == 1
+    assert again.status_code == 429 and "秒后重新获取" in again.json()["detail"] and len(sent) == 1
 
     wrong = "000000" if code != "000000" else "111111"
     assert client.post("/api/auth/email/verify", json={"email": "new.person@example.com", "code": wrong}).status_code == 401
@@ -85,7 +85,7 @@ def test_an_email_code_signs_up_with_a_nickname_then_signs_in_once_approved(site
     conn.commit()
     client.post("/api/auth/email/code", json={"email": "new.person@example.com"})
     resp = client.post("/api/auth/email/verify", json={"email": "new.person@example.com", "code": code_in(sent)})
-    assert resp.status_code == 403 and "等管理员" in resp.json()["detail"]
+    assert resp.status_code == 403 and "等待管理员审核" in resp.json()["detail"]
 
     boss = admin()
     assert boss.post(f"/api/accounts/{row['id']}/approve").status_code == 200

@@ -109,7 +109,7 @@ def test_add_reads_company_title_and_city_from_a_pasted_page(tmp_path, monkeypat
 
     # Nothing to read and nothing typed: ask for one or the other.
     resp = client.post("/api/jobs", json={"url": URL, "jd": "短"})
-    assert resp.status_code == 422 and "整页" in resp.json()["detail"]
+    assert resp.status_code == 422 and "岗位页面内容" in resp.json()["detail"]
 
 
 def test_import_endpoint_follows_the_source_switch_and_the_score_floor(tmp_path, monkeypatch):

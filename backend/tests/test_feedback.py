@@ -68,7 +68,7 @@ def test_one_reply_at_a_time_per_account(env):
     api._in_flight_users.add(1)
     try:
         resp = client.post("/api/chat/send", json={"conversation_id": second, "text": "这简历如何？"})
-        assert resp.status_code == 409 and "还在回答" in resp.json()["detail"]
+        assert resp.status_code == 409 and "正在回复" in resp.json()["detail"]
     finally:
         api._in_flight_users.discard(1)
     bridge.replies = ["好的"]
@@ -84,5 +84,5 @@ def test_the_confirm_card_says_what_happens_in_plain_words(tmp_path):
     f = askme.save_file(conn, uid, "简历.pdf", "pdf", 10, "后训练")
     user = {"id": uid, "username": "u1"}
     note = askme.preview(conn, user, {"resumeFile": f["id"], "keywordsAdd": ["Agent"]})
-    assert note == "换简历后所有岗位要重新打一遍分，大约二十分钟；日报和以后的打分会按新的说法来"
-    assert askme.preview(conn, user, {}) == "看板上现在的岗位不受影响"
+    assert note == "更换简历后，全部岗位将重新评分，约需二十分钟；后续的推荐与评分将采用新的内容"
+    assert askme.preview(conn, user, {}) == "当前岗位不受影响"

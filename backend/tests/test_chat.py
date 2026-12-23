@@ -145,14 +145,14 @@ def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env)
     said = agent_messages(events)
     assert said[0]["text"] == "看了你的简历，你做了 5 年强化学习和评测。" and said[1]["step"] == 2
     assert "强化学习、模型评测经验" in bridge.requests[0]["prompt"] and bridge.requests[0]["resume"] is False
-    assert "第 1 步「认识你」" in bridge.requests[0]["system"] and "不限职业" in bridge.requests[0]["system"]
+    assert "第 1 步「个人背景」" in bridge.requests[0]["system"] and "不限职业" in bridge.requests[0]["system"]
     # The options come from what the agent learnt (too-long ones left out), plus 其他方向.
     assert said[1]["choices"] == ["后训练", "强化学习", "模型评测", "推理与平台", "安全与对齐", "其他方向"]
-    assert "下一步「方向」" in bridge.requests[0]["system"]
+    assert "下一步「求职方向」" in bridge.requests[0]["system"]
 
     events = send(client, cid, "后训练、强化学习")
     # Regions offered are places the board knows (火星 isn't; Tokyo is 东京).
-    assert agent_messages(events)[-1]["choices"] == ["新加坡", "香港", "东京", "需要公司办签证"]
+    assert agent_messages(events)[-1]["choices"] == ["新加坡", "香港", "东京", "需要雇主提供签证"]
     events = send(client, cid, "亚洲吧")  # too vague: asked once more, same step
     assert [m.get("step") for m in agent_messages(events)] == [None]
     events = send(client, cid, "新加坡、香港，要办签证")
@@ -163,13 +163,13 @@ def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env)
     assert any(e["type"] == "status" for e in events)
     card = agent_messages(events)[-1]["draft"]
     assert card["cities"] == ["香港", "新加坡"] and card["directions"]["优先"] == ["后训练", "强化学习"]
-    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位要能办工作签证"
+    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位须由雇主提供工作签证"
     assert card["companies"] == ["Sea AI Lab"]
     assert all(r["resume"] is True for r in bridge.requests[1:])  # one Claude Code session for the whole interview
 
     bridge.replies = [f'改好了：不看推理。<<<结果 {json.dumps({**DRAFT, "settings": {**DRAFT["settings"], "directions": {**DRAFT["settings"]["directions"], "推理与平台": 0}}}, ensure_ascii=False)}>>>']
     events = send(client, cid, "推理方向不看")
-    assert agent_messages(events)[-1]["draft"]["directions"]["不看"] == ["推理与平台", "安全与对齐"]
+    assert agent_messages(events)[-1]["draft"]["directions"]["不考虑"] == ["推理与平台", "安全与对齐"]
 
     assert client.post("/api/interview/confirm").status_code == 200
     assert scored == [member]
@@ -196,9 +196,9 @@ def test_ask_me_answers_and_proposes_changes_that_apply_only_when_accepted(env):
     msg = agent_messages(events)[0]
     proposal = msg["proposal"]
     assert proposal["effect"] == {"smallTeams": "hide", "blockedAdd": ["外包"]}
-    assert ["0–20 人团队", "降权", "不看"] in proposal["changes"] and proposal["status"] is None
-    assert "现在的偏好" in bridge.requests[0]["system"] and "改动" in bridge.requests[0]["system"]
-    assert client.get("/api/me").json()["settings"]["smallTeams"] == "downrank"  # nothing changes before 记住
+    assert ["0–20 人团队", "次要", "不考虑"] in proposal["changes"] and proposal["status"] is None
+    assert "当前的求职偏好" in bridge.requests[0]["system"] and "改动" in bridge.requests[0]["system"]
+    assert client.get("/api/me").json()["settings"]["smallTeams"] == "downrank"  # nothing changes before 确认修改
 
     assert client.post(f"/api/chat/messages/{msg['id']}/apply").status_code == 200
     settings = client.get("/api/me").json()["settings"]
@@ -254,11 +254,11 @@ def test_a_chat_stays_whole_when_it_cannot_be_deleted_everywhere(env, monkeypatc
     send(client, cid, "你好")
     monkeypatch.setattr(api, "_in_flight", {cid})
     busy = client.delete(f"/api/chat/conversations/{cid}")
-    assert busy.status_code == 409 and "等它写完" in busy.json()["detail"]
+    assert busy.status_code == 409 and "请稍后再删除" in busy.json()["detail"]
     monkeypatch.setattr(api, "_in_flight", set())
     monkeypatch.setattr(askme, "SOCKET", bridge.path + ".away")
     away = client.delete(f"/api/chat/conversations/{cid}")
-    assert away.status_code == 503 and away.json()["detail"] == "助手暂时连不上，稍后再试"
+    assert away.status_code == 503 and away.json()["detail"] == "助手服务暂不可用，请稍后重试"
     assert [m["text"] for m in client.get(f"/api/chat/conversations/{cid}").json()["messages"]] == ["你好", "好"]
 
     failed = client.post("/api/chat/conversations").json()["id"]
@@ -390,7 +390,7 @@ def docx_bytes(paragraphs):
 def test_uploads_are_checked(env):
     client, bridge, scored, member, path = env
     login(client, "owner", "owner-password")
-    assert client.post("/api/chat/upload?name=a.exe", content=b"MZ").json()["detail"].startswith("只支持")
+    assert client.post("/api/chat/upload?name=a.exe", content=b"MZ").json()["detail"].startswith("仅支持")
     ok = client.post("/api/chat/upload?name=cv.docx", content=docx_bytes(["王小明 | 13812345678",
                                                                            "五年强化学习经验，做过 RLHF 和模型评测，带过三个人的小组。"]))
     assert ok.status_code == 200 and ok.json()["kind"] == "docx"
@@ -399,7 +399,7 @@ def test_uploads_are_checked(env):
     kept = conn.execute("SELECT text FROM user_files WHERE id = ?", (ok.json()["id"],)).fetchone()["text"]
     assert kept.startswith("【姓名】 | 【电话】") and "王小明" not in kept and "13812345678" not in kept
     conn.close()
-    assert client.post("/api/chat/upload?name=a.doc", content=b"x").json()["detail"].startswith("老的 .doc")
+    assert client.post("/api/chat/upload?name=a.doc", content=b"x").json()["detail"].startswith("暂不支持 .doc")
 
 
 def test_members_have_a_daily_upload_cap(env, monkeypatch):
@@ -411,4 +411,4 @@ def test_members_have_a_daily_upload_cap(env, monkeypatch):
     text = "五年强化学习经验，做过 RLHF 和模型评测，带过三个人的小组。".encode()
     assert client.post("/api/chat/upload?name=a.txt", content=text).status_code == 200
     capped = client.post("/api/chat/upload?name=b.txt", content=text)
-    assert capped.status_code == 429 and "明天" in capped.json()["detail"]
+    assert capped.status_code == 429 and "请明日再试" in capped.json()["detail"]

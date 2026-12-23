@@ -25,7 +25,7 @@ def _sender(settings: Settings) -> str:
 
 def send_mail(settings: Settings, to: str, subject: str, text: str, html: str | None = None) -> None:
     if not mail_ready(settings):
-        raise MailError("没有配置发信")
+        raise MailError("邮件服务尚未配置")
     msg = EmailMessage()
     msg["From"] = _sender(settings)
     msg["To"] = to
@@ -53,11 +53,11 @@ def send_mail(settings: Settings, to: str, subject: str, text: str, html: str | 
 def code_mail(code: str) -> tuple[str, str, str]:
     """(subject, text, html) of a sign-in code."""
     subject = f"登录验证码 {code}"
-    text = (f"你的登录验证码是 {code}，10 分钟内有效。\n\n"
-            "如果不是你本人在登录，忽略这封邮件就好，没有验证码别人登录不了。")
+    text = (f"您的登录验证码为 {code}，10 分钟内有效。\n\n"
+            "如非您本人操作，请忽略本邮件。未持有验证码，他人无法登录您的账号。")
     html = f"""<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;color:#141413;max-width:420px">
-<p style="font-size:15px">你的登录验证码是</p>
+<p style="font-size:15px">您的登录验证码为</p>
 <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:8px 0 16px">{code}</p>
-<p style="font-size:13px;color:#75736b">10 分钟内有效。如果不是你本人在登录，忽略这封邮件就好。</p>
+<p style="font-size:13px;color:#75736b">10 分钟内有效。如非您本人操作，请忽略本邮件。</p>
 </div>"""
     return subject, text, html

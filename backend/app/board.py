@@ -178,7 +178,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
         "DEMO_RESUMES": resumes,
         "DEMO_JOBS": board_jobs(conn, uid, daily_count=settings.get("dailyCount")),
         "DEMO_SYNC": {
-            "syncedAgo": ago(last["finished_at"])[0] if last else "还没有同步过",
+            "syncedAgo": ago(last["finished_at"])[0] if last else "尚未",
             "repaired": [],
             "trackedCompanies": conn.execute("SELECT COUNT(*) AS n FROM companies WHERE active = 1 AND ats != 'manual'").fetchone()["n"],
             "xPosts": 0,

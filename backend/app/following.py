@@ -16,7 +16,7 @@ from .db import OWNER_ID, now_iso
 
 MAX_FOLLOWED = 30
 RECHECK_DAYS = 7
-STATUS_TEXT = {"new": "正在找它的招聘页", "reading": "已经在读", "unsupported": "暂时读不了"}
+STATUS_TEXT = {"new": "正在检索招聘页面", "reading": "已同步", "unsupported": "暂不支持"}
 _lock = threading.Lock()
 
 
@@ -123,7 +123,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
         if key and key in (name_key(r["name"]), name_key(r["short_name"] or "")):
             if r["ats"] in readable:
                 conn.execute("UPDATE companies SET active = 1 WHERE id = ?", (r["id"],))
-                return r["id"], "" if r["name"].lower() == name.lower() else f"就是「{r['name']}」"
+                return r["id"], "" if r["name"].lower() == name.lower() else f"对应「{r['name']}」"
             name = r["name"]  # known but not read yet: what is found is filed under it
             break
     # First the careers site the model knows (big employers'), read to see which hiring system it runs on.
@@ -135,7 +135,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
         if board and board[0] in readable:
             ats, slug = board
             return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
-                                         "origin": "followed"}, merge=True), f"招聘页：{_host(url)}"
+                                         "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
     # Then a web search (small companies' boards often show up there directly).
     candidates: list[str] = []  # careers pages from the search, one per site, job boards left out
     for query in (f"{name} careers jobs", f"{name} 招聘 官网"):
@@ -144,7 +144,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
             ats, slug = detect_ats(url)
             if ats in readable:
                 return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
-                                             "origin": "followed"}, merge=True), f"招聘页：{_host(url)}"
+                                             "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
             host = _host(url).lower()
             if (re.search(r"career|jobs|join|招聘|加入我们", url + (result.get("title") or ""), re.I)
                     and not JOB_BOARDS.search(host) and all(_host(c).lower() != host for c in candidates)):
@@ -155,15 +155,15 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
         if board and board[0] in readable:
             ats, slug = board
             return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
-                                         "origin": "followed"}, merge=True), f"招聘页：{_host(url)}"
+                                         "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
     board = finder.resolve_board(name, None)  # small companies' usual boards, by name
     if board and board[0] in readable:
         ats, slug = board
         careers = candidates[0] if candidates else None
         return upsert_company(conn, {"name": name, "careers_url": careers, "ats": ats, "ats_slug": slug,
-                                     "origin": "followed"}, merge=True), f"招聘页：{ats}"
+                                     "origin": "followed"}, merge=True), f"招聘系统：{ats}"
     careers = (known_urls or candidates or [None])[0]
-    return None, f"它的招聘页在 {_host(careers)}，下周再试" if careers else "没找到招聘页，下周再找"
+    return None, f"招聘页面 {_host(careers)}，将于下周重试" if careers else "未找到招聘页面，将于下周重试"
 
 
 # Job boards and other sites that list a company's jobs but aren't its careers site.

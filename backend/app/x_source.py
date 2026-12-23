@@ -73,7 +73,7 @@ def search(http: httpx.Client, bearer: str, query: str, since_id: str | None = N
         params["since_id"] = since_id
     resp = http.get(SEARCH_URL, params=params, headers={"Authorization": f"Bearer {bearer}"}, timeout=30)
     if resp.status_code == 429:
-        raise XError("X 的请求次数暂时用完了，晚点再试")
+        raise XError("X 请求次数已达上限，请稍后重试")
     if resp.status_code != 200:
         raise XError(f"X 返回 {resp.status_code}：{resp.text[:200]}")
     body = resp.json()
@@ -222,7 +222,7 @@ def start_x_in_background(settings: Settings) -> None:
             with httpx.Client(timeout=settings.http_timeout, follow_redirects=True) as http:
                 llm = GLMClient(settings, conn)
                 run_x(conn, settings, prefs, http, llm)
-                set_state(conn, "x", phase="打分中")
+                set_state(conn, "x", phase="评分中")
                 for uid in scoring_users(conn):
                     score_pending(conn, llm, user_settings(conn, uid), settings.score_model,
                                   workers=settings.score_workers, user_id=uid)

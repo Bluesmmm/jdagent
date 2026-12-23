@@ -168,7 +168,7 @@ class Discovery:
     def propose(self, regions: list[str], directions: list[str], known: list[str], results: list[dict],
                 types: list[str] | None = None, group: dict | None = None) -> list[dict]:
         schema = {"companies": [{"name": "公司名", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
-                                 "why": "40 字以内：为什么值得看", "evidence_url": "必须是下面某条结果的链接",
+                                 "why": "40 字以内，正式的书面语：推荐理由", "evidence_url": "必须是下面某条结果的链接",
                                  "site": "公司官网首页", "careers_url": "结果里出现的官方招聘页，没有就留空"}]}
         lines = "\n".join(f"[{i}] {r['title']} | {r['url']} | {r['date']}\n{r['snippet']}" for i, r in enumerate(results))
         return self._ask("discover-search", f"""下面是网页搜索结果。找出正在 {"、".join(regions)} 招聘以下方向岗位的公司或研究机构：{"、".join(directions)}。
@@ -184,7 +184,7 @@ class Discovery:
     def brainstorm(self, regions: list[str], directions: list[str], known: list[str], types: list[str] | None = None,
                    field: str = "") -> list[dict]:
         schema = {"companies": [{"name": "公司名（用官方英文名或中文名）", "regions": regions[:1],
-                                 "company_type": "|".join(types or ["公司类型"]), "why": "40 字以内：做什么、为什么适合",
+                                 "company_type": "|".join(types or ["公司类型"]), "why": "40 字以内，正式的书面语：主营业务与推荐理由",
                                  "site": "公司官网首页", "careers_url": "官方招聘页 URL（不确定就留空，不要编造）"}]}
         about = f"求职者：{field}\n" if field else ""
         return self._ask("discover-model", f"""{about}推荐在 {"、".join(regions)} 可能在招以下方向岗位的雇主：{"、".join(directions)}。
@@ -197,7 +197,7 @@ class Discovery:
               types: list[str] | None = None, field: str = "", decided: dict | None = None) -> list[dict]:
         """New companies like one kind of those on the account's list (taste.py)."""
         schema = {"companies": [{"name": "公司的正式名称", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
-                                 "why": "40 字以内：做什么，和他名单里的哪家像、像在哪里",
+                                 "why": "40 字以内，正式的书面语：主营业务，与名单中哪家公司相近、相近之处",
                                  "site": "公司官网首页", "careers_url": "官方招聘页（不确定就留空，不要编造）"}]}
         said = "".join(f"\n{label}：{'、'.join(names)}" for label, names in (
             ("他从以前的推荐里关注了", (decided or {}).get("added")), ("他看过后说不感兴趣（少推荐这样的）", (decided or {}).get("dismissed"))) if names)
@@ -432,7 +432,7 @@ class Discovery:
         for _ in range(2 if mine else 1):  # another kind when nothing came of the first
             if mine:
                 group = taste.group_for(mine)
-                taste.step(user_id, f"正在找像{'、'.join(group['members'][:2])}的公司")
+                taste.step(user_id, f"正在检索与{'、'.join(group['members'][:2])}同类的公司")
                 decided = {k: [r["name"] for r in self.conn.execute(
                     "SELECT name FROM company_suggestions WHERE user_id = ? AND status = ? ORDER BY decided_at DESC LIMIT 12", (user_id, k))]
                     for k in ("added", "dismissed")}
@@ -440,11 +440,11 @@ class Discovery:
                 candidates = [{**c, "source": "model", "pages": []}
                               for c in self.alike(group, mine["traits"], enabled, words, names, types, field, decided)]
                 candidates += self._searched(regions, f"{group['name']} {words[0]}", english, words, names, types, group)
-                taste.step(user_id, "正在核对它们的招聘页")
+                taste.step(user_id, "正在核验招聘信息")
                 found = self._find(candidates, known, enabled, enabled, words, field, title)
                 taste.done_with_group(self.conn, user_id, mine)
             else:
-                taste.step(user_id, "正在找这个方向在招的公司")
+                taste.step(user_id, "正在检索相关招聘企业")
                 regions = todays_regions(enabled, today)
                 candidates = self._searched(regions, " ".join(words[:2]), english, words, names, types, None)
                 candidates += [{**c, "source": "model", "pages": []}

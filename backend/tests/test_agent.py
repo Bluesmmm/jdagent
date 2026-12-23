@@ -155,7 +155,7 @@ def test_sources_page_endpoints(tmp_path, monkeypatch):
     boss = next(s for s in client.get("/api/sources").json() if s["key"] == "boss")
     assert boss["enabled"] is True and boss["state"]["running"] is True and boss["state"]["loggedIn"] is True
     # While it runs, a second look is refused.
-    assert "正在看" in client.post("/api/agent/boss/run").json()["detail"]
+    assert "正在检索" in client.post("/api/agent/boss/run").json()["detail"]
 
     assert client.post("/api/agent/boss/stop").status_code == 200
     assert client.post("/api/agent/nope/stop").status_code == 404
@@ -329,8 +329,8 @@ def test_a_look_reads_searches_opens_new_jobs_and_reports(agent_env, monkeypatch
     run = agent_run.last_run(conn, "boss", 1)
     assert run["status"] == "ok" and run["kept"] == 2
     # Right after a look, another by hand waits an hour; the 09:30 / 15:30 look skips a site this look already saw.
-    assert agent_run.why_not_now(conn, "boss", 1) == "刚看过一轮，过一小时再来"
-    assert agent_run.run_due(conn, settings, browser=browser, sleep=lambda s: None)["boss@1"] == {"skipped": "这一轮看过了"}
+    assert agent_run.why_not_now(conn, "boss", 1) == "近期已检索，请一小时后重试"
+    assert agent_run.run_due(conn, settings, browser=browser, sleep=lambda s: None)["boss@1"] == {"skipped": "本轮已检索"}
 
 
 def test_a_verification_stops_the_look_until_you_deal_with_it(agent_env, monkeypatch):
@@ -344,7 +344,7 @@ def test_a_verification_stops_the_look_until_you_deal_with_it(agent_env, monkeyp
     assert state["risk"] == "verify" and "query=" in state["risk_url"]
     conn.execute("DELETE FROM runs")
     conn.commit()
-    assert agent_run.run_due(conn, settings, browser=browser, sleep=lambda s: None)["boss@1"] == {"skipped": "等你处理"}
+    assert agent_run.run_due(conn, settings, browser=browser, sleep=lambda s: None)["boss@1"] == {"skipped": "待用户处理"}
 
 
 def test_a_look_needs_a_login_and_can_be_stopped(agent_env, monkeypatch):
@@ -381,7 +381,7 @@ def test_one_look_at_a_time(agent_env):
         handle.close()
     # Anyone's look holds the one browser: another account's look by hand waits.
     agent_run.set_state(conn, "boss", user_id=1, running=1)
-    assert agent_run.why_not_now(conn, "linkedin", 2) == "助手正在看BOSS直聘，等它看完"
+    assert agent_run.why_not_now(conn, "linkedin", 2) == "正在检索BOSS直聘，请稍候"
     # A run whose process died stops counting as running after a while.
     conn.execute("UPDATE agent_state SET updated_at = '2026-01-01T00:00:00+00:00' WHERE site = 'boss@1'")
     conn.commit()

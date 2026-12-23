@@ -40,7 +40,7 @@ PICK_PROMPT = """你在帮一个找工作的人找值得关注的 X 博主：经
 这个人：{about}
 下面是最近发过相关帖子的账号，每个带简介、粉丝数和最近的几条帖子。挑出值得推荐给他的，最多 {n} 个，最值得的在前。
 这些不要：公司官方账号和公司自己的招聘专员（他们只发自己公司的岗位，另有渠道）、找工作的人、卖课和广告、只偶尔提到一次的、和他的领域无关的。
-只输出 JSON：{{"pick": [{{"username": "账号，不带 @", "why": "20 字以内：为什么值得关注"}}]}}；一个都不值得就输出 {{"pick": []}}。"""
+只输出 JSON：{{"pick": [{{"username": "账号，不带 @", "why": "20 字以内，书面语：推荐关注的理由"}}]}}；一个都不值得就输出 {{"pick": []}}。"""
 
 
 class BloggerError(Exception):
@@ -58,7 +58,7 @@ def clean_handle(raw) -> str | None:
 def _get(http: httpx.Client, bearer: str, url: str, params: dict) -> dict:
     resp = http.get(url, params=params, headers={"Authorization": f"Bearer {bearer}"}, timeout=30)
     if resp.status_code == 429:
-        raise BloggerError("X 的请求次数暂时用完了，晚点再试")
+        raise BloggerError("X 请求次数已达上限，请稍后重试")
     if resp.status_code == 404:
         return {}
     if resp.status_code != 200:
@@ -117,7 +117,7 @@ def suggestions(conn: sqlite3.Connection, user_id: int) -> list[dict]:
 
 
 def decide(conn: sqlite3.Connection, user_id: int, sid: int, accept: bool) -> dict | None:
-    """关注 or 不用了 on a suggestion of this account's; None when there is no such suggestion."""
+    """关注 or 不感兴趣 on a suggestion of this account's; None when there is no such suggestion."""
     row = conn.execute("SELECT * FROM blogger_suggestions WHERE id = ? AND user_id = ?", (sid, user_id)).fetchone()
     if not row:
         return None

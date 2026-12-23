@@ -23,9 +23,9 @@ class FileError(ValueError):
 def kind_of(name: str) -> str:
     ext = ("." + name.rsplit(".", 1)[-1].lower()) if "." in name else ""
     if ext == ".doc":
-        raise FileError("老的 .doc 格式读不了，另存为 .docx 或 PDF 再传")
+        raise FileError("暂不支持 .doc 格式，请另存为 .docx 或 PDF 后上传")
     if ext not in KINDS:
-        raise FileError("只支持 PDF、Word（.docx）、Markdown、TXT 和图片（JPG、PNG）")
+        raise FileError("仅支持 PDF、Word（.docx）、Markdown、TXT 及图片（JPG、PNG）格式")
     return KINDS[ext]
 
 
@@ -43,7 +43,7 @@ def _docx(data: bytes) -> str:
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             xml = z.read("word/document.xml")
     except (zipfile.BadZipFile, KeyError) as exc:
-        raise FileError("这个 Word 文件打不开，可能已经损坏") from exc
+        raise FileError("该 Word 文件无法打开，可能已损坏") from exc
     root = ElementTree.fromstring(xml)
     lines = []
     for para in root.iter(f"{W}p"):

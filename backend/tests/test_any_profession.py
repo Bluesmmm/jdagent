@@ -112,7 +112,7 @@ def test_ask_me_edits_their_own_lists(tmp_path):
     assert effect["directions"] == {"甜品主厨": 2} and effect["directionsRemove"] == ["西餐"]
     assert effect["cities"] == {"东京": True} and effect["citiesRemove"] == ["大阪"] and effect["homeCountry"] == "新加坡"
     rows = describe_effect(conn, user, effect)
-    assert ["甜品主厨", "", "可以"] in rows and ["西餐", "不看", "去掉"] in rows and ["东京", "", "看"] in rows
+    assert ["甜品主厨", "", "可接受"] in rows and ["西餐", "不考虑", "移除"] in rows and ["东京", "", "纳入"] in rows
     assert ["薪资下限", "6,000 新币/月", "7,000 新币/月"] in rows and ["关注", "", "Raffles Hotel"] in rows
     after = new_settings(user_settings(conn, uid), effect)
     assert "西餐" not in after["directions"] and "大阪" not in after["cities"] and after["cities"]["东京"] is True

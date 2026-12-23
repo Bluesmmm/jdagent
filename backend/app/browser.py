@@ -23,7 +23,7 @@ from .config import Settings
 
 MAX_MESSAGE = 64 * 1024 * 1024
 URL_SAFE = ":/?&=%#~+@,;!$*'()"
-DOWN = "服务器上的浏览器没有回应"
+DOWN = "浏览服务暂无响应，请稍后重试"
 
 
 class BrowserError(Exception):
@@ -36,7 +36,7 @@ def devtools_url(settings: Settings) -> str:
     try:
         ip = socket.gethostbyname(host)
     except OSError as exc:
-        raise BrowserError("服务器上的浏览器没有启动") from exc
+        raise BrowserError("浏览服务未启动") from exc
     return f"http://{ip}:{port or '9223'}"
 
 
@@ -179,7 +179,7 @@ class Page:
         try:
             return json.loads(self.ws.recv(timeout=left))
         except WebSocketException as exc:
-            raise BrowserError("浏览器的标签页被关掉了") from exc
+            raise BrowserError("页面连接已中断") from exc
 
     def send(self, method: str, params: dict | None = None, timeout: float = 30.0) -> dict:
         self.seq += 1
@@ -187,13 +187,13 @@ class Page:
         try:
             self.ws.send(json.dumps({"id": mid, "method": method, "params": params or {}}))
         except WebSocketException as exc:
-            raise BrowserError("浏览器的标签页被关掉了") from exc
+            raise BrowserError("页面连接已中断") from exc
         deadline = time.monotonic() + timeout
         while True:
             try:
                 msg = self._recv(deadline, method)
             except TimeoutError as exc:
-                raise BrowserError(f"浏览器太久没有回应（{method}）") from exc
+                raise BrowserError(f"浏览服务响应超时（{method}）") from exc
             if msg.get("id") == mid:
                 if "error" in msg:
                     raise BrowserError(f"{method}: {msg['error'].get('message', '')}")
@@ -206,7 +206,7 @@ class Page:
         self.events.clear()
         result = self.send("Page.navigate", {"url": url}, timeout)
         if result.get("errorText"):
-            raise BrowserError(f"打不开页面：{result['errorText']}")
+            raise BrowserError(f"页面无法打开：{result['errorText']}")
         deadline = time.monotonic() + timeout
         while not any(e.get("method") == "Page.loadEventFired" for e in self.events):
             try:

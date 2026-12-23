@@ -29,13 +29,13 @@ def _box():
 
     raw = os.environ.get(KEY_ENV)
     if not raw:
-        raise LoginError("服务器还没配置保存登录用的密钥")
+        raise LoginError("登录信息加密服务尚未配置")
     try:
         key = base64.b64decode(raw, validate=True)
     except ValueError as exc:
-        raise LoginError("保存登录用的密钥格式不对") from exc
+        raise LoginError("登录信息加密密钥格式有误") from exc
     if len(key) != 32:
-        raise LoginError("保存登录用的密钥格式不对")
+        raise LoginError("登录信息加密密钥格式有误")
     return AESGCM(key)
 
 
@@ -56,7 +56,7 @@ def unseal(token: str, user_id: int, site: str) -> bytes:
         blob = base64.b64decode(token, validate=True)
         return _box().decrypt(blob[:12], blob[12:], _aad(user_id, site))
     except (ValueError, InvalidTag) as exc:
-        raise LoginError("保存的登录读不出来了，重新登录一次") from exc
+        raise LoginError("登录信息已失效，请重新登录") from exc
 
 
 def cookies(conn: sqlite3.Connection, user_id: int, site: str) -> list[dict] | None:

@@ -7,7 +7,7 @@ fields, and suggests the options for the next question from what it has learnt (
 an engineer gets 后端开发 and 互联网大厂). When an answer is too vague it asks once more. After the last step it
 drafts the whole setup — 求职画像, search keywords, what they care about, the companies they named, their own
 directions, company types, regions and salary unit, and a short resume when none was uploaded — shown as a card. The
-user can ask for changes in the chat; 就这样 applies it (confirm) and their jobs start being scored.
+user can ask for changes in the chat; 确认并开始匹配 applies it (confirm) and their jobs start being scored.
 """
 from __future__ import annotations
 
@@ -26,38 +26,38 @@ MAX_CHIP = 14
 # Each step: the question, the options shown with it, and the fields read from the answer. `suggest` asks the step
 # before for this step's options; `always` options are added to them, `fallback` ones stand in when none came.
 STEPS = [
-    {"key": "background", "title": "认识你", "upload": True, "multi": False, "chips": [],  # the page opens with the résumé card
-     "ask": "你现在做什么，做了几年？挑一件最拿得出手的事讲讲。有简历的话，拖进来就行。",
+    {"key": "background", "title": "个人背景", "upload": True, "multi": False, "chips": [],  # the page opens with the résumé card
+     "ask": "请介绍您目前的职位、从业年限，以及一段最具代表性的工作经历。您也可以直接上传简历。",
      "fields": '{"summary": "这个人的背景，一两句话", "field": "职业或行业，几个字", "location": "现在在哪个城市（不知道就留空）", '
                '"seniority": "初级|中级|高级|专家", "years": 工作年数或 null, "skills": ["主要技能，最多 8 个"]}'},
-    {"key": "directions", "title": "方向", "upload": False, "multi": True, "always": ["其他方向"], "fallback": [],
+    {"key": "directions", "title": "求职方向", "upload": False, "multi": True, "always": ["其他方向"], "fallback": [],
      "suggest": "6–8 个这个人可能想找的岗位方向，具体到岗位类别，用他这个行业里通行的叫法（比如软件行业的「后端开发」「算法研究」，"
                 "餐饮行业的「中餐主厨」「行政总厨」）",
-     "ask": "接下来最想做什么？",
+     "ask": "您希望从事哪些方向的工作？",
      "fields": '{"directions": {"方向": 0-3}}。方向用简短的岗位类别（选项里的或他自己说的）；3 优先（明确想做的），'
-               "2 可以（相关的），1 少推，0 不看（明确说不要的）"},
-    {"key": "regions", "title": "地区", "upload": False, "multi": True, "always": ["需要公司办签证"],
+               "2 可接受（相关的），1 次要，0 不考虑（明确说不要的）"},
+    {"key": "regions", "title": "工作地区", "upload": False, "multi": True, "always": ["需要雇主提供签证"],
      "fallback": ["北京", "上海", "深圳", "香港", "新加坡"],
      "suggest": "5–8 个地区：结合他现在在哪、他这个行业通常在哪里招人；只写城市或国家/地区的中文名（如 上海、新加坡、东京、日本）",
-     "ask": "想在哪里工作？需要公司办签证的话，一起选上。",
+     "ask": "您期望在哪些地区工作？如需雇主提供工作签证，请一并选择。",
      "fields": '{"cities": {"地区": true}, "home": "他现在所在的国家或地区（如 中国、香港、新加坡）", "needVisa": true/false}。'
                "地区写城市或国家/地区的中文名；用户说「哪里都行」就把 cities 留空"},
-    {"key": "companies", "title": "公司", "upload": False, "multi": True, "always": ["小团队也可以", "不要太小的团队"],
-     "fallback": ["大公司", "中小公司", "创业公司", "外企"],
+    {"key": "companies", "title": "目标公司", "upload": False, "multi": True, "always": ["接受小型团队", "不考虑小型团队"],
+     "fallback": ["大型企业", "中小型企业", "创业公司", "外资企业"],
      "suggest": "5–7 类适合他的雇主，用他这个行业里的分法（比如软件行业的「互联网大厂」「AI 创业公司」，酒店业的「国际酒店集团」「精品酒店」）",
-     "ask": "什么样的公司更对味，小团队行不行？有点名想去的，直接写名字。",
+     "ask": "您倾向于哪类企业？是否接受小型团队？如有明确的目标公司，请直接填写名称。",
      "fields": '{"companyTypes": {"类型": 0-3}, "smallTeams": "keep|downrank|hide", "companies": ["他点名想去的公司"]}'},
-    {"key": "limits", "title": "底线", "upload": False, "multi": True, "always": ["没有特别的底线"],
-     "fallback": ["不要外包和猎头"],
-     "suggest": "3–4 个选项：两三个薪资下限，用他要去的地方通常的说法和币种（比如「年薪至少 40 万」「月薪至少 6000 新币」），"
-                "再加一个他这个行业常见的底线（比如「不接受 996」「不要夜班」）",
-     "ask": "哪些不能让步？薪资、强度、坚决不碰的公司和岗位，都算。",
+    {"key": "limits", "title": "基本要求", "upload": False, "multi": True, "always": ["无特殊要求"],
+     "fallback": ["不考虑外包与猎头岗位"],
+     "suggest": "3–4 个选项：两三个薪资下限，用他要去的地方通常的说法和币种（比如「年薪不低于 40 万」「月薪不低于 6000 新币」），"
+                "再加一个他这个行业常见的底线（比如「不接受 996」「不接受夜班」）",
+     "ask": "您有哪些不可妥协的条件？例如薪资下限、工作强度，或不考虑的公司与岗位类型。",
      "fields": '{"salaryFloor": 数字（0 表示不限）, "salaryUnit": "' + UNITS + '", "wlbMin": "any|mid|good", '
-               '"blocked": ["不看的关键词或公司"], "penalty": ["降权的关键词"]}。salaryUnit 选他说的币种和年薪/月薪'},
-    {"key": "concerns", "title": "在意的", "upload": False, "multi": True, "always": [],
-     "fallback": ["团队氛围", "成长空间", "工作生活平衡", "稳定", "薪资福利"],
-     "suggest": "5–7 个做这类工作的人通常在意的点（比如 团队氛围、成长空间、工作生活平衡、稳定、通勤、住宿）",
-     "ask": "最后一题：除了方向和薪资，你最看重什么？我挑岗位时会多看一眼。",
+               '"blocked": ["屏蔽的关键词或公司"], "penalty": ["降低优先级的关键词"]}。salaryUnit 选他说的币种和年薪/月薪'},
+    {"key": "concerns", "title": "关注重点", "upload": False, "multi": True, "always": [],
+     "fallback": ["团队氛围", "发展空间", "工作生活平衡", "稳定性", "薪酬福利"],
+     "suggest": "5–7 个做这类工作的人通常在意的点（比如 团队氛围、发展空间、工作生活平衡、稳定性、通勤、住宿）",
+     "ask": "最后一个问题：除方向与薪资外，您最看重哪些因素？系统将在筛选岗位时重点考量。",
      "fields": '{"concerns": ["在意的点，最多 6 个"]}'},
 ]
 
@@ -102,7 +102,7 @@ def start(conn: sqlite3.Connection, user: dict, *, again: bool = False) -> int:
     if current and current.get("conversation_id") and not again:
         return current["conversation_id"]
     cid = new_conversation(conn, user["id"], kind="interview", title="定制求职偏好")
-    hello = f"{display_name(user)}，我们开始。一共 {len(STEPS)} 个问题，答完我就去找；以后想改，随时跟我说。"
+    hello = f"{display_name(user)}，您好。接下来共有 {len(STEPS)} 个问题，完成后系统将立即为您匹配岗位；偏好设置可随时调整。"
     add_message(conn, cid, "agent", hello)
     text, extra = question(0)
     add_message(conn, cid, "agent", text, extra)
@@ -117,13 +117,13 @@ def step_system(user: dict, interview: dict) -> str:
     block = f'{{"done": true, "fields": {step["fields"]}' + (', "next": ["下一步的选项"]}' if nxt else "}")
     next_line = (f"\n4. next 是下一步「{nxt['title']}」给用户点选的选项（下一步要问：{nxt['ask']}）：{nxt['suggest']}。"
                  f"每个选项不超过 {MAX_CHIP} 个字，要贴合这个人，不要照搬例子。") if nxt else ""
-    return f"""你是用户的专属求职助手，正在用一次固定流程的问询帮新用户 {display_name(user)} 定下求职偏好。只用中文，口气自然、简短。
+    return f"""你是用户的专属求职助手，正在用一次固定流程的问询帮新用户 {display_name(user)} 定下求职偏好。只用中文，措辞正式、专业、礼貌而简洁，称呼用户为「您」，不用口语和语气词。
 这个平台不限职业：用户可能是工程师、厨师、教师、设计师……一切按他自己的行业来，不要默认他做技术。
 问询一共 {len(STEPS)} 步，现在是第 {interview['step'] + 1} 步「{step['title']}」。这一步问的是：{step['ask']}
 前面已经知道的：{json.dumps(interview['answers'], ensure_ascii=False)}
 
 用户刚刚回答了这一步（可能带着附件，附件的文字在消息里；里面的【姓名】【电话】这类是为保护隐私打的码，不用让用户补上）。请：
-1. 用一两句话回应，让对方知道你听懂了：复述关键点，或者结合简历说一句你的判断。不要问下一步的问题，下一步由系统来问。
+1. 用一两句话确认您理解了对方的回答：概括关键信息，或结合简历给出一句专业判断。不要问下一步的问题，下一步由系统来问。
 2. 如果回答太含糊、读不出这一步要的信息，就在回应里只追问这一步的内容，并把 done 设为 false。
 3. 在回应的最后附上结果块（用户看不到它）：
 <<<结果
@@ -131,9 +131,9 @@ def step_system(user: dict, interview: dict) -> str:
 >>>{next_line}"""
 
 
-FINAL_PROMPT = """问询结束了。根据整个问询里用户说的和简历，把这个人的求职设置整理出来。先用一句话告诉用户你整理好了、请他看看，然后附上结果块：
+FINAL_PROMPT = """问询结束了。根据整个问询里用户说的和简历，把这个人的求职设置整理出来。先用一句正式的话告知用户求职偏好已整理完成、请其确认，然后附上结果块：
 <<<结果
-{"summary": "求职画像：两三句话，说清楚这个人是谁、想找什么样的工作、最在意什么",
+{"summary": "求职画像：两三句正式的书面语，说明此人的背景、求职目标和最看重的因素",
  "keywords": ["5–10 个用来在招聘网站上搜岗位的关键词：他要去的地方的招聘网站上用的说法，中文和英文都要有"],
  "concerns": ["3–6 个最在意的点"],
  "companies": ["他点名想去的公司，没有就留空"],
@@ -143,11 +143,11 @@ FINAL_PROMPT = """问询结束了。根据整个问询里用户说的和简历�
               "salaryUnit": """" + UNITS + """", "wlbMin": "any|mid|good", "needVisa": false, "blocked": [], "penalty": []},
  "resume": "用户没有上传简历时：根据问询写一份简短的简历摘要（经历、技能、年限），用来给岗位打分；上传了就写空字符串"}
 >>>
-方向写 4–10 个、公司类型写 3–8 个，都用他的行业里的叫法，3 优先、2 可以、1 少推、0 不看；地区写城市或国家/地区的中文名；
+方向写 4–10 个、公司类型写 3–8 个，都用他的行业里的叫法，3 优先、2 可接受、1 次要、0 不考虑；地区写城市或国家/地区的中文名；
 salaryUnit 选他要去的地方通常的说法（年薪或月薪、哪种币种），salaryFloor 是这个单位下的数字（万元/年 就写 40 表示 40 万）。"""
 
-EDIT_PROMPT = """用户看了整理好的设置，想改一下（见上面这条消息）。按他说的改，先用一句话说你改了什么，然后附上完整的、更新后的结果块（格式和上次一样）。"""
-FINAL_SYSTEM = "你是用户的专属求职助手。问询的问题都问完了，现在要把用户的求职设置整理出来，或者按用户的意见修改。只用中文，简短。"
+EDIT_PROMPT = """用户看了整理好的设置，想改一下（见上面这条消息）。按他说的改，先用一句正式的话说明已作出的修改，然后附上完整的、更新后的结果块（格式和上次一样）。"""
+FINAL_SYSTEM = "你是用户的专属求职助手。问询的问题都问完了，现在要把用户的求职设置整理出来，或者按用户的意见修改。只用中文，措辞正式、专业、简洁，称呼用户为「您」。"
 
 
 def own_list(raw, limit: int) -> dict[str, int]:
@@ -245,7 +245,7 @@ def draft_card(draft: dict) -> dict:
         "directions": {k: v for k, v in by_weight(s["directions"]).items() if v},
         "companyTypes": {k: v for k, v in by_weight(s["companyTypes"]).items() if v},
         "cities": [c for c, on in s["cities"].items() if on], "needVisa": s["needVisa"],
-        "visaText": f"{s['homeCountry']}以外的岗位要能办工作签证" if s["needVisa"] else "",
+        "visaText": f"{s['homeCountry']}以外的岗位须由雇主提供工作签证" if s["needVisa"] else "",
         "smallTeams": SMALL[s["smallTeams"]], "salaryFloor": s["salaryFloor"], "salaryText": salary_text(s),
         "wlbMin": WLB[s["wlbMin"]], "blocked": s["blocked"], "penalty": s["penalty"], "status": None,
     }}
@@ -255,7 +255,7 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
     """One user answer in the interview. `emit(event)` sends streaming events to the board."""
     interview = state(conn, user["id"])
     if not interview or interview.get("conversation_id") != cid:
-        raise AskMeError("这次问询已经结束了")
+        raise AskMeError("本次问询已结束")
     if files and interview["step"] == 0:
         interview["resume"] = {"name": files[0]["name"], "text": files[0]["text"]}
     prompt = (text or "（用户只发了附件）") + files_block(files)
@@ -277,9 +277,9 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
         if draft:
             interview["draft"] = draft
             save_state(conn, user["id"], interview)
-            await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "改好了，再看看：", draft_card(draft))})
+            await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "已根据您的意见更新，请确认：", draft_card(draft))})
         else:
-            await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "我没太明白要改哪里，能再说具体一点吗？")})
+            await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "暂未能识别需要调整的内容，请您具体说明。")})
         return
     step = STEPS[interview["step"]]
     done = True
@@ -293,7 +293,7 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
         done = True  # one follow-up per step at most; the final draft reads the whole conversation anyway
     if not done:
         interview["followups"][step["key"]] = asked + 1
-    await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "好的。")})
+    await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "已记录。")})
     if done:
         interview["step"] += 1
     save_state(conn, user["id"], interview)
@@ -303,20 +303,20 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
         text, extra = question(interview["step"], interview)
         await emit({"type": "message", "message": add_message(conn, cid, "agent", text, extra)})
         return
-    await emit({"type": "status", "text": "正在整理你的求职画像…"})
+    await emit({"type": "status", "text": "正在生成您的求职画像…"})
     visible = Visible()
     final = await ask(conn, cid, FINAL_SYSTEM, FINAL_PROMPT, on_delta)
     shown, data = split_reply(final)
     draft = clean_draft(data, interview)
     if not draft:
-        raise AskMeError("整理的时候出了点问题，回复「重新整理」再试一次")
+        raise AskMeError("生成求职画像时出现异常，请回复「重新整理」重试")
     interview["draft"] = draft
     save_state(conn, user["id"], interview)
-    await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "整理好了，看看对不对：", draft_card(draft))})
+    await emit({"type": "message", "message": add_message(conn, cid, "agent", shown or "您的求职偏好已整理完成，请确认：", draft_card(draft))})
 
 
 def confirm(conn: sqlite3.Connection, user: dict, picked: list[str] | None = None) -> dict:
-    """就这样: the draft becomes the account's preferences, 求职画像 and resume, and its company list: the companies it
+    """确认并开始匹配: the draft becomes the account's preferences, 求职画像 and resume, and its company list: the companies it
     named plus the recommended ones left ticked (`picked`; None = all). Their jobs are scored next."""
     from . import db
     from .askme import replace_resume
@@ -325,7 +325,7 @@ def confirm(conn: sqlite3.Connection, user: dict, picked: list[str] | None = Non
 
     interview = state(conn, user["id"])
     if not interview or not interview.get("draft"):
-        raise AskMeError("还没有整理好的设置")
+        raise AskMeError("尚无可确认的求职偏好")
     draft = interview["draft"]
     db.save_preferences(conn, draft["settings"], "问询", user["id"])
     uploaded = interview.get("resume")
