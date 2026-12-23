@@ -1,6 +1,7 @@
 """When things run: company sites every 3 hours; X and the login sites at 09:30 and 15:30 Singapore time."""
 import json
 import re
+import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -91,3 +92,15 @@ def test_each_job_of_the_schedule_does_its_own_part(tmp_path, monkeypatch):
     called.clear()
     daily.run("discover")
     assert called == ["discover"]
+
+
+def test_a_deploy_starts_the_careers_site_run_it_interrupts_again():
+    """The run works inside the web container, which a deploy replaces: on 2026-12-22 two deploys cost two rounds."""
+    deploy = (CRON.parent / "deploy.sh").read_text(encoding="utf-8")
+    steps = ["docker compose build -q", "flock -n /run/jobboard-web.lock true || rerun=1",
+             "docker compose up -d --remove-orphans", "for i in $(seq 1 60)", 'setsid sh -c "$run"']
+    assert sorted(steps, key=deploy.index) == steps  # looked for once the new image is ready, started once it answers
+    program = re.search(r'run=\$\(sed -n "(.+)" /etc/cron\.d/jobboard\)', deploy).group(1)
+    run = subprocess.run(["sed", "-n", program, str(CRON)], check=True, capture_output=True, text=True).stdout.strip()
+    line = next(l for l in CRON.read_text(encoding="utf-8").splitlines() if "app.daily web" in l)
+    assert run == line.split(" root ", 1)[1].replace("flock -n", "flock -w 60", 1)  # waits for the old one to let go
