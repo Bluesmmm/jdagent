@@ -161,8 +161,9 @@ def _job_id(ref: str) -> int:
 
 # ---------- sign-in ----------
 @app.get("/login")
-def login_page(request: Request) -> Response:
-    if _user_for(request.cookies.get(COOKIE)):
+def login_page(request: Request, step: str = "", conn=Depends(get_conn)) -> Response:
+    user = _user_for(request.cookies.get(COOKIE))
+    if user and not (step == "nickname" and _nameless(conn, user["id"])):  # signed in just now, with a 昵称 still to pick
         return RedirectResponse("/", status_code=303)
     return FileResponse(FRONTEND_DIR / "login.html", headers={"Cache-Control": "no-cache"})
 
@@ -188,7 +189,13 @@ def _session_cookie(resp: Response, conn, user_id: int, request: Request) -> Res
 
 def _signed_in(conn, user_id: int, request: Request, how: str = "账号密码") -> JSONResponse:
     log_event(conn, user_id, "login", how)
-    return _session_cookie(JSONResponse({"ok": True}), conn, user_id, request)
+    return _session_cookie(JSONResponse({"ok": True, "pickNickname": _nameless(conn, user_id)}), conn, user_id, request)
+
+
+def _nameless(conn, user_id: int) -> bool:
+    """Accounts made before there were 昵称, or on the server, pick one as they sign in."""
+    row = conn.execute("SELECT nickname FROM users WHERE id = ?", (user_id,)).fetchone()
+    return not (row and (row["nickname"] or "").strip())
 
 
 @app.post("/api/auth/login")
@@ -357,7 +364,8 @@ def github_callback(request: Request, code: str = "", state: str = "", conn=Depe
             conn.execute("UPDATE users SET github_login = ? WHERE id = ?", (who["login"], row["id"]))
             conn.commit()
         log_event(conn, row["id"], "login", "GitHub")
-        resp = _session_cookie(RedirectResponse("/", status_code=303), conn, row["id"], request)
+        then = "/login?step=nickname" if _nameless(conn, row["id"]) else "/"
+        resp = _session_cookie(RedirectResponse(then, status_code=303), conn, row["id"], request)
         resp.delete_cookie(GITHUB_STATE, path="/api/auth/github")
         return resp
     name = who["name"] or who["login"]
