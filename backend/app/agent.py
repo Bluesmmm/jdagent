@@ -66,6 +66,18 @@ SITES = {
 }
 RUN_STATUSES = {"ok", "nothing", "login", "verify", "stopped", "error"}
 
+# What these sites say about a company (research.py), a few companies after a look's jobs: 脉脉's anonymous posts (职言)
+# that name it, and its own posts on LinkedIn. Read like a list of jobs, with these patterns instead.
+TALK = {
+    "maimai": {"phase": "查阅公司评价", "url": "https://maimai.cn/web/search_center?type=gossip&query={name}&highlight=true",
+               "job": r"maimai\.cn/[^?#]*gossip_detail[^#]*?[?&](?:e?gid|gossip_id)=([\w-]+)", "canonical": None},
+    "linkedin": {"phase": "查阅公司动态", "url": "https://www.linkedin.com/company/{slug}/posts/?feedView=all",
+                 "job": r"linkedin\.com/feed/update/urn:li:(?:activity|share|ugcPost):(\d{15,20})",
+                 "canonical": "https://www.linkedin.com/feed/update/urn:li:activity:{id}/",
+                 "ids": r"urn:li:(?:activity|share|ugcPost):(\d{15,20})"},
+}
+TALK_COMPANIES = 3  # a look
+
 # Search words for the board's first account's AI directions; anyone else's directions and keywords are searched as
 # they are written.
 KW_CN = {"后训练": "后训练", "自进化 Harness": "Agent", "强化学习": "强化学习", "大模型算法": "大模型算法",
@@ -96,7 +108,7 @@ SCHEDULE = {"web": f"每 {WEB_EVERY_HOURS} 小时", "x": f"每日 {_TIMES}", "lo
 
 # Runs inside a page, called with the site's patterns. Reads, never clicks or types.
 READ_PAGE_JS = r"""
-function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc) {
+function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, names) {
   const address = location.origin + location.pathname;
   const text = document.body ? document.body.innerText : "";
   const out = { url: location.href, title: document.title, length: text.length, blocked: null };
@@ -156,6 +168,19 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc) {
     }
     for (const [id, words] of best) if (cards.length < 80) cards.push({ url: canonical.replace("{id}", id), text: words.slice(0, 400) });
   }
+  if (names && !cards.length) {
+    // Posts without links: the largest blocks of a post's length that name the company. What is around the posts (menus,
+    // the account's own card) is left alone.
+    const taken = [];
+    for (const el of (document.querySelector("main") || document.body).querySelectorAll("div, li, article, section")) {
+      if ((el.textContent || "").length > 3000 || taken.some(t => t.contains(el)) || el.closest("header, nav, aside, footer, form")) continue;
+      const words = (el.innerText || "").trim();
+      if (words.length < 20 || words.length > 900 || !names.some(n => words.includes(n))) continue;
+      taken.push(el);
+      cards.push({ url: location.href, text: words });
+      if (cards.length >= 40) break;
+    }
+  }
   out.cards = cards;
   if (cards.length < 5) {
     if (!cards.length && !out.blocked && verifyText.test(text.slice(0, 5000))) out.blocked = "verify";
@@ -172,7 +197,8 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc) {
 
 
 def read_page_expression(site: dict, listing: bool) -> str:
-    args = [site["job"], site["canonical"], site["login_page"], site["verify_page"], site["verify_text"], listing, site.get("ids")]
+    args = [site["job"], site["canonical"], site["login_page"], site["verify_page"], site["verify_text"], listing, site.get("ids"),
+            site.get("names")]
     return f"({READ_PAGE_JS})({', '.join(json.dumps(a, ensure_ascii=False) for a in args)})"
 
 
@@ -440,7 +466,7 @@ def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: 
 def record_run(conn: sqlite3.Connection, source: str, report: dict, user_id: int | None = None) -> int:
     status = report.get("status") if report.get("status") in RUN_STATUSES else "error"
     summary: dict = {"status": status}
-    for key in ("searched", "found", "opened", "imported", "kept"):
+    for key in ("searched", "found", "opened", "imported", "kept", "read"):
         value = report.get(key)
         if isinstance(value, int) and value >= 0:
             summary[key] = value

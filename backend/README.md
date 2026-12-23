@@ -31,6 +31,7 @@ export GLM_API_KEY_FILE=../apikey-rate.md             # 打分用的标准 API k
 | `app/agent.py`, `agent_run.py`, `browser.py`, `logins.py` | 用每人自己的登录看 BOSS直聘、脉脉、LinkedIn（9:30、15:30），登录加密保存 |
 | `app/x_source.py`, `bloggers.py` | X 直招帖（按每个人的方向搜）；X 博主的推荐、关注和读帖 |
 | `app/scoring.py`, `prefs.py`, `userprefs.py` | 打分提示词、筛选规则（地区、薪资币种、签证）、每个账号的偏好 |
+| `app/research.py`, `company_site.py`, `websearch.py` | 岗位页的深度分析：公司图标、动态、风评、自由度，可比岗位的薪资，面试；每个要点注明出处（设计文档 6.2 节） |
 | `app/places.py` | 城市和国家：岗位在哪、大家想去哪 |
 | `app/following.py`, `discovery.py` | 每个账号的公司名单和找它们的招聘页；推荐新公司 |
 | `app/auth.py`, `signin.py`, `mailer.py` | 账号和会话；邮箱验证码、GitHub 登录、昵称 |

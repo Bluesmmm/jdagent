@@ -3,8 +3,9 @@
 For each site an account switched on: open a context of its own filled with that account's saved login, open its
 searches, read the result cards, let the model pick the ones worth opening, open those one at a time with a long pause
 between pages, and add each to that account's board (read and scored like any other job, seen by nobody else). 脉脉's
-job list is leafed through a few pages at a time instead of searched. The
-cookies the site set meanwhile are saved back. A login wall or a verification page stops the run; the site then waits
+job list is leafed through a few pages at a time instead of searched. Postings in the lists that say what they pay are
+remembered to compare with, and at the end what 脉脉 or LinkedIn says about a few companies on the board is read
+(research.py). The cookies the site set meanwhile are saved back. A login wall or a verification page stops the run; the site then waits
 until the account deals with it on the 数据源 page. Runs from cron (`python -m app.agent_run`, once a day) or when
 you press 现在看一次. One run at a time: there is one browser.
 """
@@ -17,9 +18,10 @@ import sqlite3
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
-from . import db, logins
-from .agent import (SITES, get_state, logged_in, look_start, may_fit, pages, pick, plan, read_page_expression, record_run,
+from . import db, logins, research
+from .agent import (SITES, TALK, TALK_COMPANIES, get_state, logged_in, look_start, may_fit, pages, pick, plan, read_page_expression, record_run,
                     running_now, set_state)
 from .userprefs import user_settings as _settings
 from .browser import BrowserError, Context, devtools_url
@@ -151,6 +153,11 @@ def _visit(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int,
         return {"status": "error", "note": "浏览服务暂无响应，请稍后重试"}
     try:
         result = _look(conn, settings, key, user_id, prefs, conf, context, sleep)
+        if key in TALK and result["status"] in ("ok", "nothing"):
+            try:
+                result = {**result, **_talk(conn, key, user_id, conf["pauseSeconds"], context, sleep)}
+            except (BrowserError, Stop):  # the jobs are in: the look was a good one
+                pass
     finally:
         try:
             fresh = context.cookies()
@@ -231,6 +238,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
         if leafed:  # the next look goes on from here, or from the front once every list has ended
             set_state(conn, key, user_id=user_id, page=1 if len(ended) == len(conf["searches"]) else start + max(leafed))
         seen = {"debug": debug} if debug else {}
+        research.keep_pay(conn, key, cards)
         if not cards:
             return {**counts, "status": "nothing", "note": "暂无新岗位" if ended else "未能识别检索结果", **seen}
 
@@ -269,6 +277,35 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
                     [user_id, *out["job_ids"]]).fetchone()["n"]
         set_state(conn, key, user_id=user_id, done=total)
         return {**counts, "status": "ok", "note": f"{unsaved} 个岗位保存失败" if unsaved else "", **seen}
+    finally:
+        page.close()
+
+
+def _talk(conn: sqlite3.Connection, key: str, user_id: int, pause: float, context, sleep) -> dict:
+    """What the site says about a few companies on this account's board, kept for research.py to sum up. Returns what it
+    adds to the look's report: how many were read, or that the site wants something from the person now."""
+    talk, read_about = TALK[key], 0
+    todo = research.to_read(conn, key, user_id, TALK_COMPANIES)
+    if not todo:
+        return {}
+    page = context.page()
+    try:
+        for c in todo:
+            _wait(conn, key, user_id, pause, sleep)
+            set_state(conn, key, user_id=user_id, phase=talk["phase"])
+            url = talk["url"].format(name=quote(c["name"]), slug=quote(c["slug"]))
+            got = read(page, url, {**SITES[key], **talk, "names": c["names"]}, True, sleep)
+            if got.get("blocked"):
+                return {"status": got["blocked"], "url": got.get("url"), "read": read_about}
+            cards = got.get("cards") or []
+            if key == "linkedin":
+                research.heard(conn, c["id"], key, posts=research.posts(cards))
+            else:
+                research.heard(conn, c["id"], key, said=[re.sub(r"\s+", " ", x["text"])[:900] for x in cards[:25]], url=url)
+            read_about += bool(cards)
+            if not cards:
+                return {"read": read_about, "debug": [{k: got.get(k) for k in ("url", "title", "head", "hints", "links")}]}
+        return {"read": read_about}
     finally:
         page.close()
 

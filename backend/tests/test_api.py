@@ -20,7 +20,7 @@ def make_app(tmp_path, monkeypatch):
     pipeline.store_postings(conn, company, [posting("1"), posting("2", title="Sales Lead")])
     from app.prefs import default_settings
 
-    weak = {"direction": 40, "skills": 40, "seniority": 60, "companyWlb": 80, "constraints": 90}
+    weak = {"direction": 40, "skills": 40, "seniority": 60, "reputation": 80, "freedom": 80, "constraints": 90}
     # Newest first: job 2 (Sales Lead) is scored before job 1.
     llm = FakeLLM(model_output(scores={"cn": weak, "en": weak}), model_output())
     pipeline.score_pending(conn, llm, default_settings(), "glm-5.3-flash")
@@ -128,7 +128,7 @@ def test_import_endpoint_follows_the_source_switch_and_the_score_floor(tmp_path,
     from tests.test_importer import EXTRACTED, PAGE, URL
 
     client, api = make_app(tmp_path, monkeypatch)
-    weak = {"direction": 40, "skills": 40, "seniority": 60, "companyWlb": 80, "constraints": 90}
+    weak = {"direction": 40, "skills": 40, "seniority": 60, "reputation": 80, "freedom": 80, "constraints": 90}
     other_job = {**EXTRACTED, "title": "大模型强化学习研究员"}
     # Model answers in call order: read the page, (off: no scoring), read again, weak score, read another, strong score.
     fake = FakeLLM(EXTRACTED, EXTRACTED, model_output(scores={"cn": weak, "en": weak}), other_job, model_output())

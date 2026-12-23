@@ -17,8 +17,8 @@ def model_output(**overrides):
         "visa": "yes",
         "oneLine": "做推理模型的后训练",
         "scores": {
-            "cn": {"direction": 95, "skills": 90, "seniority": 85, "companyWlb": 80, "constraints": 95},
-            "en": {"direction": 80, "skills": 75, "seniority": 85, "companyWlb": 80, "constraints": 95},
+            "cn": {"direction": 95, "skills": 90, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95},
+            "en": {"direction": 80, "skills": 75, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95},
         },
         "bestResume": "cn",
         "fitSummary": "方向和经历都对口，建议主投",
@@ -62,11 +62,11 @@ def test_validate_output_clamps_and_cleans():
         directions=["后训练", "不存在的方向", "强化学习"],
         level="宇宙级",
         visa="maybe",
-        scores={"cn": {"direction": 105, "skills": "88", "seniority": 85.6, "companyWlb": -3, "constraints": 95},
-                "en": {"direction": 80, "skills": 75, "seniority": 85, "companyWlb": 80, "constraints": 95}},
+        scores={"cn": {"direction": 105, "skills": "88", "seniority": 85.6, "reputation": -3, "freedom": -3, "constraints": 95},
+                "en": {"direction": 80, "skills": 75, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95}},
     )
     out = validate_output({**raw, "companyType": "模型公司"}, ["cn", "en"], DIRECTIONS, ["模型公司", "大厂研究院"])
-    assert out["scores"]["cn"] == {"direction": 100, "skills": 88, "seniority": 86, "companyWlb": 0, "constraints": 95}
+    assert out["scores"]["cn"] == {"direction": 100, "skills": 88, "seniority": 86, "reputation": 0, "freedom": 0, "constraints": 95}
     assert out["directions"] == ["后训练", "强化学习"] and out["company_type"] == "模型公司"
     assert out["level"] == "不确定" and out["visa"] == "unknown"
     # Directions and company types are the account's own: anything else is dropped.
@@ -89,8 +89,8 @@ def test_the_prompt_is_about_the_candidates_own_field():
     "not a dict",
     {"directions": []},
     model_output(scores={"cn": {"direction": 90}}),
-    model_output(scores={"cn": {"direction": True, "skills": 1, "seniority": 1, "companyWlb": 1, "constraints": 1},
-                         "en": {"direction": 1, "skills": 1, "seniority": 1, "companyWlb": 1, "constraints": 1}}),
+    model_output(scores={"cn": {"direction": True, "skills": 1, "seniority": 1, "reputation": 1, "freedom": 1, "constraints": 1},
+                         "en": {"direction": 1, "skills": 1, "seniority": 1, "reputation": 1, "freedom": 1, "constraints": 1}}),
 ])
 def test_validate_output_rejects_unusable_output(broken):
     with pytest.raises(ValueError):

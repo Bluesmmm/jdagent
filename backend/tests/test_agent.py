@@ -457,7 +457,7 @@ def test_each_account_looks_with_its_own_login_and_keeps_what_it_finds(agent_env
     save_resume(conn, member, "Research engineer, 5 years of RL.")
     logins.set_switches(conn, member, {"BOSS直聘": True})
     logins.save(conn, member, "boss", [{"name": "wt2", "value": "member-session", "domain": ".zhipin.com", "path": "/"}])
-    theirs = {"scores": {f"u{member}-main": {"direction": 90, "skills": 85, "seniority": 85, "companyWlb": 80,
+    theirs = {"scores": {f"u{member}-main": {"direction": 90, "skills": 85, "seniority": 85, "reputation": 80, "freedom": 80,
                                              "constraints": 95}}, "bestResume": f"u{member}-main"}
     outputs = []
     for scored in ({}, theirs):  # the owner's look, then the member's, each scoring for its own resumes

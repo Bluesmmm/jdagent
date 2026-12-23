@@ -28,7 +28,7 @@ DEFAULT_SETTINGS: dict = {
     "salaryUnit": "CNY-year",
     "homeCountry": "中国",  # where they can work without a visa: needVisa applies elsewhere
     "minScore": 80,  # jobs whose best score is below this are folded away
-    "wlbMin": "any",  # any | mid | good  (needs WLB data, applied from step 2)
+    "wlbMin": "any",  # 自由度: any | mid | good
     "needVisa": False,
     "sources": {"官网": True, "BOSS直聘": False, "脉脉": False, "LinkedIn": False, "X 直招": False},
     "agencyFilter": True,
@@ -93,8 +93,22 @@ UNIT_BY_COUNTRY = {"中国": "CNY-year", "香港": "HKD-month", "台湾": "TWD-m
                    "瑞士": "CHF-year", "阿联酋": "AED-month"}
 for _c in ("法国", "德国", "荷兰", "爱尔兰", "西班牙", "意大利", "比利时", "奥地利", "葡萄牙", "芬兰", "卢森堡"):
     UNIT_BY_COUNTRY[_c] = "EUR-year"
-DIM_KEYS = ["direction", "skills", "seniority", "companyWlb", "constraints"]
-DIM_WEIGHTS = {"direction": 0.30, "skills": 0.25, "seniority": 0.15, "companyWlb": 0.10, "constraints": 0.20}
+DIM_KEYS = ["direction", "skills", "seniority", "reputation", "freedom", "constraints"]
+DIM_WEIGHTS = {"direction": 0.30, "skills": 0.25, "seniority": 0.15, "reputation": 0.05, "freedom": 0.05, "constraints": 0.20}
+LOW_FREEDOM = "自由度低于要求"  # user_jobs.filter_reason: the page still gets these jobs, to say how many it folded away
+
+
+def freedom_level(score: int | None) -> str | None:
+    """自由度 as the settings ask for it: good 良好, mid 中等, warn 偏低; None when nothing is known."""
+    return None if score is None else "good" if score >= 80 else "mid" if score >= 70 else "warn"
+
+
+def dims_of(stored: dict, found: dict | None = None) -> dict:
+    """A job's six scores: the model's, except 公司风评 and 自由度 where research.py `found` them out for the company. Until
+    2026-12-23 those two were one (companyWlb), which stands for both in a score from before."""
+    both = stored.get("companyWlb")
+    dims = {k: stored.get(k, both) for k in DIM_KEYS}
+    return {**dims, **{k: v for k, v in (found or {}).items() if k in dims and v is not None}}
 
 
 # What the interview and Ask Me may set, beyond the 偏好 page: how many jobs the daily report shows.
@@ -378,12 +392,15 @@ def post_filter(insight: dict, job: dict, settings: dict) -> str | None:
     best = insight.get("best_total")
     if floor and best is not None and best < floor:
         return f"低于 {floor} 分"
+    level, wanted = freedom_level(insight.get("freedom")), settings.get("wlbMin")  # last: what is folded for this alone
+    if level and (wanted == "good" and level != "good" or wanted == "mid" and level == "warn"):
+        return LOW_FREEDOM
     return None
 
 
 def total_score(dims: dict, directions: list[str], company_type: str | None, text: str, settings: dict) -> int:
-    """Weighted five dimensions, nudged by preference weights. Deterministic for the same inputs."""
-    base = sum(DIM_WEIGHTS[k] * dims[k] for k in DIM_KEYS)
+    """The weighted dimensions, nudged by preference weights. Deterministic for the same inputs."""
+    base = sum(DIM_WEIGHTS[k] * v for k, v in dims_of(dims).items())
     adjust = 0
     weights = [settings["directions"].get(d, 2) for d in directions]
     if weights:

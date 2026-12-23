@@ -74,8 +74,8 @@ def test_score_pending_scores_visible_jobs_once(setup):
     conn, company = setup
     store_postings(conn, company, [posting("1"), posting("2", title="Infra Engineer", loc="San Francisco")])
     llm = FakeLLM(model_output(scores={
-        "cn": {"direction": 95, "skills": 90, "seniority": 85, "companyWlb": 80, "constraints": 95},
-        "en": {"direction": 80, "skills": 75, "seniority": 85, "companyWlb": 80, "constraints": 95},
+        "cn": {"direction": 95, "skills": 90, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95},
+        "en": {"direction": 80, "skills": 75, "seniority": 85, "reputation": 80, "freedom": 80, "constraints": 95},
     }))
     summary = score_pending(conn, llm, default_settings(), "glm-5.3-flash")
     assert summary == {"candidates": 1, "scored": 1, "failed": []}
@@ -119,7 +119,7 @@ def test_when_the_prompt_changes_the_board_and_the_near_misses_are_scored_again(
     from app import pipeline
 
     conn, company = setup
-    dims = lambda n: {k: {"direction": n, "skills": n, "seniority": n, "companyWlb": n, "constraints": n} for k in ("cn", "en")}  # noqa: E731
+    dims = lambda n: {k: {"direction": n, "skills": n, "seniority": n, "reputation": n, "freedom": n, "constraints": n} for k in ("cn", "en")}  # noqa: E731
     said = {"1": 90, "2": 70, "3": 40}  # on the board; just under 80; far from it
     for ext, n in said.items():
         store_postings(conn, company, [posting(ext, title=f"Researcher {ext}")])
@@ -144,7 +144,7 @@ def test_when_the_prompt_changes_the_board_and_the_near_misses_are_scored_again(
 def test_jobs_below_the_minimum_score_are_folded_away(setup):
     conn, company = setup
     store_postings(conn, company, [posting("1")])
-    weak = {"direction": 60, "skills": 60, "seniority": 70, "companyWlb": 80, "constraints": 90}
+    weak = {"direction": 60, "skills": 60, "seniority": 70, "reputation": 80, "freedom": 80, "constraints": 90}
     score_pending(conn, FakeLLM(model_output(scores={"cn": weak, "en": weak})), default_settings(), "glm-5.3-flash")
     assert job_row(conn, "1")["filter_reason"] == "低于 80 分"
     # Lowering the bar brings it back without calling the model again.

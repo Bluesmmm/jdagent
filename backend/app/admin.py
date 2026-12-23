@@ -23,6 +23,8 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "x-classify": "X 招聘帖",
     "discover-search": "公司推荐", "discover-model": "公司推荐", "web_search": "公司推荐", "company-taste": "公司推荐",
     "discover-titles": "公司推荐", "careers-url": "公司推荐",
+    "company-site": "公司与薪资调研", "company-moves": "公司与薪资调研", "company-reviews": "公司与薪资调研",
+    "job-words": "公司与薪资调研", "job-research": "公司与薪资调研", "research-search": "公司与薪资调研",
     "chat-title": "Ask Me 标题", "ocr": "简历解析", "redact": "简历解析",
 }
 EVENT_LABELS = {
@@ -62,11 +64,14 @@ def _run_line(kind: str, summary: dict, names: dict[int, str]) -> tuple[str, str
         status = summary.get("status")
         said = {"ok": f"浏览 {summary.get('opened', 0)} 个，收录 {summary.get('kept', 0)} 个", "nothing": summary.get("note") or "暂无检索内容",
                 "login": "需重新登录", "verify": "需完成安全验证", "stopped": "已中止", "error": "检索异常"}.get(status, "")
-        return label, said
+        return label, said + (f"，查阅 {summary['read']} 家公司" if summary.get("read") else "")
     if kind == "score":
         who = names.get(summary.get("user_id"), "")
         return "匹配评分" + (f" · {who}" if who else ""), f"评分 {summary.get('scored', 0)} 个" + (
             f"，{len(summary.get('failed') or [])} 个失败" if summary.get("failed") else "")
+    if kind == "research":
+        return "公司与薪资调研", f"查阅 {summary.get('companies', 0)} 家公司、{summary.get('jobs', 0)} 个岗位" + (
+            f"，{len(summary['failed'])} 项失败" if summary.get("failed") else "")
     return kind, ""
 
 

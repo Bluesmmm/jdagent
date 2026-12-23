@@ -76,7 +76,7 @@ CREATE TABLE IF NOT EXISTS resumes (
 CREATE TABLE IF NOT EXISTS scores (
   job_id         INTEGER NOT NULL REFERENCES jobs(id),
   resume_id      TEXT NOT NULL REFERENCES resumes(id),
-  dims           TEXT NOT NULL,              -- JSON {direction, skills, seniority, companyWlb, constraints}
+  dims           TEXT NOT NULL,              -- JSON, the model's scores (prefs.DIM_KEYS; one companyWlb until 2026-12-23)
   total          INTEGER NOT NULL,
   model          TEXT NOT NULL,
   rubric_version TEXT NOT NULL,
@@ -305,6 +305,44 @@ CREATE TABLE IF NOT EXISTS feedback (          -- 意见与建议: what people t
   replied_at     TEXT,
   reply_seen     INTEGER NOT NULL DEFAULT 0,  -- the writer has seen the reply
   created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS company_facts (     -- what the web says about a company (research.py), kept for everyone
+  company_id     INTEGER PRIMARY KEY,
+  site           TEXT,                        -- its official home page, checked to be its own
+  about          TEXT,                        -- JSON {news, names, linkedin, github, blind}: where else to look
+  site_at        TEXT,                        -- when each part was last looked for
+  logo           BLOB,                        -- 公司图标
+  logo_type      TEXT,                        -- image/png or image/svg+xml
+  logo_at        TEXT,
+  moves          TEXT,                        -- 公司动态: JSON [{date, text, url, source}]
+  moves_at       TEXT,
+  reputation     TEXT,                        -- 公司风评: JSON {score, summary, points: [{text, from: [{name, url}]}]}
+  freedom        TEXT,                        -- 自由度: the same
+  reviews_at     TEXT,
+  heard          TEXT                         -- JSON {maimai, linkedin}: read there in someone's own login (agent_run.py)
+);
+
+CREATE TABLE IF NOT EXISTS job_facts (         -- 薪资与面试 of a job (research.py), kept for everyone who has it
+  job_id         INTEGER PRIMARY KEY,
+  content_hash   TEXT,                        -- the posting they were looked up for
+  pay            TEXT,                        -- JSON [{company, title, city, pay, year, about, why, url, source}]: comparable
+  interview      TEXT,                        -- JSON {summary, points: [{text, from}]}
+  checked_at     TEXT
+);
+
+CREATE TABLE IF NOT EXISTS pay_refs (          -- postings that say what they pay, from the job lists people's looks open
+  source         TEXT NOT NULL,
+  external_id    TEXT NOT NULL,
+  title          TEXT NOT NULL,
+  company        TEXT,
+  about          TEXT,                        -- the rest of the card: experience, degree, field, size
+  city           TEXT,
+  country        TEXT,
+  pay            TEXT NOT NULL,
+  url            TEXT NOT NULL,
+  seen_at        TEXT NOT NULL,
+  PRIMARY KEY (source, external_id)
 );
 
 CREATE TABLE IF NOT EXISTS events (            -- 平台流水: sign-ups, sign-ins, approvals, uploads, pushes, feedback

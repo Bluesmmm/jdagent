@@ -55,7 +55,7 @@ class Model:
     def chat_json(self, *, purpose, model, messages, **kw):
         visa = re.search(r"visa-(\w+)", messages[1]["content"]).group(1)
         rid = re.search(r"### 简历 (\S+?)（", messages[0]["content"]).group(1)
-        high = {"direction": 95, "skills": 92, "seniority": 90, "companyWlb": 85, "constraints": 95}
+        high = {"direction": 95, "skills": 92, "seniority": 90, "reputation": 85, "freedom": 85, "constraints": 95}
         return model_output(scores={rid: high}, bestResume=rid, visa=visa, directions=[], companyType="")
 
 
@@ -80,6 +80,31 @@ def test_the_page_shows_every_job_the_server_kept(tmp_path, change):
     assert next(j["city"] for j in kept if j["title"] == "F visa-yes") == "地点未注明"
     assert titles == {"A visa-yes", "C visa-unknown", "D visa-unknown", "F visa-yes"} | (set() if change.get("needVisa") else {"B visa-no"})
     assert shown_on_page(kept, settings) == titles
+
+
+def test_what_is_too_busy_for_its_person_is_folded_on_the_page_which_says_how_many(tmp_path):
+    """The server leaves these jobs in what the page gets, so the page can count them (另有 N 个岗位与您的偏好不符)."""
+    from app.pipeline import refresh_filters
+    from app.research import _keep
+
+    conn = db.connect(tmp_path / "f.db")
+    uid = create_user(conn, "owner", "owner-password", admin=True)
+    save_resume(conn, uid, "Post-training research engineer")
+    for n, (name, score) in enumerate({"Calm": 85, "Fair": 74, "Busy": 60, "Unknown": None}.items()):
+        company = {"id": upsert_company(conn, {"name": name, "ats": "greenhouse", "ats_slug": name.lower()}), "name": name}
+        store_postings(conn, company, [posting(str(n), title=f"{name} visa-yes", loc="Singapore")])
+        if score:
+            _keep(conn, "company_facts", company["id"], freedom={"score": score, "summary": "", "points": []}, reviews_at="2026-12-23T00:00:00+00:00")
+    everyone = {"Calm visa-yes", "Fair visa-yes", "Busy visa-yes", "Unknown visa-yes"}
+    db.save_preferences(conn, {**default_settings(), "wlbMin": "any"}, "test", uid)
+    score_pending(conn, Model(), user_settings(conn, uid), "m", user_id=uid)
+    for wanted, shown in (("any", everyone), ("mid", everyone - {"Busy visa-yes"}), ("good", {"Calm visa-yes", "Unknown visa-yes"})):
+        db.save_preferences(conn, {**default_settings(), "wlbMin": wanted}, "test", uid)
+        settings = user_settings(conn, uid)
+        refresh_filters(conn, settings, uid)
+        sent = board_jobs(conn, uid, folded=True)
+        assert {j["title"] for j in sent} == everyone and shown_on_page(sent, settings) == shown
+        assert {j["title"] for j in board_jobs(conn, uid)} == shown  # Ask Me and the rest only know what is on the board
 
 
 def test_what_the_server_could_not_delete_comes_back_on_the_page_and_says_so():
