@@ -5,7 +5,8 @@ It listens on a Unix socket that only the board's web container reaches (and onl
 Each connection sends one JSON line:
     {"session_id": "<uuid>", "resume": false, "system": "<system prompt>", "prompt": "<the user's turn>"}
 and gets JSON lines back: {"type": "delta", "text": "..."} while the reply is written, then
-{"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}.
+{"type": "done", "text": "<the whole reply>"} or {"type": "error", "message": "..."}; the error has "gone": true when
+"resume" names a session Claude Code no longer has (it deletes them 30 days after their last use).
 Or it sends {"forget": ["<uuid>", ...]}: Claude Code's own record of those sessions is deleted ({"type": "done"}).
 
 Claude Code runs with no tools at all: it reads what it is given and writes text, nothing else.
@@ -38,13 +39,25 @@ FLAGS = ["-p", "--tools", "", "--disable-slash-commands", "--strict-mcp-config",
 slots = threading.BoundedSemaphore(MAX_RUNNING)
 
 
-def delete_records(session_ids: list[str]) -> None:
-    """Claude Code keeps everything said in a session in ~/.claude/projects/<project>/<session id>.jsonl. One that is
-    already gone is fine."""
+def records(session_id: str) -> list[str]:
+    """Claude Code keeps everything said in a session in ~/.claude/projects/<project>/<session id>.jsonl."""
     projects = os.path.expanduser("~/.claude/projects")
-    for sid in session_ids:
-        for path in glob.glob(os.path.join(glob.escape(projects), "*", f"{sid}.jsonl")):
+    return glob.glob(os.path.join(glob.escape(projects), "*", f"{session_id}.jsonl"))
+
+
+def delete_records(session_ids: list[str]) -> None:
+    for sid in session_ids:  # one that is already gone is fine
+        for path in records(sid):
             os.unlink(path)
+
+
+def still_has(session_id: str) -> bool:
+    """Whether Claude Code still has this session. If so it counts as used from now: as it starts, Claude Code deletes
+    the records whose files are over 30 days old, and must not take the one it is about to continue."""
+    kept = records(session_id)
+    for path in kept:
+        os.utime(path)
+    return bool(kept)
 
 
 def peer_uid(sock: socket.socket) -> int:
@@ -101,6 +114,9 @@ class Handler(socketserver.StreamRequestHandler):
         self.send({"type": "done"})
 
     def run(self, session_id: str, resume: bool, system: str, prompt: str) -> None:
+        if resume and not still_has(session_id):
+            self.send({"type": "error", "gone": True, "message": "这个对话的记录已经不在了"})
+            return
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
             f.write(system)
             system_file = f.name

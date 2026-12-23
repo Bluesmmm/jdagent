@@ -28,10 +28,15 @@ LIST_FIELDS = {"blocked": "不看", "penalty": "降权", "keywords": "关键词"
 MEMBER_DAILY_MESSAGES = 80
 MEMBER_DAILY_FILES = 20  # every upload is read by GLM-OCR and a model pass
 MAX_FILE_CHARS_IN_PROMPT = 30000
+MAX_BEFORE_CHARS = 60000  # of what was said before, told to a new session (said_before)
 
 
 class AskMeError(Exception):
     pass
+
+
+class SessionGone(AskMeError):
+    """Claude Code no longer has the session: it deletes them 30 days after their last use."""
 
 
 # ---------- the bridge ----------
@@ -55,7 +60,7 @@ async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, o
             elif msg.get("type") == "done":
                 return msg.get("text") or ""
             elif msg.get("type") == "error":
-                raise AskMeError(msg.get("message") or "助手出错了")
+                raise (SessionGone if msg.get("gone") else AskMeError)(msg.get("message") or "助手出错了")
     except asyncio.TimeoutError as exc:
         raise AskMeError("助手太久没回应，再发一次试试") from exc
     finally:
@@ -205,9 +210,45 @@ def sessions_of(conn: sqlite3.Connection, user_id: int) -> list[str]:
 
 
 def forget_session(conn: sqlite3.Connection, cid: int) -> None:
-    """A first turn that failed: start the session afresh next time."""
+    """The next turn starts a new session."""
     conn.execute("UPDATE conversations SET session_id = NULL WHERE id = ?", (cid,))
     conn.commit()
+
+
+def said_before(conn: sqlite3.Connection, cid: int) -> str:
+    """What was said in this conversation before the message being answered, for a session that wasn't there: the
+    latest part when it is long, nothing when the user is only starting (问询 opens with lines of its own)."""
+    said = messages(conn, cid)
+    if said and said[-1]["role"] == "user":
+        said.pop()
+    if not any(m["role"] == "user" for m in said):
+        return ""
+    user_id = conn.execute("SELECT user_id FROM conversations WHERE id = ?", (cid,)).fetchone()["user_id"]
+    turns, room = [], MAX_BEFORE_CHARS
+    while said and room > 0:
+        m = said.pop()
+        files = user_files(conn, user_id, [f["id"] for f in m.get("files") or []])
+        turns.append(f"{'用户' if m['role'] == 'user' else '你'}：{m['text']}{files_block(files)}"[:room])
+        room -= len(turns[-1])
+    return ("（这个对话之前聊过下面这些" + ("，更早的省略了" if said else "") + "。接着聊就行，不用复述。）\n\n"
+            + "\n\n".join(reversed(turns)) + "\n\n（之前的到这里。用户刚发来：）\n\n")
+
+
+async def ask(conn: sqlite3.Connection, cid: int, system: str, prompt: str, on_delta) -> str:
+    """One turn of a conversation, going on where it was left. When Claude Code no longer has its session, a new one
+    starts and is told what was said before."""
+    session_id, started = session_for(conn, cid)
+    if started:
+        try:
+            return await call_bridge(system, prompt, session_id, True, on_delta)
+        except SessionGone:
+            forget_session(conn, cid)
+            session_id, _ = session_for(conn, cid)
+    try:
+        return await call_bridge(system, said_before(conn, cid) + prompt, session_id, False, on_delta)
+    except AskMeError:
+        forget_session(conn, cid)
+        raise
 
 
 def messages_today(conn: sqlite3.Connection, user_id: int) -> int:

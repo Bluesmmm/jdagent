@@ -22,6 +22,7 @@ class FakeBridge:
         self.replies: list[str] = []
         self.requests: list[dict] = []
         self.forgotten: list[str] = []
+        self.sessions: set[str] = set()  # the ones Claude Code still has
         d = tempfile.mkdtemp(dir="/tmp")
         self.path = os.path.join(d, "askme.sock")
         bridge = self
@@ -34,10 +35,14 @@ class FakeBridge:
                     self.wfile.write(b'{"type": "done"}\n')
                     return
                 bridge.requests.append(req)
+                if req["resume"] and req["session_id"] not in bridge.sessions:
+                    self.wfile.write(b'{"type": "error", "gone": true, "message": "gone"}\n')
+                    return
                 reply = bridge.replies.pop(0) if bridge.replies else "（没有准备回答）"
                 if reply.startswith("ERROR:"):
                     self.wfile.write((json.dumps({"type": "error", "message": reply[6:]}) + "\n").encode())
                     return
+                bridge.sessions.add(req["session_id"])
                 half = len(reply) // 2
                 for piece in (reply[:half], reply[half:]):
                     self.wfile.write((json.dumps({"type": "delta", "text": piece}, ensure_ascii=False) + "\n").encode())
@@ -280,6 +285,69 @@ def test_removing_an_account_takes_the_assistants_records_of_it_too(env, monkeyp
     assert owner.post(f"/api/accounts/{member}/remove").status_code == 200
     assert bridge.forgotten == [bridge.requests[-1]["session_id"]]
     assert client.get("/api/me").status_code == 401
+
+
+def test_a_chat_left_for_a_month_goes_on_where_it_was(env):
+    """Claude Code deletes a session 30 days after its last use. The board still has what was said, and tells it again."""
+    client, bridge, scored, member, path = env
+    login(client, "owner", "owner-password")
+    cid = client.post("/api/chat/conversations").json()["id"]
+    file = client.post("/api/chat/upload?name=cv.txt", content="五年量化交易经验，带过三个人的小组，在苏黎世工作。".encode()).json()
+    bridge.replies = ["你在苏黎世带过小组。", "三个人。", "不客气。"]
+    send(client, cid, "看看我的简历", file_ids=[file["id"]])
+    first = bridge.requests[-1]
+    assert first["prompt"].startswith("看看我的简历")  # nothing was said before: only what the user sent
+
+    bridge.sessions.clear()  # a month later
+    assert agent_messages(send(client, cid, "我带过几个人来着"))[0]["text"] == "三个人。"
+    tried, again = bridge.requests[-2:]
+    assert (tried["resume"], again["resume"]) == (True, False) and again["session_id"] != first["session_id"]
+    before, now = again["prompt"].split("用户刚发来")
+    assert before.index("用户：看看我的简历") < before.index("五年量化交易经验") < before.index("你：你在苏黎世带过小组。")
+    assert now.endswith("我带过几个人来着") and "我带过几个人来着" not in before
+    send(client, cid, "谢谢")
+    assert bridge.requests[-1] == {**again, "resume": True, "prompt": "谢谢"}  # and from there on as usual
+
+    bridge.sessions.clear()
+    bridge.replies = ["ERROR:助手出错了：quota", "在。"]
+    assert send(client, cid, "还在吗")[-2] == {"type": "error", "message": "助手出错了：quota"}
+    send(client, cid, "还在吗")
+    assert "你在苏黎世带过小组。" in bridge.requests[-1]["prompt"]  # a failed start doesn't lose what was said either
+
+
+def test_what_a_new_session_is_told_stays_within_bounds(env):
+    client, bridge, scored, member, path = env
+    from app import askme
+
+    conn = db.connect(path)
+    cid = askme.new_conversation(conn, 1)
+    assert askme.said_before(conn, cid) == ""
+    askme.add_message(conn, cid, "user", "第一句")
+    assert askme.said_before(conn, cid) == ""  # that is the one being answered
+    askme.add_message(conn, cid, "agent", "答" * askme.MAX_BEFORE_CHARS)
+    askme.add_message(conn, cid, "user", "倒数第二句")
+    askme.add_message(conn, cid, "agent", "最后一答")
+    told = askme.said_before(conn, cid)
+    assert "用户：倒数第二句" in told and "你：最后一答" in told and "更早的省略了" in told and "第一句" not in told
+    assert len(told) < askme.MAX_BEFORE_CHARS + 200
+    conn.close()
+
+
+def test_an_interview_left_for_a_month_goes_on_too(env):
+    client, bridge, scored, member, path = env
+    login(client, "小王", "member-password")
+    cid = client.post("/api/interview/start", json={}).json()["id"]
+    bridge.replies = [ANSWERS[0], *ANSWERS[1:2], *ANSWERS[3:], "整理好了。<<<结果 " + json.dumps(DRAFT, ensure_ascii=False) + ">>>"]
+    send(client, cid, "五年强化学习经验")
+    for i, answer in enumerate(["后训练优先", "新加坡和香港", "模型公司", "80 万以上", "团队氛围"]):
+        if i in (1, 4):
+            bridge.sessions.clear()
+        events = send(client, cid, answer)
+        assert not [e for e in events if e["type"] == "error"], events
+    assert [m for m in agent_messages(events) if m.get("draft")]  # the draft is made from the whole conversation
+    told = [r for r in bridge.requests if "用户刚发来" in r["prompt"]]
+    assert len(told) == 2 and "用户：五年强化学习经验" in told[1]["prompt"] and "用户：80 万以上" in told[1]["prompt"]
+    assert bridge.requests[-1]["session_id"] == told[1]["session_id"] and bridge.requests[-1]["resume"] is True
 
 
 def test_bridge_errors_are_shown_and_the_first_turn_can_be_retried(env):
