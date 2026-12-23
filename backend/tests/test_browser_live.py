@@ -249,3 +249,35 @@ def test_a_context_with_a_proxy_goes_out_through_it_and_others_do_not(env):
         through.close()
         straight.close()
         server.shutdown()
+
+
+def test_a_redraw_touches_only_what_differs():
+    """The page redraws itself every few seconds while a site is being read; until 2026-12-23 all of it was replaced each
+    time, which showed as flicker."""
+    from app.browser import Context
+    from tests.test_page_rules import APP_JS, js_function
+
+    entrances = next(line for line in APP_JS.splitlines() if "const ENTRANCES" in line)
+    functions = "\n".join([entrances, *map(js_function, ("keyOf", "stillMoving", "patchNode", "patchChildren"))])
+    context = Context(f"http://{CDP}")
+    tab = context.page()
+    try:
+        out = tab.evaluate("(() => {" + functions + """
+          document.body.innerHTML = '<div id="app"></div>';
+          const app = document.getElementById("app");
+          const draw = (html, calm) => { const t = document.createElement("template"); t.innerHTML = html; patchChildren(app, t.content, calm); };
+          const list = (names, done) => `<ul>${names.map(n => `<li data-flip="${n}">${n}</li>`).join("")}</ul><p class="bar" style="width:${done}%">${done}</p><input id="f" value="">`;
+          draw(list(["a", "b", "c"], 10));
+          const li = n => app.querySelector(`[data-flip="${n}"]`), [a, b, c, bar, field] = [li("a"), li("b"), li("c"), app.querySelector(".bar"), app.querySelector("input")];
+          bar.style.color = "red";
+          field.focus(); field.value = "typing";
+          draw(list(["c", "a", "d"], 40), true);
+          const calm = [li("c") === c, li("a") === a, b.isConnected, [...app.querySelectorAll("li")].map(x => x.textContent).join(""),
+                        app.querySelector(".bar") === bar, bar.style.width, field.value, document.activeElement === field];
+          draw(list(["c", "a", "d"], 40));
+          return [...calm, field.value];  // drawn for something the person did: the field shows what the page says
+        })()""")
+    finally:
+        tab.close()
+        context.close()
+    assert out == [True, True, False, "cad", True, "40%", "typing", True, ""]

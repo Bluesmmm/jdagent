@@ -3136,10 +3136,81 @@
   }
 
   /* ---------- Render ---------- */
+  // Every change draws the page's HTML anew, but only what differs is touched: running animations, hover, focus, scroll
+  // and pictures stay as they are. (Replacing it all made the 数据源 page flicker every few seconds while a site was
+  // being read.)
+  function keyOf(node) {
+    if (node.nodeType !== 1) return "";
+    const d = node.dataset || {};
+    return node.id || d.flip || d.scroll || (d.action && (d.id || d.key || d.val) ? `${d.action} ${d.id || ""} ${d.key || ""} ${d.val || ""}` : "");
+  }
+  const ENTRANCES = ["anim-page", "is-entering", "anim"]; // stay on until what they started is over
+  function stillMoving(el) {
+    return !!el.getAnimations && el.getAnimations({ subtree: true }).some(a => a.playState === "running" && a.effect && a.effect.getComputedTiming().iterations !== Infinity);
+  }
+  function patchNode(old, next, calm) {
+    if (old.nodeType !== 1) {
+      if (old.data !== next.data) old.data = next.data;
+      return;
+    }
+    if (!old.isEqualNode(next) || old.querySelector("input, textarea, select")) { // what a field holds isn't in its HTML
+      for (const { name, value } of [...next.attributes]) {
+        if (old.getAttribute(name) === value) continue;
+        if (name !== "class") old.setAttribute(name, value);
+        else old.setAttribute("class", [value, ...ENTRANCES.filter(c => old.classList.contains(c) && !next.classList.contains(c) && stillMoving(old))].join(" "));
+      }
+      // Styles the page set itself (the sliding pills, a field grown to its text) are not in the HTML.
+      for (const { name } of [...old.attributes]) if (name !== "style" && !next.hasAttribute(name)) old.removeAttribute(name);
+      patchChildren(old, next, calm);
+    }
+    if (calm && old === document.activeElement) return; // someone is typing: an update in the background leaves it
+    if (old.nodeName === "SELECT") {
+      const at = [...next.options].findIndex(o => o.hasAttribute("selected"));
+      if (old.selectedIndex !== Math.max(0, at)) old.selectedIndex = Math.max(0, at);
+    } else if (old.nodeName === "INPUT" && /^(checkbox|radio)$/.test(old.type)) {
+      old.checked = next.hasAttribute("checked");
+    } else if (old.nodeName === "TEXTAREA" || old.nodeName === "INPUT" && old.type !== "file") {
+      const value = old.nodeName === "TEXTAREA" ? next.textContent : next.getAttribute("value") || "";
+      if (old.value !== value) old.value = value;
+    }
+  }
+  function patchChildren(old, next, calm) {
+    const keyed = new Map(), plain = [], kept = new Set();
+    for (const n of old.childNodes) {
+      const k = keyOf(n);
+      if (k && !keyed.has(k)) keyed.set(k, n);
+      else plain.push(n);
+    }
+    const before = [...old.childNodes];
+    const alike = (a, b) => a.nodeType === b.nodeType && a.nodeName === b.nodeName && (a.nodeType !== 1 || a.classList[0] === b.classList[0]);
+    let at = old.firstChild;
+    for (const n of [...next.childNodes]) {
+      const k = keyOf(n);
+      let have = null;
+      if (k) {
+        have = keyed.get(k) || null;
+        keyed.delete(k);
+        if (have && have.nodeName !== n.nodeName) have = null;
+      } else {
+        const i = n.nodeType === 1 ? plain.findIndex(x => alike(x, n)) : plain.length && alike(plain[0], n) ? 0 : -1;
+        if (i >= 0) have = plain.splice(0, i + 1).pop();
+      }
+      if (!have) {
+        old.insertBefore(n, at);
+        continue;
+      }
+      kept.add(have);
+      if (have === at) at = at.nextSibling;
+      else old.insertBefore(have, at);
+      patchNode(have, n, calm);
+    }
+    before.forEach(n => { if (!kept.has(n)) n.remove(); });
+  }
   const VIEWS = { board: () => renderScoring() + renderBoard(), sources: renderSources, settings: renderSettings, platform: renderPlatform };
   let firstRender = true;
 
-  function render() {
+  // `calm`: nobody asked for it (an answer came in, a look went on), so a field being typed in is left alone.
+  function render(calm = false) {
     if (firstRender) state.animPage = !reducedMotion;
     const keepY = window.scrollY;
     const scrolls = {};
@@ -3156,7 +3227,7 @@
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
     document.body.classList.toggle("is-interview", state.view === "interview");
-    document.getElementById("app").innerHTML = `
+    const html = `
       ${state.view === "interview" ? renderInterview() : `${renderTopbar()}${VIEWS[state.view]()}${renderChat()}`}
       ${renderDrawer()}
       ${renderAddDialog()}
@@ -3164,6 +3235,14 @@
       ${renderFeishu()}
       ${renderPrivacyDialog()}
       <div class="toast-slot" id="toast-slot" role="status" aria-live="polite">${toastHtml()}</div>`;
+    const app = document.getElementById("app");
+    if (firstRender || state.animPage) {
+      app.innerHTML = html; // a page of its own: everything comes in
+    } else {
+      const next = document.createElement("template");
+      next.innerHTML = html;
+      patchChildren(app, next.content, calm);
+    }
 
     document.querySelectorAll("[data-scroll]").forEach(el => {
       const y = scrolls[el.dataset.scroll];
@@ -3181,7 +3260,7 @@
     const chatInput = document.getElementById("chat-input");
     if (chatInput) autoGrow(chatInput);
     const target = focusId && document.getElementById(focusId);
-    if (target && (!modal || target.closest(".drawer, .dialog"))) {
+    if (target && target !== document.activeElement && (!modal || target.closest(".drawer, .dialog"))) {
       target.focus({ preventScroll: true });
       try { if (caret && caret[0] != null) target.setSelectionRange(caret[0], caret[1]); } catch (e) { /* range inputs have no caret */ }
     }
@@ -3201,7 +3280,7 @@
   // Async updates (agent replies) wait for an IME to finish the current word.
   function renderWhenIdle() {
     if (composing) renderPending = true;
-    else render();
+    else render(true);
   }
 
   function autoGrow(el) {
@@ -3211,7 +3290,7 @@
 
   // Re-render the job list with the FLIP glide.
   function relayout() {
-    state.flip = true;
+    state.flip = state.view === "board"; // only there do things trade places
     render();
   }
 
