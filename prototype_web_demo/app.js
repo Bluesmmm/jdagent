@@ -668,6 +668,13 @@
     return `<span class="d-logo" aria-hidden="true">${job.logo ? `<img src="${esc(job.logo)}" alt="" />` : icon("building", 22, "", 1.8)}</span>`;
   }
 
+  // The same in a list, small: a company without an icon shows the first letter or character of its name.
+  const CITY_FIRST = /^(北京|上海|深圳|广州|杭州|南京|苏州|成都|武汉|西安|香港)(?!大学|理工|科技大学|师范|银行|市)(?=[\u4e00-\u9fff]{2})/;
+  function companyMark(name, logo) {
+    const first = /^某/.test(name) ? "" : (String(name || "").replace(CITY_FIRST, "").match(/[\p{L}\p{N}]/u) || [""])[0].toUpperCase();
+    return `<span class="co-mark ${logo ? "" : "is-plain"}" aria-hidden="true">${logo ? `<img src="${esc(logo)}" alt="" />` : first ? `<b>${esc(first)}</b>` : icon("building", 18, "", 1.8)}</span>`;
+  }
+
   function renderDetail(job, entering) {
     const rid = bestResumeId(job);
     const sc = scoreOf(job, rid);
@@ -936,25 +943,14 @@
           <div><b>${TRACKED_COMPANIES}</b><span>跟踪公司</span></div>
           <div><b>${X_POSTS_SCANNED}</b><span>X 直招帖</span></div>
         </div>
+        ${pending || SYNC.repaired.length ? `
         <div class="rp-notes">
           ${pending ? `<button class="rp-note" data-action="open-prefs">${icon("sliders", 15)}<span>有 ${pending} 条建议待您确认</span>${icon("arrowRight", 14, "", 2.2)}</button>` : ""}
           ${SYNC.repaired.map(r => `<div class="rp-note ok">${icon("shieldCheck", 15)}<span>${esc(r.source)}：${esc(r.detail)}</span></div>`).join("")}
-        </div>
+        </div>` : ""}
         <section class="rp-sec">
           <h2 class="rp-h2">概览</h2>
-          <div class="rp-rank">
-            ${curated.map((j, k) => {
-              const s = scoreOf(j).total;
-              return `
-                <button class="rp-rank-row" style="--k:${k}" data-action="open-drawer" data-id="${j.id}">
-                  <span class="rp-n">${k + 1}</span>
-                  ${verdictChip(j.verdict)}
-                  <span class="rp-rank-main"><b>${esc(shortName(j))}</b><span>${esc(j.title)}</span></span>
-                  <span class="rp-rank-bar"><i style="width:${s}%"></i></span>
-                  <b class="rp-rank-score">${s}</b>
-                </button>`;
-            }).join("")}
-          </div>
+          ${curated.length ? `<div class="ov">${renderReportRows(curated)}</div>` : `<p class="empty-inline">今日暂无推荐岗位，新岗位将于下次更新后呈现</p>`}
         </section>
         ${renderCompanySuggestions()}
         <section class="rp-sec">
@@ -962,6 +958,22 @@
           <div class="rp-jobs">${curated.map(renderReportJob).join("")}</div>
         </section>
       </div>`;
+  }
+
+  // 概览: the day's jobs at a glance, the 精选 ones first. A line each, with every column in its place.
+  function renderReportRows(jobs) {
+    const row = j => `
+      <button class="ov-row" data-action="open-drawer" data-id="${j.id}">
+        ${companyMark(shortName(j), j.logo)}
+        <span class="ov-main"><span><b>${esc(shortName(j))}</b>${esc(j.city)}</span><b>${esc(j.title)}</b></span>
+        <b class="ov-score">${scoreOf(j).total}</b>
+      </button>`;
+    const picks = jobs.filter(isPick), rest = jobs.filter(j => !isPick(j));
+    return [[picks, "精选", "is-pick"], [rest, picks.length ? "其他推荐" : "推荐岗位", ""]].filter(([list]) => list.length).map(([list, label, cls], n) => `
+      <div class="ov-group ${cls}">
+        <div class="ov-label"><span>${label}<b>${list.length}</b></span>${n ? "" : "<span>匹配度</span>"}</div>
+        ${list.map(row).join("")}
+      </div>`).join("");
   }
 
   function regionsLine() {
