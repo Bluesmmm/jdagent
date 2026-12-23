@@ -3155,13 +3155,15 @@
     let chain = api("PUT", "/api/preferences", { settings });
     let res = null;
     chain = chain.then(r => { res = r; });
-    added.forEach(name => { chain = chain.then(() => api("POST", "/api/following", { name }).catch(() => null)); });
-    removed.forEach(name => { chain = chain.then(() => api("DELETE", `/api/following/${encodeURIComponent(name)}`).catch(() => null)); });
-    blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(err => { problems.push(err.message); })); });
-    blogRemoved.forEach(h => { chain = chain.then(() => api("DELETE", `/api/bloggers/${encodeURIComponent(h)}`).catch(() => null)); });
+    const failed = err => { problems.push(err.message); }; // e.g. no such account on X
+    const kept = what => () => { problems.push(`有${what}没删掉，稍后再试`); }; // still in the draft as removed, so 保存 stays there to try again
+    added.forEach(name => { chain = chain.then(() => api("POST", "/api/following", { name }).catch(failed)); });
+    removed.forEach(name => { chain = chain.then(() => api("DELETE", `/api/following/${encodeURIComponent(name)}`).catch(kept("公司"))); });
+    blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(failed)); });
+    blogRemoved.forEach(h => { chain = chain.then(() => api("DELETE", `/api/bloggers/${encodeURIComponent(h)}`).catch(kept("博主"))); });
     chain.then(() => Promise.all([refreshFollowing(), refreshBloggers(), reloadJobs()])).then(() => {
       relayout();
-      if (problems.length) { toast(problems[0]); return; } // e.g. no such account on X
+      if (problems.length) { toast(problems[0]); return; }
       if (res && res.renamed) toast("已保存，正在按新的方向和公司类型重新打分");
       else if (res && res.rescore) toast("已保存，正在给新进来的岗位打分");
       else toast(added.length ? `${saved}，正在找 ${added.length} 家公司的招聘页` : saved);
@@ -3191,7 +3193,7 @@
       method,
       headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined
-    }).then(r => {
+    }).catch(() => { throw new Error("连不上服务器，稍后再试"); }).then(r => {
       if (r.status === 401) {
         location.href = "/login"; // signed out (elsewhere, or the session ran out)
         return new Promise(() => {});
