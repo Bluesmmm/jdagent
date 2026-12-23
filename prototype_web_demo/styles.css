@@ -1362,11 +1362,12 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .acct-tr.is-pending { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
 
 /* job sites people asked for */
-.wish-row { padding: 12px 0; display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: center; gap: 10px; border-top: 1px solid var(--line); }
+.wish-row { padding: 12px 0; display: grid; grid-template-columns: 150px 60px minmax(0, 1fr) 80px; align-items: center; gap: 12px; border-top: 1px solid var(--line); }
 .set-group > .wish-row:first-child { border-top: 0; }
-.wish-row b { font-size: 14px; }
+.wish-row b { font-size: 14px; overflow-wrap: anywhere; }
+.wish-row .chip { justify-self: start; }
 .wish-row p { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
-.wish-row em { color: var(--muted); font-size: 12px; font-style: normal; white-space: nowrap; }
+.wish-row em { color: var(--muted); font-size: 12px; font-style: normal; text-align: right; white-space: nowrap; }
 
 /* ---------- Motion ---------- */
 .anim-page .reveal { animation: rise 0.75s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 90ms); }
@@ -1428,6 +1429,8 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 }
 @media (max-width: 680px) {
   .summary-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sum-row { padding: 10px 4px; font-size: 13.5px; white-space: nowrap; }
+  .sum-row.is-attn > span { gap: 6px; }
   .plat { gap: 22px; }
   .kpi { padding: 14px 16px; }
   .kpi > b { font-size: 28px; }
