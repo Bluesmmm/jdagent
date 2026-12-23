@@ -15,7 +15,7 @@ import json
 import sqlite3
 
 from .auth import display_name
-from .askme import AskMeError, Visible, add_message, call_bridge, files_block, forget_session, session_for, split_reply
+from .askme import AskMeError, Visible, add_message, ask, files_block, split_reply
 from .places import place, place_label
 from .prefs import DEFAULT_SETTINGS, MAX_OWN, SALARY_UNITS, UNIT_BY_COUNTRY, clean_name, salary_text
 from .userprefs import get_profile, save_profile
@@ -265,7 +265,6 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
     system = FINAL_SYSTEM if finishing else step_system(user, interview)
     if finishing:  # changes to the draft, or a second try at drafting it
         prompt = prompt + "\n\n" + (EDIT_PROMPT if interview.get("draft") else FINAL_PROMPT)
-    session_id, started = session_for(conn, cid)
     visible = Visible()
 
     async def on_delta(piece: str) -> None:
@@ -273,12 +272,7 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
         if new:
             await emit({"type": "delta", "text": new})
 
-    try:
-        reply = await call_bridge(system, prompt, session_id, started, on_delta)
-    except AskMeError:
-        if not started:
-            forget_session(conn, cid)
-        raise
+    reply = await ask(conn, cid, system, prompt, on_delta)
     shown, data = split_reply(reply)
     if finishing:
         draft = clean_draft(data, interview)
@@ -308,12 +302,12 @@ async def turn(conn: sqlite3.Connection, user: dict, cid: int, text: str, files:
     if not done:
         return
     if interview["step"] < len(STEPS):
-        ask, extra = question(interview["step"], interview)
-        await emit({"type": "message", "message": add_message(conn, cid, "agent", ask, extra)})
+        text, extra = question(interview["step"], interview)
+        await emit({"type": "message", "message": add_message(conn, cid, "agent", text, extra)})
         return
     await emit({"type": "status", "text": "正在整理你的求职画像…"})
     visible = Visible()
-    final = await call_bridge(FINAL_SYSTEM, FINAL_PROMPT, session_id, True, on_delta)
+    final = await ask(conn, cid, FINAL_SYSTEM, FINAL_PROMPT, on_delta)
     shown, data = split_reply(final)
     draft = clean_draft(data, interview)
     if not draft:

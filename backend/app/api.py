@@ -616,7 +616,6 @@ class SendIn(BaseModel):
 async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
     system = askme.chat_system(conn, user, focus_job=job_id)
     prompt = (text or "（我发了附件，看看）") + askme.files_block(files)
-    session_id, started = askme.session_for(conn, cid)
     visible = askme.Visible()
 
     async def on_delta(piece: str) -> None:
@@ -624,12 +623,7 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
         if new:
             await emit({"type": "delta", "text": new})
 
-    try:
-        reply = await askme.call_bridge(system, prompt, session_id, started, on_delta)
-    except askme.AskMeError:
-        if not started:
-            askme.forget_session(conn, cid)
-        raise
+    reply = await askme.ask(conn, cid, system, prompt, on_delta)
     shown, kind, data = askme.split_block(reply)
     extra = {}
     if kind == "change":

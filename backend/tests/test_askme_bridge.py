@@ -15,11 +15,17 @@ BRIDGE = Path(__file__).resolve().parents[2] / "deploy" / "askme_bridge.py"
 
 FAKE_CLAUDE = textwrap.dedent('''\
     #!/usr/bin/env python3
-    import json, os, sys
+    import glob, json, os, sys, time
     args = sys.argv[1:]
     prompt = sys.stdin.read()
+    for old in glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")):  # the clean-up the real one starts with
+        if os.path.getmtime(old) < time.time() - 30 * 86400:
+            os.unlink(old)
     sid = args[args.index("--resume" if "--resume" in args else "--session-id") + 1]
     record = os.path.expanduser(f"~/.claude/projects/-work/{sid}.jsonl")  # where the real one keeps a session
+    if "--resume" in args and not os.path.exists(record):
+        print(f"No conversation found with session ID: {sid}", file=sys.stderr)
+        sys.exit(1)
     os.makedirs(os.path.dirname(record), exist_ok=True)
     with open(record, "a", encoding="utf-8") as f:
         f.write(prompt)
@@ -113,6 +119,18 @@ def test_a_first_turn_that_fails_leaves_no_record(bridge):
     ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "你好"})
     ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "FAIL please"})
     assert [p.stem for p in records.iterdir()] == [SID]  # a later turn that fails keeps what was said before
+
+
+def test_a_session_claude_code_has_deleted_is_reported_as_gone(bridge):
+    records = bridge.parent / ".claude" / "projects" / "-work"
+    assert ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "还在吗"}) == \
+        [{"type": "error", "gone": True, "message": "这个对话的记录已经不在了"}]
+    assert not records.exists()  # Claude Code wasn't even started
+    # One that is a day past its month but still there goes on: it counts as used before Claude Code cleans up.
+    ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "你好"})
+    month_old = time.time() - 31 * 86400
+    os.utime(records / f"{SID}.jsonl", (month_old, month_old))
+    assert ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "还在吗"})[-1]["text"].endswith("|resume|s")
 
 
 def test_only_allowed_users_may_use_it(tmp_path):
