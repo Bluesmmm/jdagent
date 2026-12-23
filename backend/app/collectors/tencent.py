@@ -3,10 +3,12 @@ search:  https://careers.tencent.com/tencentcareer/api/post/Query
 detail:  https://careers.tencent.com/tencentcareer/api/post/ByPostId
 filters: https://careers.tencent.com/tencentcareer/api/data/GetMultiDictionary
 
-All three endpoints are plain unauthenticated GETs. The Query endpoint accepts
-server-side ``cityId`` (WorkPlace dictionary Code), ``attrId`` (PostAttr Code,
-1 = 社招 which keeps campus/intern roles out) and ``categoryId`` (OuterType
-Code, 40001001 = 技术研发类). pageSize goes up to 100.
+All three endpoints are plain unauthenticated GETs. The Query endpoint takes comma-joined ``countryId`` (Nationality
+codes) and ``cityId`` (WorkPlace codes) and sends the postings in any of them; ``attrId`` 1 = 社招 keeps campus and
+intern roles out; pageSize goes up to 100. Every kind of job is read: the people here have any profession, and Tencent
+moves its own categories around (「AI、算法与大数据」 stands beside 技术研发类 since 2026). About 1,800 postings in all.
+
+The site only stands in mainland China: the Singapore server reads it by Hong Kong (app/net.py).
 """
 from __future__ import annotations
 
@@ -16,33 +18,20 @@ from dataclasses import replace
 
 import httpx
 
-from . import Posting
+from ..normalize import normalize_city, wanted_places
+from . import Posting, is_known, too_old
 
 QUERY_API = "https://careers.tencent.com/tencentcareer/api/post/Query"
 DETAIL_API = "https://careers.tencent.com/tencentcareer/api/post/ByPostId"
 DICT_API = "https://careers.tencent.com/tencentcareer/api/data/GetMultiDictionary"
+HEADERS = {"Referer": "https://careers.tencent.com/"}
 
-# WorkPlace dictionary names for the 8 target regions. Tencent's dictionary
-# has no Melbourne/Brisbane/Penang/Wellington entries (checked 2026-12).
-CITY_NAMES = ["北京", "中国香港", "新加坡", "东京", "大阪", "首尔", "吉隆坡", "悉尼", "堪培拉", "奥克兰", "新西兰-远程"]
-FALLBACK_CITY_CODES = {
-    "北京": "2",
-    "中国香港": "37",
-    "新加坡": "1301",
-    "东京": "801",
-    "大阪": "263",
-    "首尔": "701",
-    "吉隆坡": "1201",
-    "悉尼": "1802",
-    "堪培拉": "1801",
-    "奥克兰": "3003",
-    "新西兰-远程": "106",
-}
-SOCIAL_ATTR_NAME = "社招"
-FALLBACK_SOCIAL_ATTR = "1"
-TECH_CATEGORY_NAME = "技术研发类"
-FALLBACK_TECH_CATEGORY = "40001001"
+# Places the board counts as countries or names differently, among Tencent's cities.
+CITY_NAMES = {"香港": "中国香港", "澳门": "中国澳门", "台湾": "中国台北", "台北": "中国台北"}
+SOCIAL = "1"  # 社招
 PAGE_SIZE = 100
+MAX_PAGES = 30
+MAX_DETAILS = 200  # new jobs read per run; the rest come in the next runs
 SLEEP = 0.3
 
 _CN_DATE = re.compile(r"(\d{4})年(\d{1,2})月(\d{1,2})日")
@@ -58,6 +47,8 @@ def _iso_date(value: str | None) -> str | None:
 def _location(job: dict) -> str:
     country = (job.get("CountryName") or "").strip()
     city = (job.get("LocationName") or "").strip()
+    if city in CITY_NAMES.values():  # 中国, 中国香港: Hong Kong, not a city of the mainland
+        return city.removeprefix("中国")
     return f"{country}, {city}" if country and city else (city or country)
 
 
@@ -98,89 +89,58 @@ def apply_detail(posting: Posting, payload: dict) -> Posting:
     return replace(posting, description=description, posted_at=posted_at)
 
 
-def _codes(http: httpx.Client) -> tuple[dict[str, str], str, str]:
-    """Resolve city/attr/category codes from the public dictionary, with
-    hardcoded fallbacks if the dictionary call fails."""
-    cities = dict(FALLBACK_CITY_CODES)
-    attr = FALLBACK_SOCIAL_ATTR
-    category = FALLBACK_TECH_CATEGORY
-    try:
-        resp = http.get(
-            DICT_API,
-            params={
-                "language": "zh-cn",
-                "type": "Nationality,WorkPlace,OuterType,BG,PostAttr",
-            },
-            headers={"Referer": "https://careers.tencent.com/"},
-        )
-        resp.raise_for_status()
-        data = resp.json().get("Data") or {}
-        by_name = {item.get("Name"): str(item.get("Code") or "") for item in data.get("WorkPlace") or []}
-        for name in CITY_NAMES:
-            if by_name.get(name):
-                cities[name] = by_name[name]
-        for item in data.get("PostAttr") or []:
-            if item.get("Name") == SOCIAL_ATTR_NAME and item.get("Code"):
-                attr = str(item["Code"])
-        for item in data.get("OuterType") or []:
-            if item.get("Name") == TECH_CATEGORY_NAME and item.get("Code"):
-                category = str(item["Code"])
-    except Exception:  # noqa: BLE001 - dictionary is an optimization, not critical
-        pass
-    return cities, attr, category
+def _place_ids(http: httpx.Client) -> tuple[str, str]:
+    """Tencent's codes for the places someone wants, comma-joined: (countries, cities). A city it doesn't list is
+    looked for in its country."""
+    resp = http.get(DICT_API, params={"language": "zh-cn", "type": "Nationality,WorkPlace"}, headers=HEADERS)
+    resp.raise_for_status()
+    data = resp.json().get("Data") or {}
+    country_ids, city_ids = ({i.get("Name"): str(i["Code"]) for i in data.get(key) or [] if i.get("Code")}
+                             for key in ("Nationality", "WorkPlace"))
+    countries, cities = {}, {}
+    for p in wanted_places():
+        city = None if p.is_country and p.label not in CITY_NAMES else city_ids.get(CITY_NAMES.get(p.label, p.label))
+        if city:
+            cities[city] = True
+        elif p.country in country_ids:
+            countries[country_ids[p.country]] = True
+    return ",".join(countries), ",".join(cities)
 
 
 def fetch(http: httpx.Client, slug: str | None) -> list[Posting]:
-    """Collect 社招 (experienced-hire) tech postings in the target cities.
-
-    ``slug`` is ignored: careers.tencent.com is one global board; the optional
-    BG (business group) filter is not wired up.
-    """
-    cities, attr, category = _codes(http)
-    headers = {"Referer": "https://careers.tencent.com/"}
-    postings: list[Posting] = []
-    for name in CITY_NAMES:
-        page_index = 1
-        fetched = 0
-        while True:
-            resp = http.get(
-                QUERY_API,
-                params={
-                    "timestamp": "0",
-                    "countryId": "",
-                    "cityId": cities[name],
-                    "bgIds": "",
-                    "productId": "",
-                    "categoryId": category,
-                    "parentCategoryId": "",
-                    "attrId": attr,
-                    "keyword": "",
-                    "pageIndex": page_index,
-                    "pageSize": PAGE_SIZE,
-                    "language": "zh-cn",
-                    "area": "cn",
-                },
-                headers=headers,
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            page = parse(payload)
-            postings.extend(page)
-            fetched += len(page)
-            if not page or fetched >= total(payload):
-                break
-            page_index += 1
-            time.sleep(SLEEP)
-        time.sleep(SLEEP)
-
-    detailed: list[Posting] = []
-    for p in postings:
-        resp = http.get(
-            DETAIL_API,
-            params={"timestamp": "0", "postId": p.external_id, "language": "zh-cn"},
-            headers=headers,
-        )
+    """社招 postings where someone wants to work. ``slug`` is ignored: careers.tencent.com is one global board."""
+    if not wanted_places():
+        return []
+    countries, cities = _place_ids(http)
+    if not (countries or cities):
+        return []
+    stubs: dict[str, Posting] = {}
+    read = 0
+    for page_index in range(1, MAX_PAGES + 1):
+        resp = http.get(QUERY_API, headers=HEADERS, params={
+            "timestamp": "0", "countryId": countries, "cityId": cities, "bgIds": "", "productId": "", "categoryId": "",
+            "parentCategoryId": "", "attrId": SOCIAL, "keyword": "", "pageIndex": page_index, "pageSize": PAGE_SIZE,
+            "language": "zh-cn", "area": "cn"})
         resp.raise_for_status()
-        detailed.append(apply_detail(p, resp.json()))
+        payload = resp.json()
+        page = parse(payload)
+        read += len(page)
+        stubs.update({p.external_id: p for p in page if normalize_city(p.location_raw)})
+        if not page or read >= total(payload):
+            break
         time.sleep(SLEEP)
-    return detailed
+
+    postings, details = [], 0
+    for stub in sorted(stubs.values(), key=lambda p: p.posted_at or "", reverse=True):
+        if is_known(stub.external_id):
+            postings.append(replace(stub, description=None))  # already on the board: not read again
+            continue
+        if details >= MAX_DETAILS or too_old(stub.posted_at):
+            continue  # next run; or too old to keep
+        resp = http.get(DETAIL_API, headers=HEADERS,
+                        params={"timestamp": "0", "postId": stub.external_id, "language": "zh-cn"})
+        resp.raise_for_status()
+        postings.append(apply_detail(stub, resp.json()))
+        details += 1
+        time.sleep(SLEEP)
+    return postings
