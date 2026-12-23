@@ -299,3 +299,23 @@ def test_a_look_that_had_brought_its_companies_is_not_made_again(board, monkeypa
     started = []
     monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or True)
     assert taste.resume(load_settings()) == [member] == started
+
+
+def test_the_next_batch_is_looked_for_once_all_are_decided(board, monkeypatch):
+    """User, 2026-12-23: 推荐新公司 stood empty above 岗位详情 after the last one was decided."""
+    from app import api
+
+    conn, owner, _ = board
+    find(conn, owner, Model(["Alpha", "Beta"]), web({n: jobs("Research Scientist") for n in ("alpha", "beta")}))
+    started = []
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or True)
+    client = TestClient(api.app)
+    client.post("/api/auth/login", json={"username": "owner", "password": "owner-password"})
+    ids = [c["id"] for c in client.get("/api/company-suggestions").json()["items"]]
+    client.post(f"/api/company-suggestions/{ids[0]}/dismiss")
+    assert started == []
+    client.post(f"/api/company-suggestions/{ids[1]}/dismiss")
+    assert started == [owner]
+    monkeypatch.setattr(taste, "ADMIN_DAILY_BATCHES", 1)
+    taste.keep_some(conn, None, {"id": owner, "role": "admin"})
+    assert started == [owner]  # not past the day's limit
