@@ -513,10 +513,10 @@ def describe(http: httpx.Client, items: list[dict], n: int = 8) -> list[dict]:
 
 
 def is_news(url: str) -> bool:
-    """Whether an address looks like a company's news rather than its manuals or its shop."""
+    """Whether an address looks like a company's news rather than its manuals, its shop or a digest of the month."""
     host, path = (urlparse(url).hostname or "").lower(), url.split("://", 1)[-1].partition("/")[2]
     return not re.match(r"(?:support|docs?|help|learn|developers?|community|forum|store|shop|answers|status)\b", host) and \
-        not re.search(r"/(?:docs?|support|help|developer)/", "/" + path, re.I) and bool(
+        not re.search(r"/(?:docs?|support|help|developer)/|whats-new-in|release-notes|changelog|(?:monthly|weekly)-(?:update|digest|roundup|report)", "/" + path, re.I) and bool(
             _NEWS.search(host + "/" + path) or re.search(r"/20\d\d/\d|document-\d|/article", path))
 
 

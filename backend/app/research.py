@@ -73,7 +73,8 @@ SITE_NAMES = {
     "eastmoney.com": "东方财富网", "xueqiu.com": "雪球", "hupu.com": "虎扑", "51cto.com": "51CTO", "cnblogs.com": "博客园", "jianshu.com": "简书",
     "jiemian.com": "界面新闻", "yicai.com": "第一财经", "caixin.com": "财新", "latepost.com": "晚点 LatePost", "geekpark.net": "极客公园", "ithome.com": "IT之家",
     "sina.cn": "新浪", "ifeng.com": "凤凰网", "stcn.com": "证券时报", "cls.cn": "财联社", "infoq.cn": "InfoQ", "x.com": "X", "medium.com": "Medium",
-    "ycombinator.com": "Hacker News", "wikipedia.org": "维基百科", "bloomberg.com": "彭博社", "reuters.com": "路透社", "techcrunch.com": "TechCrunch",
+    "github.com": "GitHub", "51.ca": "加国无忧", "businessinsider.com": "Business Insider", "informationweek.com": "InformationWeek",
+    "openmoney.jp": "OpenMoney", "careerconnection.jp": "キャリコネ", "ycombinator.com": "Hacker News", "wikipedia.org": "维基百科", "bloomberg.com": "彭博社", "reuters.com": "路透社", "techcrunch.com": "TechCrunch",
 }
 
 
@@ -81,6 +82,25 @@ def site_name(url: str, said: str = "") -> str:
     host = (urlparse(url).hostname or "").lower()
     known = lambda part: host == part or host.endswith("." + part) or "." not in part and part in host  # noqa: E731
     return next((label for part, label in SITE_NAMES.items() if known(part)), None) or said.strip()[:16] or domain_of(url)
+
+
+# No sources for what is said about a company: posts on picture and video sites, and addresses that only lead elsewhere.
+_POSTS = {"instagram.com", "facebook.com", "threads.net", "tiktok.com", "pinterest.com", "youtube.com", "youtu.be"}
+_LEADS_ON = re.compile(r"//(?:[\w-]+\.)*(?:google\.[a-z.]+/(?:goto|url|search|amp|rss)|bing\.com/(?:ck|search)|baidu\.com/(?:link|s)\b|t\.co/)", re.I)
+
+
+def citable(url: str | None) -> bool:
+    return bool(url) and domain_of(url) not in _POSTS and not _LEADS_ON.search(url)
+
+
+def _cited(review: dict | None) -> dict | None:
+    """What was found, as it may be shown: points with a source one can go by, and None when that leaves none. Rules made
+    later hold for what is kept already."""
+    if not review or not review.get("points"):
+        return review
+    points = [{**p, "from": [{**s, "name": site_name(s["url"], s["name"])} for s in p["from"] if citable(s["url"])]} for p in review["points"]]
+    points = [p for p in points if p["from"]]
+    return {**review, "points": points} if points else None
 
 
 def _named(names: list[str], page: Page) -> bool:
@@ -97,7 +117,8 @@ def facts(conn: sqlite3.Connection, company_id: int) -> dict:
     """What is kept about a company; `logo` only says whether there is one (picture())."""
     row = conn.execute("""SELECT company_id, site, about, site_at, logo IS NOT NULL AS logo, logo_at, moves, moves_at, reputation,
                                  freedom, reviews_at, heard FROM company_facts WHERE company_id = ?""", (company_id,)).fetchone()
-    return {k: (json.loads(row[k]) if row[k] else None) if k in _JSON else row[k] for k in row.keys()} if row else {}
+    f = {k: (json.loads(row[k]) if row[k] else None) if k in _JSON else row[k] for k in row.keys()} if row else {}
+    return {**f, "reputation": _cited(f["reputation"]), "freedom": _cited(f["freedom"])} if f else f
 
 
 def _keep(conn: sqlite3.Connection, table: str, key: int, **fields) -> None:
@@ -117,7 +138,7 @@ def scores(conn: sqlite3.Connection) -> dict[int, dict]:
     """公司风评 and 自由度 of every company with one: {company_id: {reputation, freedom}}, for the jobs' scores."""
     out = {}
     for r in conn.execute("SELECT company_id, reputation, freedom FROM company_facts WHERE reputation IS NOT NULL OR freedom IS NOT NULL"):
-        out[r["company_id"]] = {k: json.loads(r[k])["score"] if r[k] else None for k in ("reputation", "freedom")}
+        out[r["company_id"]] = {k: (_cited(json.loads(r[k])) or {}).get("score") if r[k] else None for k in ("reputation", "freedom")}
     return out
 
 
@@ -521,7 +542,7 @@ def _review(out, rows: list[dict], found: Found | None = None, scored: bool = Tr
         for n in p.get("from") if isinstance(p.get("from"), list) else [p.get("from")]:
             url = found.page(n) if found else None
             row = {"name": site_name(url), "url": url} if url else _at(rows, n)
-            if row:
+            if row and citable(row["url"]):
                 named[row["url"]] = {"name": row["name"], "url": row["url"]}
         text = _line(p.get("text"), 100)
         if text and named:
