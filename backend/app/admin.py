@@ -23,7 +23,7 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "x-classify": "X 招聘帖",
     "discover-search": "公司推荐", "discover-model": "公司推荐", "web_search": "公司推荐", "company-taste": "公司推荐",
     "discover-titles": "公司推荐", "careers-url": "公司推荐",
-    "ocr": "简历解析", "redact": "简历解析",
+    "chat-title": "Ask Me 标题", "ocr": "简历解析", "redact": "简历解析",
 }
 EVENT_LABELS = {
     "signup": "创建账号", "login": "登录", "approve": "审核通过账号", "remove": "移除账号", "role": "变更账号身份",

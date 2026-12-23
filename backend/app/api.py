@@ -577,6 +577,7 @@ _in_flight_users: set[int] = set()  # accounts with a reply being written: one a
 
 @app.get("/api/chat/conversations")
 def chat_conversations(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    _name_chats(request.state.user["id"])  # ones from before titles were summaries
     return askme.list_conversations(conn, request.state.user["id"])
 
 
@@ -648,6 +649,29 @@ class SendIn(BaseModel):
     job_id: str | None = Field(default=None, max_length=20)
 
 
+_naming: set[int] = set()
+
+
+def _name_chats(user_id: int) -> None:
+    """In the background: titles for this account's chats that have none of their own yet."""
+    settings = load_settings()
+    if user_id in _naming or not settings.glm_api_key:
+        return
+    _naming.add(user_id)
+
+    def work() -> None:
+        conn = db.connect(settings.db_path)
+        try:
+            askme.name_conversations(conn, for_user(GLMClient(settings, conn), user_id), settings.score_model, user_id)
+        except Exception:  # noqa: BLE001 - they keep going by their first words
+            log.exception("naming chats")
+        finally:
+            conn.close()
+            _naming.discard(user_id)
+
+    threading.Thread(target=work, name=f"titles-{user_id}", daemon=True).start()
+
+
 async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
     system = askme.chat_system(conn, user, focus_job=job_id)
     prompt = (text or "（用户上传了附件，请查阅）") + askme.files_block(files)
@@ -674,10 +698,11 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
         noted = askme.record_feedback(conn, user, data, context=f"Ask Me · {conv.get('title') or ''}".rstrip(" ·"))
         if noted:
             extra["feedback"] = noted
-    refs = list(dict.fromkeys(re.findall(r"job-(\d+)", shown)))[:6]
+    shown, refs = askme.without_numbers(conn, shown)
     if refs:
-        extra["jobRefs"] = [f"job-{r}" for r in refs]
+        extra["jobRefs"] = [f"job-{r}" for r in refs[:6]]
     await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（暂无回复）", extra or None)})
+    _name_chats(user["id"])
 
 
 @app.post("/api/chat/send")
