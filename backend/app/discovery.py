@@ -14,7 +14,6 @@ import html
 import json
 import re
 import sqlite3
-import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 
@@ -26,10 +25,8 @@ from .db import everyone_regions, now_iso
 from .llm import GLMClient, LLMError
 from .normalize import regions_wanted
 from .places import locate, place
+from .websearch import search
 
-SEARCH_URL = "https://open.bigmodel.cn/api/paas/v4/web_search"
-SEARCH_ENGINE = "search_pro"
-SEARCH_COST_CNY = 0.03
 REGIONS_PER_DAY = 3
 MAX_CANDIDATES = 18
 BATCH_SIZE = 6
@@ -131,31 +128,7 @@ class Discovery:
 
     # ---------- candidates ----------
     def web_search(self, query: str) -> list[dict]:
-        if not self.search_key:
-            return []
-        started = time.monotonic()
-        try:
-            resp = self.http.post(SEARCH_URL, headers={"Authorization": f"Bearer {self.search_key}"}, timeout=60, json={
-                "search_engine": SEARCH_ENGINE, "search_query": query, "count": 10,
-                "search_recency_filter": "oneMonth", "content_size": "medium"})
-            data = resp.json()
-        except (httpx.HTTPError, ValueError) as exc:
-            self._log_search(started, str(exc))
-            return []
-        if resp.status_code != 200 or data.get("error"):
-            self._log_search(started, f"HTTP {resp.status_code}: {data.get('error')}")
-            return []
-        self._log_search(started, None)
-        return [{"title": r.get("title") or "", "url": r.get("link") or "", "snippet": (r.get("content") or "")[:400],
-                 "date": r.get("publish_date") or ""} for r in data.get("search_result") or [] if r.get("link")]
-
-    def _log_search(self, started: float, error: str | None) -> None:
-        self.conn.execute(
-            """INSERT INTO llm_calls (purpose, model, ok, error, cost_cny, latency_ms, created_at)
-               VALUES ('web_search', ?, ?, ?, ?, ?, ?)""",
-            (SEARCH_ENGINE, 0 if error else 1, error, None if error else SEARCH_COST_CNY,
-             int((time.monotonic() - started) * 1000), now_iso()))
-        self.conn.commit()
+        return search(self.conn, self.http, self.search_key, query)
 
     def _ask(self, purpose: str, prompt: str) -> list[dict]:
         messages = [{"role": "user", "content": prompt}]
