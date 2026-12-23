@@ -128,6 +128,9 @@
     companySuggestions: ((window.DEMO_NEW_COMPANIES || {}).items || []).map(s => ({ ...s })), // 推荐新公司: the batch on the page
     companyPick: window.DEMO_NEW_COMPANIES || {}, // and what your list has in common, the batch's kind, whether the next is being found
     following: (window.DEMO_FOLLOWING || []).map(f => ({ ...f })), // 关注的公司, with what the board found for each
+    hides: window.DEMO_HIDES || { items: [], avoid: [] }, // 隐藏记录: what was hidden, why, and what it has in common
+    asking: null, // the one the panel at the foot of the page asks about: a hides item, with `undo` or `everywhere`
+    allHides: false, // 设置 lists all of them
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
     draftDropped: new Set(), // recommended companies unticked on the interview's card
@@ -997,6 +1000,7 @@
     const hint = p.looking ? (list.length ? "" : "预计需要两至三分钟，您可先浏览其他内容") : p.note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
     const basis = [
       (p.traits || []).length && ["推荐依据", `您名单中 ${p.listed} 家公司的共同特征：${esc(p.traits.join("、"))}`],
+      (state.hides.avoid || []).length && ["避开特征", `您隐藏的 ${state.hides.items.length} 家公司的共同特征：${esc(state.hides.avoid.join("、"))} <button class="link-btn" data-action="open-hides">查看记录</button>`],
       list.length && p.theme && ["本批方向", `<b>${esc(p.theme)}</b>${p.alike.length ? `，参考 ${esc(p.alike.join("、"))}` : ""}`]
     ].filter(Boolean);
     return `
@@ -1077,6 +1081,11 @@
       state.companySuggestions = state.companySuggestions.filter(x => x.id !== c.id);
       if (!state.companySuggestions.length && !state.companyPick.looking) { // the batch is done: the next one, if it's waiting
         api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); awaitNewCompanies(); }).catch(() => {});
+      }
+      if (decision !== "accept" && out && out.hide) {
+        askWhy(out.hide, { undo: true, twice: out.hide.whole });
+        refreshHides();
+        return;
       }
       render();
       toast(decision !== "accept" ? "已不再推荐该公司" : inFeishu ? `已关注 ${c.name}，并同步至飞书名单`
@@ -2508,6 +2517,7 @@
         render();
         return null;
       }
+      refreshHides();
       return Promise.all([reloadMe(), reloadJobs()]).then(() => {
         relayout();
         toast(res && res.resume ? "简历已更新，正在重新评分" : res && res.rescore ? "已保存，正在进行匹配评分" : "已保存，看板已同步更新");
@@ -2650,7 +2660,7 @@
     state.footShown = dirty;
   }
 
-  const SET_GROUPS = [["want", "求职意向"], ["must", "基本要求"], ["out", "排除条件"], ["account", "账号"], ["feedback", "意见与建议"]];
+  const SET_GROUPS = [["want", "求职意向"], ["must", "基本要求"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
   function renderSettings() {
     const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
@@ -2679,6 +2689,7 @@
         setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
         switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
       ]),
+      hidden: renderHides(),
       account: renderAccountGroup(),
       feedback: renderFeedbackGroup()
     };
@@ -3368,6 +3379,7 @@
       ${renderLoginDialog()}
       ${renderFeishu()}
       ${renderPrivacyDialog()}
+      ${renderWhy()}
       <div class="toast-slot" id="toast-slot" role="status" aria-live="polite">${toastHtml()}</div>`;
     const app = document.getElementById("app");
     if (firstRender || state.animPage) {
@@ -3677,6 +3689,156 @@
     else fallback();
   }
 
+  /* ---------- 隐藏记录 ---------- */
+  // What was hidden, and why (the server's memory.py). 不感兴趣 asks at the foot of the page, and doesn't insist: where
+  // nobody answers, the server works out what it most likely was. 设置 → 隐藏记录 shows it all, to correct or take back.
+  const WHY_NOT = {
+    job: ["公司信息不明", "公司口碑或稳定性", "工作强度较大", "岗位方向不符", "级别或要求不符", "薪资不符合预期", "工作地点不合适", "已投递或已了解"],
+    company: ["业务方向不符", "公司类型或规模不合适", "公司口碑或稳定性", "工作强度较大", "工作地点不合适", "已了解，无需推荐"]
+  };
+  const HIDES_SHOWN = 6;
+  let whyTimer = null, whySave = null, hidesTimer = null, hidesTries = 0;
+
+  function renderWhy() {
+    const a = state.asking;
+    if (!a) return "";
+    const options = (state.hides.reasons || WHY_NOT)[a.kind] || WHY_NOT.company;
+    const chip = (label, on, action) => `<button class="why-chip ${on ? "is-on" : ""}" data-action="${action}" data-val="${esc(label)}" aria-pressed="${on}">${on ? icon("check", 13, "", 2.8) : ""}${esc(label)}</button>`;
+    return `
+      <section class="why ${state.enter === "why" ? "is-entering" : ""}" role="dialog" aria-labelledby="why-title">
+        <header class="why-head">
+          <div class="why-id"><b id="why-title">${a.everywhere ? "隐藏原因：" : a.kind === "job" ? "已隐藏：" : "不再推荐："}${esc(a.company)}</b>${a.title ? `<span>${esc(a.title)}</span>` : ""}</div>
+          ${a.undo ? `<button class="pill pill-light pill-sm" data-action="why-undo">撤销</button>` : ""}
+          <button class="icon-btn" data-action="why-close" title="关闭" aria-label="关闭">${icon("x", 17)}</button>
+        </header>
+        <p class="why-ask">${a.twice ? "您已多次隐藏该公司，其岗位将不再显示。" : ""}请问主要原因是？后续的推荐与评分将予以参考。</p>
+        <div class="why-chips">${a.nameless ? "" : chip("不考虑该公司", a.whole, "why-whole")}${options.map(x => chip(x, a.reasons.includes(x), "why-pick")).join("")}</div>
+        <div class="why-words">
+          <input class="field" id="why-words" data-draft maxlength="200" value="${esc(state.drafts["why-words"] || "")}" placeholder="补充说明（选填）" autocomplete="off" aria-label="补充说明" />
+          <button class="pill pill-dark" data-action="why-done">完成</button>
+        </div>
+      </section>`;
+  }
+  function askWhy(h, more) {
+    if (whySave) sendWhy(); // several hidden in a row: the last one's answer first
+    state.asking = { ...h, ...more };
+    state.drafts["why-words"] = h.words || "";
+    state.enter = "why";
+    render();
+    holdWhy(16000);
+  }
+  // It goes by itself after a while, unless someone is at it. The one opened in 设置 stays.
+  function holdWhy(ms) {
+    clearTimeout(whyTimer);
+    if (!state.asking || state.asking.everywhere) return;
+    whyTimer = setTimeout(() => {
+      const box = document.querySelector(".why");
+      if (box && (box.matches(":hover") || box.contains(document.activeElement))) holdWhy(4000);
+      else closeWhy();
+    }, ms);
+  }
+  function answerWhy(change) {
+    if (!state.asking) return;
+    Object.assign(state.asking, change);
+    clearTimeout(whySave);
+    whySave = setTimeout(sendWhy, 350); // taps in a row go as one
+    render();
+    holdWhy(8000);
+  }
+  function sendWhy() {
+    clearTimeout(whySave);
+    whySave = null;
+    const a = state.asking;
+    if (!a) return Promise.resolve();
+    a.words = (state.drafts["why-words"] || "").trim();
+    if (!API) {
+      state.hides = { ...state.hides, items: state.hides.items.map(x => (x.id === a.id ? { ...x, reasons: a.reasons, words: a.words, whole: a.whole, why: [a.reasons.join("、"), a.words].filter(Boolean).join("；"), guessed: false } : x)) };
+      return Promise.resolve();
+    }
+    return api("PUT", `/api/hides/${a.id}`, { reasons: a.reasons, words: a.words, whole: a.whole, everywhere: !!a.everywhere }).then(out => {
+      refreshHides();
+      if (out && out.board) return reloadJobs().then(relayout);
+    }).catch(err => toast(err.message));
+  }
+  function closeWhy() {
+    const a = state.asking;
+    clearTimeout(whyTimer);
+    if (a && (whySave || (state.drafts["why-words"] || "").trim() !== (a.words || ""))) sendWhy();
+    state.asking = null;
+    render();
+  }
+  function undoHide() {
+    const a = state.asking;
+    clearTimeout(whySave);
+    clearTimeout(whyTimer);
+    whySave = null;
+    state.asking = null;
+    if (a.kind === "job") state.hidden.delete(`job-${a.ref}`);
+    if (!API) state.hides = { ...state.hides, items: state.hides.items.filter(x => x.id !== a.id) };
+    relayout();
+    if (!API) return;
+    api("DELETE", `/api/hides/${a.id}?undo=true`).then(out => {
+      refreshHides();
+      return a.kind === "job" ? (out.board ? reloadJobs() : null) : api("GET", "/api/company-suggestions").then(setNewCompanies);
+    }).then(() => relayout()).catch(err => toast(err.message));
+  }
+  function refreshHides() {
+    return api("GET", "/api/hides").then(out => {
+      if (!out || !Array.isArray(out.items)) return;
+      const before = JSON.stringify(state.hides);
+      state.hides = out;
+      if (before !== JSON.stringify(out)) renderWhenIdle();
+      clearTimeout(hidesTimer);
+      hidesTries = out.thinking ? hidesTries + 1 : 0;
+      if (out.thinking && hidesTries < 25) hidesTimer = setTimeout(refreshHides, 8000); // the reasons are being worked out
+    }).catch(() => {});
+  }
+
+  function renderHides() {
+    const { items, avoid = [], thinking } = state.hides;
+    if (!items.length) return "";
+    const list = state.allHides ? items : items.slice(0, HIDES_SHOWN);
+    return setGroup(`隐藏记录 · ${items.length}`, [
+      avoid.length || thinking ? setRow("共同特征", `
+        <div class="tags">${avoid.map(t => `<span class="tag">${esc(t)}<button data-action="refuse-trait" data-val="${esc(t)}" title="与实际不符" aria-label="移除 ${esc(t)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
+        ${thinking ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在归纳原因</span>` : ""}</div>`) : "",
+      ...list.map(renderHide),
+      items.length > list.length ? `<button class="hid-more" data-action="all-hides">查看全部 ${items.length} 家${icon("chevronDown", 14, "", 2.2)}</button>` : ""
+    ], `<span class="hid-note">推荐与评分将据此避开同类公司</span>`);
+  }
+  function renderHide(h) {
+    const what = [h.jobs > 1 ? `${h.jobs} 个岗位` : h.title, h.suggested ? "推荐的公司" : ""].filter(Boolean).join("、");
+    return `
+      <div class="hid-row">
+        ${companyMark(h.company, h.logo)}
+        <div class="hid-main"><b>${esc(h.company)}</b><span>${esc([what, h.whole ? "不再显示该公司" : ""].filter(Boolean).join(" · "))}</span></div>
+        <p class="hid-why ${h.why ? "" : "is-open"}">${h.why ? `${h.guessed ? `<em>推测</em>` : ""}${esc(h.why)}` : "尚未说明原因"}</p>
+        <div class="hid-acts">
+          <button class="link-btn" data-action="edit-hide" data-id="${h.id}">${h.why && !h.guessed ? "修改" : "说明原因"}</button>
+          <button class="link-btn" data-action="restore-hide" data-id="${h.id}">恢复</button>
+        </div>
+      </div>`;
+  }
+  function restoreHide(id) {
+    const h = state.hides.items.find(x => String(x.id) === String(id));
+    if (!h) return;
+    const done = out => {
+      ((out && out.back) || []).forEach(b => { if (b.kind === "job") state.hidden.delete(`job-${b.ref}`); });
+      state.hides = { ...state.hides, items: state.hides.items.filter(x => x.id !== h.id) };
+      render();
+      toast(`已恢复 ${h.company}`);
+      refreshHides();
+      if (out && out.board) reloadJobs().then(() => render());
+    };
+    if (!API) return done();
+    api("DELETE", `/api/hides/${h.id}?everywhere=true`).then(done).catch(err => toast(err.message));
+  }
+  function refuseTrait(trait) {
+    state.hides = { ...state.hides, avoid: state.hides.avoid.filter(x => x !== trait) };
+    render();
+    api("POST", "/api/hides/refuse", { trait }).then(() => toast("已移除，后续不再据此判断")).catch(err => toast(err.message));
+  }
+
   function toggleHide(id, button) {
     const hiding = !state.hidden.has(id);
     const apply = () => {
@@ -3685,13 +3847,12 @@
         state.bookmarked.delete(id);
         state.liked.delete(id);
         if (state.drawerJobId === id) state.drawerJobId = null;
-        toast("已隐藏，将用于优化推荐");
       } else {
         state.hidden.delete(id);
         toast("已恢复显示");
       }
-      saveAction(id, "hide", hiding);
       relayout();
+      saveHide(id, hiding);
     };
     const card = button.closest(".card");
     if (card && !reducedMotion) {
@@ -3700,6 +3861,22 @@
     } else {
       apply();
     }
+  }
+
+  function saveHide(id, hiding) {
+    const job = state.jobs.find(j => j.id === id);
+    if (!API) {
+      if (!hiding || !job) return;
+      const h = { id: Date.now(), kind: "job", ref: id.replace("job-", ""), company: shortName(job), title: job.title, jobs: 1, reasons: [], words: "", why: "", whole: false, nameless: /^某/.test(job.company) };
+      state.hides = { ...state.hides, items: [h, ...state.hides.items] };
+      askWhy(h, { undo: true });
+      return;
+    }
+    api("POST", `/api/jobs/${id}/actions`, { kind: "hide", on: hiding }).then(out => {
+      if (hiding && out && out.hide) askWhy(out.hide, { undo: true, twice: out.hide.whole });
+      refreshHides();
+      if (!hiding || (out && out.hide && out.hide.whole)) return reloadJobs().then(relayout);
+    }).catch(() => toast("保存失败，请稍后重试"));
   }
 
   // A list the browser agent pastes in: [{"url": "...", "text": "<whole page>"}, ...]
@@ -4125,6 +4302,43 @@
       case "toggle-hide":
         toggleHide(id, el);
         break;
+      case "why-pick": {
+        const list = state.asking.reasons, x = el.dataset.val;
+        answerWhy({ reasons: list.includes(x) ? list.filter(y => y !== x) : [...list, x] });
+        break;
+      }
+      case "why-whole":
+        answerWhy({ whole: !state.asking.whole });
+        break;
+      case "why-undo":
+        undoHide();
+        break;
+      case "why-close":
+        closeWhy();
+        break;
+      case "why-done": {
+        const a = state.asking, said = a.whole || a.reasons.length || (state.drafts["why-words"] || "").trim();
+        closeWhy();
+        if (said) toast("已记录，后续推荐将予以参考");
+        break;
+      }
+      case "edit-hide":
+        askWhy(state.hides.items.find(x => String(x.id) === id), { everywhere: true });
+        break;
+      case "restore-hide":
+        restoreHide(id);
+        break;
+      case "refuse-trait":
+        refuseTrait(el.dataset.val);
+        break;
+      case "all-hides":
+        state.allHides = true;
+        render();
+        break;
+      case "open-hides":
+        go("settings");
+        requestAnimationFrame(() => document.getElementById("set-hidden")?.scrollIntoView({ block: "start" }));
+        break;
       case "open-feishu":
         state.feishuIds = [id];
         state.enter = "dialog";
@@ -4492,6 +4706,11 @@
         sendChat(active.value);
         return;
       }
+      if (active?.id === "why-words") {
+        e.preventDefault();
+        document.querySelector('[data-action="why-done"]')?.click();
+        return;
+      }
       if (active?.dataset?.tagField) {
         e.preventDefault();
         addTag(active.dataset.tagField, active.value);
@@ -4504,7 +4723,9 @@
       }
     }
     if (e.key === "Escape") {
-      if (state.privacy) {
+      if (state.asking) {
+        closeWhy();
+      } else if (state.privacy) {
         state.privacy = null;
         render();
       } else if (state.login) {
@@ -4619,6 +4840,7 @@
   window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
   tickClock();
   awaitNewCompanies();
+  if (state.hides.thinking) refreshHides();
   if (bound) toast(bound === "github" ? "GitHub 绑定成功，可用于登录" : "该 GitHub 账号已绑定其他账号");
   if (CHAT_APP) {
     if (state.view === "interview") startInterview(false);

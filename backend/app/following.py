@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from . import memory
 from .company_site import domain_of
 from .db import OWNER_ID, now_iso
 from .feishu import FeishuError
@@ -47,6 +48,7 @@ def follow(conn: sqlite3.Connection, user_id: int, names) -> list[str]:
                      (user_id, name, now_iso()))
         have.add(name.lower())
         added.append(name)
+        memory.bring_back(conn, user_id, name)  # hidden once, wanted after all
     conn.commit()
     return added
 

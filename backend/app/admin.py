@@ -25,6 +25,7 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "discover-titles": "公司推荐", "careers-url": "公司推荐",
     "company-site": "公司与薪资调研", "company-moves": "公司与薪资调研", "company-reviews": "公司与薪资调研",
     "job-words": "公司与薪资调研", "job-research": "公司与薪资调研", "research-search": "公司与薪资调研",
+    "hide-reasons": "偏好归纳",
     "chat-title": "Ask Me 标题", "ocr": "简历解析", "redact": "简历解析",
 }
 EVENT_LABELS = {

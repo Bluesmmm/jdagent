@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import db
 from .db import now_iso
+from .names import keys_of
 from .places import place_label
 from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text
 
@@ -436,6 +437,8 @@ effect 可以有：
 - "concernsAdd" / "concernsRemove"：关注重点
 - "summary": 新的求职画像，一两句话
 - "hideJobs"（隐藏）/ "bookmarkJobs"（收藏）: 岗位编号列表，比如 ["job-12"]
+- "hideCompanies": ["公司名"]，该公司的岗位全部不再显示，也不再推荐该公司；"unhideCompanies": ["公司名"]，从隐藏记录中恢复
+- "hideReason": 用户隐藏这些岗位或公司的原因，一句话，与 hideJobs、hideCompanies 一起写；用户没有说明时先询问，仍不愿说明就不写
 - "resumeFile": 附件编号（用户上传了新简历，并且同意用它替换现在的简历）
 一次回答最多一个改动块；用户只是问问题时不要附。"""
 
@@ -474,6 +477,9 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
     if listed is not None:  # its companies are kept in Feishu: they can be added from here, and are removed there
         follows = (f"保存在用户的飞书名单中，共 {len(listed)} 家：{'、'.join(listed)}。companiesAdd 会把公司写入飞书名单；"
                    "移除公司需由用户在飞书名单中删除对应的行，下一轮更新后生效，不要为此附改动块")
+    from .memory import for_assistant
+
+    hides = for_assistant(conn, uid)
     name = (user.get("nickname") or "").strip() or user["username"]
     return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词。
 
@@ -491,6 +497,9 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 ## 当前的求职偏好
 {describe_settings(settings)}
 - 关注的公司：{follows}
+
+## 隐藏记录（对方不想看到的公司与岗位，以及原因；推荐与评分均已参考）
+{hides or "暂无"}
 
 ## 看板上分数最高的岗位（编号 · 公司 · 岗位 · 城市 · 分数 · 结论 · 一句话；「精选」是看板上最值得投的那一档）
 {describe_jobs(jobs)}
@@ -582,10 +591,24 @@ def clean_effect(conn: sqlite3.Connection, user: dict, effect) -> dict:
                 ids.append(int(m.group(1)))
         if ids:
             out[key] = ids
+    if names := _words(effect.get("hideCompanies")):
+        out["hideCompanies"] = names
+    if names := _hidden_named(conn, user["id"], _words(effect.get("unhideCompanies"))):
+        out["unhideCompanies"] = names
+    if isinstance(effect.get("hideReason"), str) and effect["hideReason"].strip() and ("hideJobs" in out or "hideCompanies" in out):
+        out["hideReason"] = effect["hideReason"].strip()[:200]
     fid = _ints(effect.get("resumeFile"), 1, 10 ** 9)
     if fid and user_files(conn, user["id"], [fid]):
         out["resumeFile"] = fid
     return out
+
+
+def _hidden_named(conn: sqlite3.Connection, user_id: int, names: list[str]) -> list[str]:
+    """The ones of these that are in 隐藏记录."""
+    from .memory import hidden_keys
+
+    keys = hidden_keys(conn, user_id)
+    return [n for n in names if keys & keys_of(n)]
 
 
 def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[list[str]]:
@@ -633,6 +656,9 @@ def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[
         rows.append(["隐藏岗位", "", f"{len(effect['hideJobs'])} 个"])
     if effect.get("bookmarkJobs"):
         rows.append(["收藏岗位", "", f"{len(effect['bookmarkJobs'])} 个"])
+    rows += [["隐藏公司", "", n] for n in effect.get("hideCompanies", [])] + [["隐藏记录", n, "恢复"] for n in effect.get("unhideCompanies", [])]
+    if effect.get("hideReason"):
+        rows.append(["隐藏原因", "", effect["hideReason"]])
     if "resumeFile" in effect:
         name = conn.execute("SELECT name FROM user_files WHERE id = ?", (effect["resumeFile"],)).fetchone()["name"]
         rows.append(["简历", "当前简历", name])
@@ -672,6 +698,14 @@ def preview(conn: sqlite3.Connection, user: dict, effect: dict) -> str:
         parts = [f"将折叠 {folded} 个岗位" if folded else "", f"将恢复显示 {restored} 个岗位" if restored else ""]
     if effect.get("hideJobs"):
         parts.append(f"将隐藏您指定的 {len(effect['hideJobs'])} 个岗位")
+    if effect.get("hideCompanies"):
+        keys = frozenset(k for n in effect["hideCompanies"] for k in keys_of(n))
+        shown = visible_under(conn, current, user["id"])
+        n = sum(1 for r in conn.execute("SELECT j.id, c.name FROM jobs j JOIN companies c ON c.id = j.company_id WHERE j.status = 'open'")
+                if r["id"] in shown and keys & keys_of(r["name"]))
+        parts.append(f"将隐藏该公司在看板上的 {n} 个岗位，后续也不再显示" if n else "看板上暂无该公司的岗位，后续也不再显示")
+    if effect.get("unhideCompanies"):
+        parts.append("恢复后，该公司的岗位可再次出现在看板与推荐中")
     if "resumeFile" in effect:
         parts.append("更换简历后，全部岗位将重新评分，约需二十分钟")
     elif new_names(current, after):
@@ -700,6 +734,7 @@ def make_proposal(conn: sqlite3.Connection, user: dict, data: dict | None) -> di
 
 def apply_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> dict:
     """Make the change: preferences, the 求职画像, hides and bookmarks, the resume. Returns what to tell the board."""
+    from . import memory
     from .pipeline import refresh_filters
     from .userprefs import get_profile, save_profile, save_resume, user_settings
 
@@ -727,10 +762,22 @@ def apply_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> dict:
     for job_id in effect.get("hideJobs", []):
         conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'hide', ?)", (uid, job_id, now))
         conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind IN ('bookmark', 'like')", (uid, job_id))
+        kept = memory.remember(conn, uid, "job", job_id)
+        if kept and effect.get("hideReason"):
+            memory.explain(conn, uid, kept["id"], [], effect["hideReason"], kept["whole"])
     for job_id in effect.get("bookmarkJobs", []):
         conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'bookmark', ?)", (uid, job_id, now))
         conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = 'hide'", (uid, job_id))
+        memory.shown_again(conn, uid, job_id)
+    for name in effect.get("hideCompanies", []):
+        memory.remember_name(conn, uid, name, effect.get("hideReason") or "")
+    for name in effect.get("unhideCompanies", []):
+        memory.bring_back(conn, uid, name)
     conn.commit()
+    if effect.get("hideJobs") or effect.get("hideCompanies"):
+        from .config import load_settings
+
+        memory.start(load_settings(), uid)
     resume_changed = False
     if "resumeFile" in effect:
         f = conn.execute("SELECT name, text FROM user_files WHERE id = ? AND user_id = ?", (effect["resumeFile"], uid)).fetchone()

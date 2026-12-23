@@ -34,6 +34,7 @@ from . import db
 from . import feedback
 from . import following
 from . import logins
+from . import memory
 from . import research
 from . import signin
 from . import taste
@@ -80,7 +81,7 @@ log = logging.getLogger("uvicorn.error")  # the container's log: pages only say 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    for step in (_tidy_following, taste.resume, taste.draw, research.catch_up):  # resume: 推荐新公司 looks that the last restart cut off
+    for step in (_tidy_following, taste.resume, taste.draw, memory.catch_up, research.catch_up):  # resume: looks that the last restart cut off
         try:
             await run_in_threadpool(step, load_settings())
         except Exception:  # noqa: BLE001 - the site starts either way
@@ -899,7 +900,69 @@ def set_action(ref: str, body: ActionIn, request: Request, conn=Depends(get_conn
     else:
         conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = ?", (uid, job_id, body.kind))
     conn.commit()
+    if body.kind == "hide" and body.on:
+        kept = memory.remember(conn, uid, "job", job_id)
+        if kept["whole"]:  # the second one of that company: the others go too
+            refresh_filters(conn, _settings(conn, uid), uid)
+        memory.start(load_settings(), uid)
+        return {"ok": True, "hide": kept}
+    if (body.kind == "hide" or body.on and body.kind in ("bookmark", "like")) and memory.shown_again(conn, uid, job_id):
+        refresh_filters(conn, _settings(conn, uid), uid)
     return {"ok": True}
+
+
+# ---------- 隐藏记录 (memory.py) ----------
+@app.get("/api/hides")
+def hides(request: Request, conn=Depends(get_conn)) -> dict:
+    return memory.overview(conn, request.state.user["id"])
+
+
+class WhyIn(BaseModel):
+    reasons: list[str] = Field(default=[], max_length=12)
+    words: str = Field(default="", max_length=400)
+    whole: bool = False
+    everywhere: bool = False  # for everything hidden of that company, as 设置 shows it
+
+
+@app.put("/api/hides/{hide_id}")
+def say_why(hide_id: int, body: WhyIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """Why something was hidden, and whether its company is out altogether."""
+    uid = request.state.user["id"]
+    before = memory.out_keys(conn, uid)
+    kept = memory.explain(conn, uid, hide_id, body.reasons, body.words, body.whole, body.everywhere)
+    if not kept:
+        raise HTTPException(404, "该记录不存在")
+    changed = memory.out_keys(conn, uid) != before
+    if changed:
+        refresh_filters(conn, _settings(conn, uid), uid)
+    memory.start(load_settings(), uid)
+    return {"ok": True, "hide": kept, "board": changed}
+
+
+@app.delete("/api/hides/{hide_id}")
+def take_back(hide_id: int, request: Request, undo: bool = False, everywhere: bool = False, conn=Depends(get_conn)) -> dict:
+    """撤销 straight after hiding, or 恢复 later."""
+    uid = request.state.user["id"]
+    before = memory.out_keys(conn, uid)
+    back = memory.take_back(conn, uid, hide_id, undo, everywhere)
+    if not back:
+        raise HTTPException(404, "该记录不存在")
+    changed = memory.out_keys(conn, uid) != before
+    if changed:
+        refresh_filters(conn, _settings(conn, uid), uid)
+    memory.start(load_settings(), uid)
+    return {"ok": True, "back": back, "board": changed}
+
+
+class TraitIn(BaseModel):
+    trait: str = Field(max_length=60)
+
+
+@app.post("/api/hides/refuse")
+def refuse_trait(body: TraitIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """One of the 共同特征 isn't so: taken out, and not concluded again."""
+    memory.refuse(conn, request.state.user["id"], body.trait)
+    return memory.overview(conn, request.state.user["id"])
 
 
 class PrefsIn(BaseModel):
@@ -1309,8 +1372,16 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
     conn.execute("UPDATE company_suggestions SET status = ?, decided_at = ? WHERE id = ?",
                  ("added" if decision == "accept" else "dismissed", db.now_iso(), sid))
     conn.commit()
+    kept = None
+    if decision == "accept":
+        memory.bring_back(conn, user["id"], row["name"])  # hidden once, wanted after all
+    else:
+        kept = memory.remember(conn, user["id"], "company", sid)
+        if kept["whole"]:
+            refresh_filters(conn, _settings(conn, user["id"]), user["id"])
+        memory.start(load_settings(), user["id"])
     taste.keep_some(conn, load_settings(), user)
-    return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": bool(target)}
+    return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": bool(target), "hide": kept}
 
 
 # ---------- 关注的公司 ----------

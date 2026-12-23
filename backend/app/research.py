@@ -34,8 +34,8 @@ from .collectors import detect_ats
 from .company_site import (SOCIAL, Page, Picture, articles, as_png, describe, domain_of, favicon, fetch, github_icon, home, icon, is_news,
                            names_itself, news_links, readable, text_of, turns_away, updates)
 from .db import now_iso
-from .discovery import name_key
 from .llm import GLMClient, LLMError
+from .names import GENERIC, HAN, name_key, nameless, names_of
 from .normalize import parse_time
 from .pay_refs import comparable, line_of, singapore, year_of
 from .prefs import LOW_FREEDOM
@@ -61,10 +61,6 @@ BLIND_RESTS_HOURS = 6
 _blind_turn = threading.Lock()
 _blind_last = _blind_rests = 0.0
 
-# "某知名上市公司": a posting that won't say whose it is.
-NAMELESS = re.compile(r"^(?:某|一家|知名|头部|大型)|匿名|保密|未公开|^猎头")
-_GENERIC = {"ai", "lab", "labs", "ailab", "ailabs", "airesearch", "research", "group", "inc", "china", "中国", "招聘", "总部"}
-_HAN = re.compile(r"[一-鿿]")
 SITE_NAMES = {
     "zhihu.com": "知乎", "nowcoder.com": "牛客", "maimai.cn": "脉脉", "xiaohongshu.com": "小红书", "v2ex.com": "V2EX",
     "glassdoor": "Glassdoor", "indeed": "Indeed", "teamblind.com": "Blind", "openwork.jp": "OpenWork", "vorkers.com": "OpenWork",
@@ -90,22 +86,7 @@ def site_name(url: str, said: str = "") -> str:
 def _named(names: list[str], page: Page) -> bool:
     """Whether a page calls itself by one of these names, in its title or its address."""
     said = name_key(names_itself(page) + " " + domain_of(page.url))
-    return any(name_key(n) in said for n in names if len(name_key(n)) >= (2 if _HAN.search(n) else 4))
-
-
-def nameless(name: str) -> bool:
-    return bool(NAMELESS.search(name or ""))
-
-
-def names_of(*names: str | None) -> list[str]:
-    """What a company goes by: 远山智能（Yuanshan AI） → 远山智能, Yuanshan AI."""
-    out: list[str] = []
-    for part in (x.strip() for n in names for x in re.split(r"[（()）、，]|\s/\s", n or "")):
-        key = name_key(part)
-        if (len(key) >= 3 or len(key) == 2 and (_HAN.search(key) or key.isalpha())) and key not in _GENERIC \
-                and key not in {name_key(o) for o in out}:
-            out.append(part)
-    return out
+    return any(name_key(n) in said for n in names if len(name_key(n)) >= (2 if HAN.search(n) else 4))
 
 
 # ---------- what is kept ----------
@@ -421,11 +402,11 @@ class Research:
 
     def _review_queries(self, c, names: list[str], country: str | None) -> list[str]:
         """Two searches: in the language of where it hires, and in the other one its people write in."""
-        zh = next((n for n in names if _HAN.search(n)), names[0] if names else c["name"])
+        zh = next((n for n in names if HAN.search(n)), names[0] if names else c["name"])
         en = next((n for n in names if n.isascii()), zh)
         chinese, other = f"{zh} 员工评价 工作氛围 加班 作息", f"{en} employee reviews culture work life balance"
         if country in ("中国", "香港", "台湾", "澳门") or not country:
-            return [chinese, f"{zh} 工作体验 管理 晋升 裁员"] if _HAN.search(c["name"]) else [chinese, other]
+            return [chinese, f"{zh} 工作体验 管理 晋升 裁员"] if HAN.search(c["name"]) else [chinese, other]
         first = {"日本": f"{en} 社員 口コミ 評判 残業 働き方", "韩国": f"{en} 직원 후기 기업문화 워라밸 야근"}.get(country, other)
         return [first, chinese if first == other else other]
 
@@ -466,7 +447,7 @@ class Research:
         jd = re.sub(r"\s+", " ", j["description"] or "").strip()
         words = self._ask("job-words", ask.WORDS.format(title=j["title"], jd=jd[:900] or "（未提供）"), light=True) or {}
         zh, en = ([w.strip() for w in words.get(k) or [] if isinstance(w, str) and w.strip()][:4] for k in ("zh", "en"))
-        name = next((n for n in names_of(j["company"], *(about.get("names") or [])) if _HAN.search(n)), j["company"])
+        name = next((n for n in names_of(j["company"], *(about.get("names") or [])) if HAN.search(n)), j["company"])
         unpaid, met = not year_of(j["salary_raw"]), not nameless(j["company"])
         refs = comparable(self.conn, j, [*zh, *en]) if unpaid else []
         if unpaid and j["country"] == "新加坡":
@@ -523,7 +504,7 @@ def _about(c, out: dict) -> dict:
     text = lambda k, rx: v if re.fullmatch(rx, v := str(out.get(k) or "").strip()) else ""  # noqa: E731
     names = names_of(c["name"], c["short_name"])
     for n in out.get("names") or []:  # as the model writes them: 甲乙（杭州）信息技术有限公司 is one name
-        if isinstance(n, str) and 2 <= len(name_key(n)) <= 40 and name_key(n) not in {name_key(x) for x in names} | _GENERIC:
+        if isinstance(n, str) and 2 <= len(name_key(n)) <= 40 and name_key(n) not in {name_key(x) for x in names} | GENERIC:
             names.append(n.strip())
     return {"names": names[:8], "news": _address(out.get("news")) or "", "linkedin": text("linkedin", r"[\w%.-]{2,80}").strip("/"),
             "github": text("github", r"[\w-]{1,39}"), "blind": text("blind", r"[\w%.&-]{2,60}")}
@@ -660,9 +641,9 @@ def to_read(conn: sqlite3.Connection, site: str, user_id: int, limit: int = 3) -
         names = names_of(c["name"], c["short_name"], *(about.get("names") or []))
         if site == "linkedin" and (f.get("moves") or not f.get("moves_at") or not about.get("linkedin")):
             continue
-        if site == "maimai" and not any(_HAN.search(n) for n in names):
+        if site == "maimai" and not any(HAN.search(n) for n in names):
             continue
-        out.append({"id": c["id"], "name": next((n for n in names if _HAN.search(n)), c["name"]), "names": names,
+        out.append({"id": c["id"], "name": next((n for n in names if HAN.search(n)), c["name"]), "names": names,
                     "slug": about.get("linkedin") or ""})
         if len(out) == limit:
             break
@@ -714,6 +695,7 @@ def _on_boards(conn: sqlite3.Connection, user_id: int | None = None) -> list[sql
            JOIN companies c ON c.id = j.company_id JOIN resumes r ON r.user_id = u.user_id
            JOIN scores s ON s.job_id = j.id AND s.resume_id = r.id
            WHERE (u.filter_reason IS NULL OR u.filter_reason = ?) AND (? IS NULL OR u.user_id = ?)
+             AND NOT EXISTS (SELECT 1 FROM user_actions a WHERE a.user_id = u.user_id AND a.job_id = j.id AND a.kind = 'hide')
            GROUP BY c.id ORDER BY best DESC""", (LOW_FREEDOM, user_id, user_id)).fetchall()
 
 

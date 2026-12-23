@@ -19,6 +19,7 @@ from . import logins
 from .db import now_iso
 from .importer import external_id
 from .llm import GLMClient, LLMError
+from .names import keys_of
 from .normalize import ago, parse_time
 from .places import place
 from .prefs import CAMPUS_TITLE
@@ -418,13 +419,13 @@ def _known(conn: sqlite3.Connection, source: str, ids: list[str]) -> set[str]:
     return {r["external_id"] for r in rows}
 
 
-def _rank(llm: GLMClient, model: str, settings: dict, cards: list[dict], n: int) -> list[dict]:
+def _rank(llm: GLMClient, model: str, settings: dict, cards: list[dict], n: int, avoid: list[str] = ()) -> list[dict]:
     wanted = "、".join(top_directions(settings, 4)) or "（没写方向，按岗位卡片判断）"
     regions = "、".join(c for c, on in settings["cities"].items() if on is not False)
     lines = [f"{i + 1}. {re.sub(r'\s+', ' ', c['text'])[:200]}" for i, c in enumerate(cards)]
     out = llm.chat_json(purpose="agent-pick", model=model, messages=[
         {"role": "system", "content": PICK_PROMPT.replace("N 个", f"{n} 个")},
-        {"role": "user", "content": f"想看的方向：{wanted}\n想去的地区：{regions}\n\n" + "\n".join(lines)},
+        {"role": "user", "content": f"想看的方向：{wanted}\n想去的地区：{regions}\n" + (f"不想看的：{'；'.join(avoid)}\n" if avoid else "") + "\n" + "\n".join(lines)},
     ])
     picks = out.get("pick")
     if not isinstance(picks, list):
@@ -441,10 +442,20 @@ def _rank(llm: GLMClient, model: str, settings: dict, cards: list[dict], n: int)
     return chosen[:n]
 
 
+def _unwanted(card: str, out: frozenset[str], agencies: bool) -> bool:
+    """Whether a card's company is one the person is done with, or (with 猎头 filtered) one that won't say its name."""
+    lines = [x.strip() for x in card.split("\n")[:12]]
+    return bool(out) and any(out & keys_of(x) for x in lines) or agencies and any(re.fullmatch(r"某.{2,18}", x) for x in lines)
+
+
 def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: dict, source: str, cards: list[dict],
          max_open: int, user_id: int | None = None) -> dict:
-    """From the result cards the helper saw, the links worth opening: new ones only, no interns or campus roles, and
-    when there are more than it may open, the ones the model thinks fit your directions best."""
+    """From the result cards the helper saw, the links worth opening: new ones only, no interns or campus roles, none at
+    a company the person hid altogether (memory.py), and when there are more than it may open, the ones the model thinks
+    fit your directions best."""
+    from . import memory
+
+    out = memory.out_keys(conn, user_id) if user_id else frozenset()
     seen: set[str] = set()
     fresh = []
     for card in cards:
@@ -459,11 +470,11 @@ def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: 
     known = _known(conn, source, [c["eid"] for c in fresh])
     fresh = [c for c in fresh if c["eid"] not in known]
     campus = {c["eid"] for c in fresh if CAMPUS_TITLE.search(c["text"].strip().split("\n", 1)[0][:80])}
-    fresh = [c for c in fresh if c["eid"] not in campus]
+    fresh = [c for c in fresh if c["eid"] not in campus and not _unwanted(c["text"], out, bool(settings.get("agencyFilter")))]
     chosen = fresh[:max_open]
     if len(fresh) > max_open and llm is not None:
         try:
-            chosen = _rank(llm, model, settings, fresh, max_open)
+            chosen = _rank(llm, model, settings, fresh, max_open, memory.lessons(conn, user_id)["avoid"] if user_id else ())
         except (LLMError, ValueError):
             pass  # keep the site's own order
     return {"open": [c["url"] for c in chosen], "found": len(seen), "known": len(known), "skipped": len(campus)}

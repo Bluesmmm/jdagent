@@ -687,6 +687,7 @@ button.rp-note:hover { transform: translateX(2px); }
 .pick-basis dt { color: var(--muted); font-weight: 600; }
 .pick-basis dd { margin: 0; color: var(--ink-2); }
 .pick-basis dd b { color: var(--ink); font-weight: 600; }
+.pick-basis .link-btn { margin-left: 6px; font-size: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .co-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 272px), 1fr)); gap: 12px; }
 .co-grid:empty { display: none; }
 .co-card { min-width: 0; padding: 18px 18px 14px; display: flex; flex-direction: column; gap: 12px; border-radius: var(--r-lg); background: var(--tile-2); box-shadow: inset 0 0 0 1px var(--line); }
@@ -935,6 +936,39 @@ button.rp-note:hover { transform: translateX(2px); }
 .dialog-note { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .dialog-note .ic { margin-top: 2px; color: var(--good); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 10px; }
+/* 不感兴趣 asks why, at the foot of the page */
+.why { position: fixed; left: 50%; bottom: 24px; z-index: 75; width: min(600px, calc(100vw - 32px)); padding: 18px 20px 20px; display: grid; gap: 12px; border-radius: var(--r-lg); background: var(--tile); box-shadow: var(--shadow-pop); transform: translateX(-50%); }
+.why.is-entering { animation: why-in 0.4s var(--ease-out) backwards; }
+@keyframes why-in { from { opacity: 0; transform: translate(-50%, 18px); } }
+.why-head { display: flex; align-items: center; gap: 8px; }
+.why-head .icon-btn { margin-right: -6px; }
+.why-id { min-width: 0; flex: 1; display: grid; gap: 1px; line-height: 1.4; }
+.why-id b { font-family: var(--serif); font-size: 17px; font-weight: 600; overflow-wrap: anywhere; }
+.why-id span { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.why-ask { color: var(--ink-2); font-size: 13.5px; line-height: 1.6; }
+.why-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; }
+.why-chip { height: 34px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; border-radius: 9px; background: var(--tile); box-shadow: inset 0 0 0 1px var(--line-strong); color: var(--ink); font-size: 13px; font-weight: 600; transition: background-color 0.15s, color 0.15s, box-shadow 0.15s; }
+.why-chip:hover { background: var(--hover); }
+.why-chip.is-on { background: var(--accent-soft); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); color: var(--accent-ink); }
+.why-words { display: flex; gap: 8px; }
+.why-words .field { flex: 1; min-width: 0; height: 40px; }
+.why-words .pill { height: 40px; }
+body:has(.why) .toast-slot { top: 24px; bottom: auto; }
+
+/* 设置 → 隐藏记录 */
+.hid-note { color: var(--muted); font-size: 12.5px; }
+.hid-row { padding: 12px 0; display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1.25fr) auto; align-items: center; gap: 14px; border-top: 1px solid var(--line); }
+.hid-main { min-width: 0; display: grid; gap: 1px; line-height: 1.45; }
+.hid-main b { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.hid-main span { overflow: hidden; color: var(--muted); font-size: 12.5px; text-overflow: ellipsis; white-space: nowrap; }
+.hid-why { color: var(--ink-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.hid-why.is-open { color: var(--muted); }
+.hid-why em { margin-right: 7px; padding: 1px 6px; border-radius: 5px; background: var(--chip); color: var(--chip-ink); font-size: 11.5px; font-style: normal; font-weight: 600; white-space: nowrap; }
+.hid-acts { display: grid; grid-template-columns: 54px 28px; gap: 12px; text-align: right; }
+.hid-acts .link-btn { text-align: right; white-space: nowrap; }
+.hid-more { width: 100%; padding: 13px 0; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; font-weight: 600; }
+.hid-more:hover { color: var(--accent-ink); }
+
 .toast-slot { position: fixed; left: 50%; bottom: 28px; z-index: 80; width: max-content; max-width: calc(100vw - 32px); transform: translateX(-50%); pointer-events: none; }
 .toast { padding: 11px 16px; display: inline-flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--ink); color: var(--on-dark); font-size: 14px; font-weight: 600; line-height: 1.5; text-wrap: balance; box-shadow: var(--shadow-pop); animation: toast-in 0.45s var(--ease-spring) backwards; }
 
@@ -1462,6 +1496,11 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
   .rp-stats b { font-size: 26px; }
   .rp-job { padding: 16px; }
   .pick-end { display: inline-flex; }
+  .why { bottom: calc(12px + env(safe-area-inset-bottom)); width: calc(100vw - 24px); padding: 16px 16px 18px; }
+  body:has(.why) .chat-bubble { opacity: 0; pointer-events: none; }
+  .hid-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 8px 12px; }
+  .hid-why { grid-row: 2; grid-column: 2 / -1; }
+  .hid-acts { grid-template-columns: auto auto; }
   .chat { inset: 0; width: 100vw; height: 100dvh; border-radius: 0; }
   body.chat-open { overflow: hidden; }
   .clock { flex-direction: column; align-items: flex-start; gap: 0; font-size: 11.5px; line-height: 1.3; }

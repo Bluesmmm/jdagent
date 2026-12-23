@@ -23,9 +23,10 @@ def own_lists(settings: dict) -> tuple[list[str], list[str]]:
     return list(settings.get("directions") or {}), list(settings.get("companyTypes") or {})
 
 
-def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | None = None) -> str:
+def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | None = None, hidden: str = "") -> str:
     """Everything that is the same for every job, so the provider can cache it. The candidate's own directions,
-    company types and regions come from their settings: the board isn't tied to one profession."""
+    company types and regions come from their settings: the board isn't tied to one profession. `hidden`: what the jobs
+    and companies they hid have in common (memory.for_scoring)."""
     cities = "、".join(c for c, on in settings["cities"].items() if on) or "不限"
     dirs, types = own_lists(settings)
     directions = "、".join(f"{d}（{WEIGHT_LABEL.get(settings['directions'][d], '可接受')}）" for d in dirs) or "（没有写，按求职画像判断）"
@@ -43,6 +44,9 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
         if profile.get("concerns"):
             lines.append(f"- 最在意：{'、'.join(profile['concerns'])}（打 reputation、freedom 和 constraints 时考虑进去）")
         about = "\n## 候选人自己说的\n" + "\n".join(lines) + "\n"
+    if hidden:
+        about += (f"\n## 候选人隐藏过的岗位与公司\n{hidden}\n新岗位确实符合其中某一条时，按所涉及的维度扣 5–15 分"
+                  "（方向扣 direction，级别扣 seniority，公司、薪资与地点扣 constraints），并在 reasons 里写明；仅仅相似不扣分。\n")
     schema = {
         "directions": ["从目标方向里选 1–3 个"] if dirs else [],
         "companyType": "这家公司属于候选人在意的哪一类公司，只能从公司类型里选一个，都不像就填空字符串",
@@ -143,10 +147,10 @@ def validate_output(data, resume_ids: list[str], directions: list[str] | None = 
 
 
 def score_job(llm: GLMClient, *, job: dict, company: dict, resumes: list[dict], settings: dict, model: str,
-              profile: dict | None = None, found: dict | None = None) -> dict:
-    """`found`: the company's 公司风评 and 自由度 as looked up, for the total."""
+              profile: dict | None = None, found: dict | None = None, hidden: str = "") -> dict:
+    """`found`: the company's 公司风评 and 自由度 as looked up, for the total. `hidden`: see build_system_prompt."""
     messages = [
-        {"role": "system", "content": build_system_prompt(resumes, settings, profile)},
+        {"role": "system", "content": build_system_prompt(resumes, settings, profile, hidden)},
         {"role": "user", "content": build_user_prompt(job, company)},
     ]
     ids = [r["id"] for r in resumes]
