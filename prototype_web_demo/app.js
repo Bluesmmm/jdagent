@@ -298,6 +298,7 @@
     const country = j.country || countryOf(j.city);
     return !!country && country !== (s.homeCountry || "中国");
   }
+  function visaNo(j) { return j.visaNo ?? !j.visa; } // the demo data only says yes or no
   function myRegions(s = state.settings) { return Object.keys(s.cities || {}).filter(k => s.cities[k]); }
   // The region a job counts under for you (日本 for a job in 东京 when you picked 日本), for the 城市 filter.
   function regionOf(j) {
@@ -327,8 +328,10 @@
     const regions = s.cities || {};
     if (Object.keys(regions).length && regionMatch(regions, j.city, j.country || countryOf(j.city)) !== true) return false;
     if (s.smallTeams === "hide" && j.companySize === "0-20人") return false;
-    if (s.needVisa && needsVisa(j, s) && !j.visa) return false;
-    if (s.wlbMin === "good" && j.wlbLevel !== "good") return false;
+    // Not knowing never hides a job: a posting that doesn't mention visas, a company whose WLB isn't looked up yet.
+    // The server folds the same way (prefs.py); backend/tests/test_page_rules.py keeps the two in step.
+    if (s.needVisa && needsVisa(j, s) && visaNo(j)) return false;
+    if (s.wlbMin === "good" && j.wlbLevel && j.wlbLevel !== "good") return false;
     if (s.wlbMin === "mid" && j.wlbLevel === "warn") return false;
     const src = SOURCE_KEY[j.sourceType];
     if (src && s.sources[src] === false) return false;
@@ -732,7 +735,7 @@
         <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}</div>
         <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>WLB</span><b>${esc(wlbValue(job))}</b></div>
         <div><span>级别</span><b>${esc(job.level)}</b></div>
-        <div><span>签证</span><b>${job.visa ? "支持" : "不提供"}</b></div>
+        <div><span>签证</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "没写明"}</b></div>
       </section>
       ${job.directQuote ? `
         <section class="quote d-reveal" style="--i:7">
@@ -2362,7 +2365,7 @@
           ], legend)}
           ${setGroup("底线", [
             setRow("薪资下限", salaryCtrl(s)),
-            setRow("WLB", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin)),
+            setRow("WLB", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">还没查到的岗位保留</span>`),
             COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
             switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位要能办签证`)
           ])}
@@ -3384,7 +3387,7 @@
       dailyCurated: false,
       verdict: "可试",
       wlbTag: "WLB 待核查",
-      wlbLevel: "mid",
+      wlbLevel: null,
       salaryHint: "暂无公开薪资数据",
       oneLine: jd ? jd.slice(0, 88) : "你刚手动添加的岗位，已完成初评。",
       scoresByResume: {
