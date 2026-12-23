@@ -77,6 +77,7 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int], facts: dict) -> dict
         "applyUrl": row["apply_url"] or "",
         "postedAgo": posted_label,
         "postedHours": posted_hours,
+        "foundAt": row["first_seen_at"],  # when the board first had it
         "dailyCurated": row["id"] in curated,
         "verdict": row["verdict"] or "观望",
         "wlbTag": f"自由度 {research.LEVEL_TEXT.get(level, '待核实')}",
@@ -187,7 +188,6 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
             "syncedAgo": ago(last["finished_at"])[0] if last else "尚未",
             "repaired": [],
             "trackedCompanies": conn.execute("SELECT COUNT(*) AS n FROM companies WHERE active = 1 AND ats != 'manual'").fetchone()["n"],
-            "xPosts": 0,
         },
         "DEMO_PREFS": {"settings": settings, "suggestions": []},
         "DEMO_STATE": state,

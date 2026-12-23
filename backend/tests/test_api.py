@@ -43,6 +43,7 @@ def test_data_js_serves_only_jobs_that_pass_preferences(tmp_path, monkeypatch):
     assert [j["title"] for j in jobs] == ["Research Engineer"]  # the low-scoring sales job is folded away
     job = jobs[0]
     assert job["verdict"] == "主投" and job["dailyCurated"] is True
+    assert job["foundAt"].endswith("+00:00")  # the page counts 今日新增 by the reader's own clock
     assert job["scoresByResume"]["cn"]["total"] == 95
     assert job["city"] == "新加坡" and job["companyLogo"] == "SA"
 
