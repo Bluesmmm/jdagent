@@ -450,6 +450,7 @@ _LATER_COLUMNS = [
     ("company_batches", "finished_at", "TEXT"),
     ("company_batches", "theme", "TEXT"),
     ("companies", "checked_at", "TEXT"),
+    ("agent_state", "page", "INTEGER"),
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),

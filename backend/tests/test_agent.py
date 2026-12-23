@@ -32,6 +32,9 @@ def test_the_plan_searches_your_top_directions_in_your_regions():
     assert [x["label"] for x in p["boss"]["searches"]] == ["后训练", "Agent", "强化学习"]
     assert p["boss"]["searches"][0]["url"] == "https://www.zhipin.com/web/geek/job?query=%E5%90%8E%E8%AE%AD%E7%BB%83&city=101010100"
     assert p["boss"]["pauseSeconds"] >= 30  # BOSS直聘 flags faster browsing as unusual
+    # 脉脉 has a list to leaf through, by kind of work and city.
+    assert p["maimai"]["searches"] == [{"label": "人工智能 · 北京", "pages": 8,
+                                        "url": "https://maimai.cn/n/platform/job-list?direction=ai&city=%E5%8C%97%E4%BA%AC"}]
 
     # LinkedIn takes three of your overseas regions a look (two looks a day), in turn: all seven within three looks.
     looks = [[x["label"] for x in plan(s, date(2026, 12, 18) + timedelta(days=i // 2), look=i % 2)["sites"]["linkedin"]["searches"]]
@@ -230,7 +233,7 @@ class FakePage:
         self.visited.append(url)
 
     def evaluate(self, expression):
-        return self.pages(self.url, '", true)' in expression)
+        return self.pages(self.url, '", true, ' in expression)
 
     def close(self):
         self.closed = True
@@ -331,6 +334,59 @@ def test_a_look_reads_searches_opens_new_jobs_and_reports(agent_env, monkeypatch
     # Right after a look, another by hand waits an hour; the 09:30 / 15:30 look skips a site this look already saw.
     assert agent_run.why_not_now(conn, "boss", 1) == "近期已检索，请一小时后重试"
     assert agent_run.run_due(conn, settings, browser=browser, sleep=lambda s: None)["boss@1"] == {"skipped": "本轮已检索"}
+
+
+def test_maimais_list_is_leafed_through_from_where_the_last_look_stopped(agent_env, monkeypatch):
+    """Its site has no keyword search any more (2026-12-23: three looks in a row found nothing)."""
+    from app import logins
+    from tests.test_scoring import model_output
+
+    conn, settings, agent_run = agent_env
+    db.save_preferences(conn, {**settings_with(), "salaryFloor": 60}, "test")
+    logins.set_switches(conn, 1, {"BOSS直聘": False, "脉脉": True})
+    logins.save(conn, 1, "maimai", [{"name": "access_token", "value": "in", "domain": ".maimai.cn", "path": "/"}])
+    last = 11
+    jobs = {2: ("后训练算法工程师", "50k-80k·16薪"), 3: ("行政专员", "50k-80k"), 4: ("大模型算法工程师", "10k-15k"), 9: ("强化学习研究员", "60k以上·15薪")}
+
+    def site(url, listing):
+        if not listing:
+            return {"url": url, "length": 900, "text": "后训练算法工程师\n50k-80k·16薪\n北京 · 全部\n职位描述……", "about": {
+                "title": "后训练算法工程师" if "p2" in url else "强化学习研究员", "company": "某公司", "city": "北京 · 全部",
+                "posted": f"{db.now_iso()[:10]}T09:07:24+08:00", "description": "岗位职责：负责大模型后训练。" * 30}}
+        n = int(url.rsplit("=", 1)[1])
+        title, pay = jobs.get(n, ("会计", "10k-15k"))
+        return {"url": url, "cards": [] if n > last else [
+            {"url": f"https://maimai.cn/n/job/geo/p{n}", "text": f"{title}\n{pay}\n北京\n5-10年\n某公司"},
+            *({"url": f"https://maimai.cn/n/job/geo/p{n}x{i}", "text": "会计\n10k-15k"} for i in range(5))]}
+
+    llm = FakeLLM(model_output(), model_output())
+    monkeypatch.setattr(agent_run, "GLMClient", lambda s, c: llm)
+    look = lambda: agent_run.run_site(conn, settings, "maimai", 1, browser=browser, sleep=lambda s: None)  # noqa: E731
+    browser = FakeBrowser(site)
+    assert look()["opened"] == 1  # not the clerk, nor the one paid too little for the floor
+    pages = [int(u.rsplit("=", 1)[1]) for u in browser.page_obj.visited if "job-list" in u]
+    assert pages == list(range(1, 9)) and agent_run.get_state(conn, "maimai", 1)["page"] == 9
+    job = conn.execute("SELECT title, city, salary_raw, posted_at, source, owner_id FROM jobs").fetchone()
+    assert tuple(job)[:3] == ("后训练算法工程师", "北京", "50-80K·16薪") and job["posted_at"].startswith(db.now_iso()[:10])
+    assert [c["purpose"] for c in llm.calls] == ["score"]  # the page itself says whose job it is: no model reads it
+    browser = FakeBrowser(site)
+    assert look()["opened"] == 1
+    pages = [int(u.rsplit("=", 1)[1]) for u in browser.page_obj.visited if "job-list" in u]
+    assert pages == [9, 10, 11, 12] and agent_run.get_state(conn, "maimai", 1)["page"] == 1  # the end: from the front again
+
+
+def test_a_kind_of_work_is_found_for_anyone():
+    from app.agent import may_fit, searches
+
+    def for_(directions, cities, keywords=()):
+        s = {**default_settings(), "directions": dict.fromkeys(directions, 3), "cities": dict.fromkeys(cities, True)}
+        return [(x["label"], x["pages"]) for x in searches("maimai", s, date(2026, 12, 18), 0, keywords)], may_fit(s, keywords)
+
+    found, title = for_(["用户运营", "内容运营"], ["上海", "杭州"])
+    assert found == [("运营 · 上海", 4), ("运营 · 杭州", 4)] and title.search("高级运营经理") and not title.search("Java 工程师")
+    assert for_(["中餐主厨"], ["新加坡", "北京"])[0] == [("全部职位 · 北京", 8)]
+    assert for_(["Java 后端开发"], ["中国"])[0] == [("研发技术", 8)]  # the whole country: its list for every city
+    assert for_(["Java 后端开发"], ["新加坡"])[0] == []
 
 
 def test_a_verification_stops_the_look_until_you_deal_with_it(agent_env, monkeypatch):
