@@ -284,7 +284,7 @@ def _look(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, 
 def _talk(conn: sqlite3.Connection, key: str, user_id: int, pause: float, context, sleep) -> dict:
     """What the site says about a few companies on this account's board, kept for research.py to sum up. Returns what it
     adds to the look's report: how many were read, or that the site wants something from the person now."""
-    talk, read_about = TALK[key], 0
+    talk, read_about, debug = TALK[key], 0, []
     todo = research.to_read(conn, key, user_id, TALK_COMPANIES)
     if not todo:
         return {}
@@ -303,9 +303,9 @@ def _talk(conn: sqlite3.Connection, key: str, user_id: int, pause: float, contex
             else:
                 research.heard(conn, c["id"], key, said=[re.sub(r"\s+", " ", x["text"])[:900] for x in cards[:25]], url=url)
             read_about += bool(cards)
-            if not cards:
-                return {"read": read_about, "debug": [{k: got.get(k) for k in ("url", "title", "head", "hints", "links")}]}
-        return {"read": read_about}
+            if not cards and not debug:  # nobody talks about it, or the site has changed: what its page looks like
+                debug.append({k: got.get(k) for k in ("url", "title", "head", "hints", "links")})
+        return {"read": read_about, **({"debug": debug} if debug else {})}
     finally:
         page.close()
 
