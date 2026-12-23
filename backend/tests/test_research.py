@@ -8,7 +8,7 @@ import httpx
 import pytest
 from PIL import Image
 
-from app import db, pay_refs, research
+from app import db, pay_refs, research, websearch
 from app.auth import create_user
 from app.board import board_jobs
 from app.llm import LLMError
@@ -451,13 +451,31 @@ def test_claude_code_finds_interviews_and_pay_that_stands_on_the_page(board, mon
 def test_news_from_a_search_is_the_companys_own_and_dated(board, monkeypatch):
     mine, manual = "https://www.yuanshan.example/news/2026/launch", "https://support.yuanshan.example/news/how-to"
     linkedin, press = "https://www.linkedin.com/posts/yuanshan_1", "https://paper.example/news/1"
+    digest = "https://www.yuanshan.example/blog/2026/12/03/whats-new-in-security-december-2026"
     moves = [{"date": "2026-12-17", "text": "发布新模型", "url": mine}, {"date": "2026-12-18", "text": "使用说明更新", "url": manual},
+             {"date": "2026-12-17", "text": "例行月报", "url": digest},
              {"date": "2026-12-10", "text": "设立新加坡研究院", "url": linkedin}, {"date": "2026-12-11", "text": "媒体的报道", "url": press},
              {"date": "2026-11-02", "text": "日期是猜的", "url": mine + "-2"}]
-    answers(monkeypatch, None, **{"官方网站（yuanshan.example": ({"moves": moves}, [mine, manual, linkedin, press, mine + "-2"], "December 17, 2026 … 2026年12月10日 … 2026-12-18 … 2026-12-11")})
+    answers(monkeypatch, None, **{"官方网站（yuanshan.example": ({"moves": moves}, [mine, manual, digest, linkedin, press, mine + "-2"], "December 17, 2026 … 2026年12月10日 … 2026-12-18 … 2026-12-11")})
     look(board, Web(**{"https://www.yuanshan.example/news": "<p>空</p>"}), Model()).company(board.cid)
     assert [(m["date"], m["text"], m["source"]) for m in research.facts(board.conn, board.cid)["moves"]] == [
         ("2026-12-17", "发布新模型", "官网"), ("2026-12-10", "设立新加坡研究院", "领英")]
+
+
+def test_posts_and_addresses_that_only_lead_on_are_no_source(board):
+    """2026-12-23: layoffs were put down to a picture post, and a report to a search engine's redirect."""
+    post, leads_on, press = "https://www.instagram.com/p/DY7C", "https://www.google.com/goto?url=CAESYg", "https://www.36kr.com/p/1"
+    assert not research.citable(post) and not research.citable(leads_on) and not research.citable("https://www.baidu.com/link?url=x") and not research.citable("")
+    assert research.citable(press) and research.citable("https://about.google/news") and research.citable("https://www.google.com/about/careers") and research.citable("https://baike.baidu.com/item/x")
+    found = websearch.Found({}, {u: "t" for u in (post, leads_on, press)}, "")
+    out = research._review({"score": 70, "summary": "s", "points": [{"text": "只有图片帖", "from": [post]}, {"text": "有报道", "from": [leads_on, press]}]}, [], found)
+    assert out["points"] == [{"text": "有报道", "from": [{"name": "36氪", "url": press}]}]
+    # What was kept before the rule is shown by it too, under the sites' names as they are now.
+    kept = {"score": 74, "summary": "s", "points": [{"text": "裁员", "from": [{"name": "instagram.com", "url": post}]}, {"text": "合约短", "from": [{"name": "github.com", "url": "https://github.com/a/b/issues/1"}]}]}
+    research._keep(board.conn, "company_facts", board.cid, reputation=kept, freedom={"score": None, "summary": "s", "points": kept["points"][:1]})
+    f = research.facts(board.conn, board.cid)
+    assert f["reputation"]["points"] == [{"text": "合约短", "from": [{"name": "GitHub", "url": "https://github.com/a/b/issues/1"}]}] and f["reputation"]["score"] == 74
+    assert f["freedom"] is None
 
 
 def test_an_address_that_leads_nowhere_is_no_site(board):
