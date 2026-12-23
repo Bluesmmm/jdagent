@@ -942,7 +942,7 @@
       if (inFeishu && USER.feishuList != null) USER.feishuList += 1;
       state.companySuggestions = state.companySuggestions.filter(x => x.id !== c.id);
       if (!state.companySuggestions.length && !state.companyPick.looking) { // the batch is done: the next one, if it's waiting
-        api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); }).catch(() => {});
+        api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); awaitNewCompanies(); }).catch(() => {});
       }
       render();
       toast(decision !== "accept" ? "已不再推荐该公司" : inFeishu ? `已关注 ${c.name}，并同步至飞书名单`
@@ -1893,13 +1893,48 @@
   }
 
   // An agent reply as text: escaped, **bold** kept, and job-12 turned into the job it names.
+  // An agent's reply as it is meant to be read: a line in bold is a heading, "- " and "1. " are lists, the rest are
+  // paragraphs. A job's number never shows: its name does, and the cards under the reply lead to it.
   function formatText(text) {
-    return esc(text)
-      .replace(/\*\*([^*\n]+)\*\*/g, "<b>$1</b>")
-      .replace(/job-(\d+)/g, ref => {
-        const j = state.jobs.find(x => x.id === ref);
-        return j ? `<button class="msg-job" data-action="open-drawer" data-id="${ref}">${esc(shortName(j))} · ${esc(j.title)}</button>` : ref;
-      });
+    const inline = s => esc(s)
+      .replace(/\s*\[\[\s*job-\d+\s*\]\]/gi, "")
+      .replace(/\s*[（(]\s*job[\s_-]?\d+\s*[)）]/gi, "")
+      .replace(/\bjob[\s_-]?(\d+)\b/gi, (m, n) => {
+        const j = state.jobs.find(x => x.id === `job-${n}`);
+        return j ? `「${esc(shortName(j))} · ${esc(j.title)}」` : "该岗位";
+      })
+      .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    const out = [];
+    let list = null;
+    const close = () => {
+      if (list) out.push(`<${list.tag}${list.tag === "ol" ? ` start="${list.from}"` : ""}>${list.items.map(i => `<li>${i}</li>`).join("")}</${list.tag}>`);
+      list = null;
+    };
+    String(text).split("\n").forEach(raw => {
+      const line = raw.trim();
+      if (!line) return;
+      const head = line.match(/^#{1,4}\s+(.+)$/) || line.match(/^\*\*([^*]+)\*\*[：:]?$/);
+      const dot = line.match(/^[-•*]\s+(.+)$/);
+      const num = line.match(/^(\d{1,2})[.、)]\s*(.+)$/);
+      if (head) {
+        close();
+        out.push(`<h4>${inline(head[1].replace(/\*\*/g, "").replace(/[：:]$/, ""))}</h4>`);
+      } else if (dot || num) {
+        const tag = dot ? "ul" : "ol";
+        if (!list || list.tag !== tag) {
+          close();
+          list = { tag, from: num ? Number(num[1]) : 1, items: [] };
+        }
+        list.items.push(inline(dot ? dot[1] : num[2]));
+      } else if (list && /^\s{2,}/.test(raw)) {
+        list.items[list.items.length - 1] += `<br>${inline(line)}`;
+      } else {
+        close();
+        out.push(`<p>${inline(line)}</p>`);
+      }
+    });
+    close();
+    return out.join("");
   }
 
   function renderLog(conv) {
@@ -1921,15 +1956,25 @@
     const wide = m.proposal || m.draft || (m.jobRefs && m.jobRefs.length);
     return `
       <div class="msg agent ${wide ? "is-wide" : ""} ${m.error ? "is-error" : ""}">
-        ${m.text ? `<div class="msg-bubble">${formatText(m.text)}</div>` : ""}
+        ${m.text ? `<div class="msg-bubble is-rich">${formatText(m.text)}</div>` : ""}
         ${open && m.choices && m.choices.length ? `
           <div class="choices">${m.choices.map(c => `<button class="choice ${state.picks.has(c) ? "is-on" : ""}" data-action="pick-choice" data-val="${esc(c)}" aria-pressed="${state.picks.has(c)}">${state.picks.has(c) ? icon("check", 13, "", 2.8) : ""}${esc(c)}</button>`).join("")}</div>` : ""}
         ${open && m.upload ? `<button class="pill pill-light pill-sm msg-upload" data-action="attach">${icon("paperclip", 14)}上传简历</button>` : ""}
+        ${renderJobRefs(m)}
         ${m.proposal ? renderServerProposal(m) : ""}
         ${m.draft ? renderDraft(m, lastDraft) : ""}
         ${m.feedback ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已转交管理员，回复将显示在设置页面</div>` : ""}
         ${m.wish && m.wish.sites ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已记录：${esc(m.wish.sites.join("、"))}</div>` : ""}
       </div>`;
+  }
+
+  // The jobs a reply is about, as cards that open them.
+  function renderJobRefs(m) {
+    const jobs = (m.jobRefs || []).map(ref => state.jobs.find(j => j.id === ref)).filter(Boolean).slice(0, 4);
+    return jobs.length ? `
+      <div class="msg-jobs">${jobs.map(j => `
+        <button class="msg-job" data-action="open-drawer" data-id="${j.id}"><span><b>${esc(shortName(j))}</b>${esc(j.title)}</span><em>${scoreOf(j).total}</em>${icon("arrowRight", 14, "", 2.2)}</button>`).join("")}
+      </div>` : "";
   }
 
   function renderReply() {
@@ -1939,7 +1984,7 @@
         ? `<div class="msg agent"><div class="msg-status">${icon("rotate", 13, "spin", 2.2)}${esc(r.status)}</div></div>`
         : `<div class="typing" aria-label="正在回答"><i></i><i></i><i></i></div>`;
     }
-    return `<div class="msg agent"><div class="msg-bubble" id="reply-text"><span class="reply-t">${esc(r.text)}</span><span class="caret" aria-hidden="true"></span></div></div>`;
+    return `<div class="msg agent"><div class="msg-bubble is-rich" id="reply-text"><div class="reply-t">${formatText(r.text)}</div><span class="caret" aria-hidden="true"></span></div></div>`;
   }
 
   function renderServerProposal(m) {
@@ -2073,7 +2118,7 @@
       renderWhenIdle();
       return;
     }
-    t.textContent = state.reply.text;
+    t.innerHTML = formatText(state.reply.text);
     stickToEnd();
   }
 

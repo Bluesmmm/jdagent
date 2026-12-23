@@ -950,6 +950,16 @@ button.rp-note:hover { transform: translateX(2px); }
 .msg.is-new { animation: msg-in 0.38s var(--ease-out) backwards; }
 .msg-bubble { padding: 9px 13px; border-radius: 16px; font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg.agent .msg-bubble { justify-self: start; background: var(--tile-2); box-shadow: inset 0 0 0 1px var(--line); border-bottom-left-radius: 5px; }
+.msg-bubble.is-rich { white-space: normal; }
+.is-rich p, .is-rich h4, .is-rich ul, .is-rich ol { margin: 0; }
+.is-rich p + p, .is-rich ul + p, .is-rich ol + p { margin-top: 8px; }
+.is-rich h4 { margin-top: 14px; color: var(--ink); font-size: 1em; font-weight: 700; }
+.is-rich h4:first-child { margin-top: 0; }
+.is-rich h4 + *, .is-rich p + ul, .is-rich p + ol { margin-top: 5px; }
+.is-rich ul, .is-rich ol { padding-left: 1.25em; display: grid; gap: 5px; }
+.is-rich li { padding-left: 2px; }
+.is-rich li::marker { color: var(--accent); font-weight: 600; }
+.is-rich b { font-weight: 700; }
 .msg.user .msg-bubble { background: var(--ink); color: var(--on-dark); border-bottom-right-radius: 5px; }
 .msg-links { display: flex; flex-wrap: wrap; gap: 6px; }
 .memo { align-self: center; padding: 5px 11px; display: inline-flex; align-items: center; gap: 6px; border-radius: 8px; background: var(--good-soft); color: var(--good); font-size: 12.5px; font-weight: 600; }
@@ -1116,8 +1126,13 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .msg-note { margin-top: 6px; display: inline-flex; align-items: center; gap: 6px; color: var(--good); font-size: 12.5px; font-weight: 600; }
 
 /* what the agent writes */
-.msg-job { height: 24px; margin: 0 2px; padding: 0 8px; display: inline-flex; align-items: center; vertical-align: 1px; border-radius: 7px; background: var(--accent-soft); color: var(--accent-ink); font-size: 13px; font-weight: 600; line-height: 1; transition: background-color 0.15s; }
-.msg-job:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); }
+.msg-jobs { display: grid; gap: 6px; }
+.msg-job { width: 100%; padding: 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 10px; border-radius: 11px; background: var(--tile); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-2); font-size: 13px; line-height: 1.45; }
+.msg-job > span { overflow: hidden; display: grid; text-overflow: ellipsis; white-space: nowrap; }
+.msg-job b { overflow: hidden; color: var(--muted); font-size: 12px; font-weight: 600; text-overflow: ellipsis; }
+.msg-job em { color: var(--accent-ink); font-family: var(--serif); font-size: 17px; font-style: normal; font-weight: 600; }
+.msg-job .ic { color: var(--faint); }
+.msg-job:hover { box-shadow: inset 0 0 0 1px var(--line-strong); }
 .msg-status { padding: 9px 13px; display: inline-flex; align-items: center; gap: 7px; border-radius: 16px 16px 16px 5px; background: var(--tile-2); box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-size: 13px; }
 .msg.agent.is-error .msg-bubble { background: var(--bad-soft); color: var(--bad); box-shadow: none; }
 .caret { width: 7px; height: 1.05em; margin-left: 2px; display: inline-block; vertical-align: -0.16em; border-radius: 2px; background: var(--accent); animation: caret 1s steps(1) infinite; }

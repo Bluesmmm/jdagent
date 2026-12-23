@@ -97,9 +97,30 @@ class Visible:
         shown = self.full.split("<<<", 1)[0]
         if "<<<" not in self.full:
             shown = shown.rstrip("<")
+            shown = re.sub(r"\s*\[(?:\[[^\]]*\]?)?$", "", shown)  # a [[job-12]] that isn't all there yet
+        shown = JOB_MARK.sub("", shown)
         new = shown[self.sent:]
         self.sent = max(self.sent, len(shown))
         return new
+
+
+# How the model points at a job on the board: [[job-12]] after its name. The page shows a card for it, never the number.
+JOB_MARK = re.compile(r"\s*\[\[\s*job-\d+\s*\]\]")
+
+
+def without_numbers(conn: sqlite3.Connection, text: str) -> tuple[str, list[int]]:
+    """(a reply as the user reads it, the jobs it points at). A number the model wrote out all the same gives way to
+    the job's name."""
+    jobs = list(dict.fromkeys(int(n) for n in re.findall(r"job[\s_-]?(\d+)", text, re.I)))
+    text = JOB_MARK.sub("", text)
+
+    def name(m: re.Match) -> str:
+        row = conn.execute("""SELECT j.title, COALESCE(c.short_name, c.name) AS company FROM jobs j JOIN companies c ON c.id = j.company_id
+                              WHERE j.id = ?""", (int(m.group(1)),)).fetchone()
+        return f"「{row['company']} · {row['title']}」" if row else "该岗位"
+
+    text = re.sub(r"\s*[（(]\s*(?:编号|岗位编号)?[:：\s]*job[\s_-]?\d+\s*[)）]", "", text, flags=re.I)
+    return re.sub(r"\bjob[\s_-]?(\d+)\b", name, text, flags=re.I).strip(), jobs
 
 
 BLOCK_KINDS = {"改动": "change", "需求": "wish", "反馈": "feedback"}
@@ -191,6 +212,36 @@ def list_conversations(conn: sqlite3.Connection, user_id: int, limit: int = 40) 
              AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id)
            ORDER BY c.updated_at DESC LIMIT ?""", (user_id, limit)).fetchall()
     return [{"id": r["id"], "title": r["title"] or (r["first"] or "新对话")[:24], "updatedAt": r["updated_at"]} for r in rows]
+
+
+TITLE_PROMPT = """用一个短标题概括下面这段对话在谈什么，供用户在历史记录里辨认。
+要求：6–16 个字；写具体的主题，例如「字节后训练岗位的匹配分析」「把薪资下限调整为 80 万」；用正式的书面语；不加引号、标点和「关于」「咨询」之类的空话；不要出现 job-123 这样的编号。
+只输出 JSON：{"title": "…"}"""
+
+
+def name_conversations(conn: sqlite3.Connection, llm, model: str, user_id: int, limit: int = 40) -> int:
+    """Gives chats that have had an answer a title that sums up their first question and its answer. Until then, and when
+    the model can't, a chat goes by the start of its first question."""
+    from .llm import LLMError
+
+    done = 0
+    for c in conn.execute("""SELECT id FROM conversations c WHERE user_id = ? AND kind = 'chat' AND deleted_at IS NULL AND titled = 0
+                             AND EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'agent')
+                             ORDER BY updated_at DESC LIMIT ?""", (user_id, limit)).fetchall():
+        said = [next((r["text"] for r in conn.execute("""SELECT text FROM messages WHERE conversation_id = ? AND role = ? AND text != ''
+                                                         ORDER BY id LIMIT 1""", (c["id"], role))), "") for role in ("user", "agent")]
+        try:
+            out = llm.chat_json(purpose="chat-title", model=model, max_tokens=512, messages=[
+                {"role": "system", "content": TITLE_PROMPT},
+                {"role": "user", "content": f"用户：{said[0][:600] or '（发来一份附件）'}\n\n助手：{said[1][:1200]}"}])
+            title = re.sub(r"\s+", " ", str(out.get("title") or "")).strip(" 「」《》\"'。.")
+        except LLMError:
+            continue
+        if title:
+            conn.execute("UPDATE conversations SET title = ?, titled = 1 WHERE id = ? AND deleted_at IS NULL", (title[:24], c["id"]))
+            conn.commit()
+            done += 1
+    return done
 
 
 def session_for(conn: sqlite3.Connection, cid: int) -> tuple[str, bool]:
@@ -420,7 +471,13 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
         follows = (f"保存在用户的飞书名单中，共 {len(listed)} 家：{'、'.join(listed)}。companiesAdd 会把公司写入飞书名单；"
                    "移除公司需由用户在飞书名单中删除对应的行，下一轮更新后生效，不要为此附改动块")
     name = (user.get("nickname") or "").strip() or user["username"]
-    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词；不要用表格和标题，少用列表。
+    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词。
+
+## 回答的结构
+- 先用一两句话直接给出结论，再展开。简单的问题一两句话答完，不分节。
+- 内容较多时分成 2–4 节：每节先单独一行写「**小标题**」，下面用「- 」逐条列要点，每条一到两句话，关键的词加粗。有先后或轻重的用「1. 」编号。
+- 段落之间空一行。不要把所有内容写成一大段，不要用表格和 # 号标题。
+- 提到岗位时写公司和岗位的名称，并在名称后紧跟 [[job-编号]]（例如：腾讯的 Agent 后训练算法工程师[[job-12]]）。看板会把它变成卡片，用户看不到编号；不要在别处写出编号。
 
 ## 关于 {name}
 - 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「重新定制」那一行点「开始」）'}
@@ -435,7 +492,7 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 {describe_jobs(jobs)}
 {f"{chr(10)}## 对方正在问的岗位{chr(10)}{focus}{chr(10)}" if focus else ""}
 ## 你能做的
-1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不确定时如实说明，不要编造薪资、面试题或公司内部消息。提到岗位时带上编号（如 job-12），看板会把它变成可以点开的卡片。
+1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不确定时如实说明，不要编造薪资、面试题或公司内部消息。
 2. 用户发来附件时，附件的文字在消息里。是简历就作出专业评价，并询问是否用它替换当前简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
 3. {CHANGE_GUIDE}
 4. {WISH_GUIDE}

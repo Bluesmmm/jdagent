@@ -451,6 +451,7 @@ _LATER_COLUMNS = [
     ("company_batches", "theme", "TEXT"),
     ("companies", "checked_at", "TEXT"),
     ("agent_state", "page", "INTEGER"),
+    ("conversations", "titled", "INTEGER NOT NULL DEFAULT 0"),  # its title is a summary (askme.name_conversations)
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),

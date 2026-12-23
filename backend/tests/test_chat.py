@@ -412,3 +412,61 @@ def test_members_have_a_daily_upload_cap(env, monkeypatch):
     assert client.post("/api/chat/upload?name=a.txt", content=text).status_code == 200
     capped = client.post("/api/chat/upload?name=b.txt", content=text)
     assert capped.status_code == 429 and "请明日再试" in capped.json()["detail"]
+
+
+def test_replies_name_jobs_without_their_numbers(env):
+    from app import askme
+    from app.pipeline import add_manual
+
+    client, bridge, scored, member, path = env
+    conn = db.connect(path)
+    jid = add_manual(conn, company="Sea AI Lab", title="Research Engineer", city="新加坡", url=None, description="RL")
+    say = lambda t: askme.without_numbers(conn, t)  # noqa: E731
+    assert say(f"建议优先投递 Sea AI Lab 的 Research Engineer[[job-{jid}]]。") == ("建议优先投递 Sea AI Lab 的 Research Engineer。", [jid])
+    assert say(f"该岗位（job-{jid}）值得投递") == ("该岗位值得投递", [jid])
+    assert say(f"job-{jid} 的要求较高，JOB {jid} 需要论文") == ("「Sea AI Lab · Research Engineer」 的要求较高，「Sea AI Lab · Research Engineer」 需要论文", [jid])
+    assert say("job-99999 已下线")[0] == "该岗位 已下线"
+    # Nor while it is being written: a mark that isn't all there yet is held back.
+    seen = askme.Visible()
+    pieces = ["推荐 Sea 的岗位", "[", "[job", f"-{jid}", "]", "]，理由如下"]
+    assert "".join(seen.feed(p) for p in pieces) == "推荐 Sea 的岗位，理由如下"
+
+    login(client, "owner", "owner-password")
+    cid = client.post("/api/chat/conversations").json()["id"]
+    bridge.replies = [f"**结论**\n建议投递 Sea AI Lab 的岗位[[job-{jid}]]。"]
+    events = send(client, cid, "这个岗位怎么样")
+    assert "job-" not in "".join(e.get("text", "") for e in events if e["type"] == "delta")
+    said = agent_messages(events)[-1]
+    assert said["text"] == "**结论**\n建议投递 Sea AI Lab 的岗位。" and said["jobRefs"] == [f"job-{jid}"]
+    assert "[[job-编号]]" in bridge.requests[-1]["system"] and "**小标题**" in bridge.requests[-1]["system"]
+
+
+def test_a_chat_is_named_after_its_first_question_and_answer(env):
+    from app import askme
+    from app.llm import LLMError
+
+    client, bridge, scored, member, path = env
+    login(client, "owner", "owner-password")
+    first, second, silent = (client.post("/api/chat/conversations").json()["id"] for _ in range(3))
+    bridge.replies = ["建议把下限调到 80 万。", "可以。"]
+    send(client, first, "薪资下限设多少合适？我现在六十万")
+    send(client, second, "换个话题")
+    conn = db.connect(path)
+
+    class Titles:
+        def __init__(self): self.asked = []
+
+        def chat_json(self, *, messages, **kw):
+            self.asked.append(messages[-1]["content"])
+            if "换个话题" in messages[-1]["content"]:
+                raise LLMError("busy")
+            return {"title": "「薪资下限的设定建议」。"}
+
+    llm = Titles()
+    assert askme.name_conversations(conn, llm, "m", 1) == 1
+    assert any("用户：薪资下限设多少合适？我现在六十万\n\n助手：建议把下限调到 80 万。" == a for a in llm.asked)
+    titles = {c["id"]: c["title"] for c in client.get("/api/chat/conversations").json()}
+    assert titles[first] == "薪资下限的设定建议" and titles[second] == "换个话题" and silent not in titles
+    llm.asked.clear()
+    askme.name_conversations(conn, llm, "m", 1)
+    assert len(llm.asked) == 1  # only the one that has none yet
