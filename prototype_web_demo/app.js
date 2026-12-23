@@ -19,6 +19,8 @@
     ["constraints", "硬性条件", "地区、工签、语言等硬性要求的满足情况"]
   ];
   const WEAK_DIM = 70;
+  // 公司风评 and 自由度 have a scale of their own (75 良好, 60 中等: prefs.freedom_level).
+  function isWeak(key, v) { return v < (key === "reputation" || key === "freedom" ? 60 : WEAK_DIM); }
   const DEFAULT_LIMIT = 6;
   // "Today" follows the real date, so the clock, the report header and the report file name agree. The jobs are demo data.
   const NOW = new Date();
@@ -272,7 +274,7 @@
       <div class="meters" role="img" aria-label="匹配度：${DIMS.map(([k, label]) => `${label} ${dims[k]}`).join("，")}">
         ${DIMS.map(([k], m) => {
           const v = dims[k];
-          return `<span class="meter ${v < WEAK_DIM ? "is-weak" : ""}" style="--m:${m}" data-tip="${DIM_SHORT[k]} ${v}"><span class="meter-track"><i style="height:${v}%"></i></span><span class="meter-label">${DIM_SHORT[k]}</span></span>`;
+          return `<span class="meter ${isWeak(k, v) ? "is-weak" : ""}" style="--m:${m}" data-tip="${DIM_SHORT[k]} ${v}"><span class="meter-track"><i style="height:${v}%"></i></span><span class="meter-label">${DIM_SHORT[k]}</span></span>`;
         }).join("")}
       </div>`;
   }
@@ -721,10 +723,15 @@
   }
   function factWait(job, none) {
     return state.looking === job.id
-      ? `<p class="fact-wait"><i class="live-dot"></i>正在查阅公开资料，约需一分钟</p>`
+      ? `<p class="fact-wait"><i class="live-dot"></i>正在查阅公开资料，约需两至三分钟</p>`
       : `<p class="fact-none">${none}</p>`;
   }
-  function sourceLinks(from) { return from.map(f => outLink(f.url, f.name)).join("、"); }
+  // 知乎、微信公众号（1、2）: several pages of one site share its name.
+  function sourceLinks(from) {
+    const bySite = new Map();
+    from.forEach(f => bySite.set(f.name, [...(bySite.get(f.name) || []), f.url]));
+    return [...bySite].map(([name, urls]) => urls.length === 1 ? outLink(urls[0], name) : `${esc(name)}（${urls.map((u, i) => outLink(u, String(i + 1))).join("、")}）`).join("、");
+  }
   // Points with their sources; said once below them when they all come from the same one.
   function factPoints(points, note = "") {
     const all = new Map(points.flatMap(p => p.from || []).map(f => [f.url, f]));
@@ -795,7 +802,7 @@
       const said = () => JSON.stringify([state.looking, ...Object.keys(found).map(k => job[k])]);
       const before = said();
       Object.assign(job, found);
-      state.looking = looking && times < 45 ? id : null;
+      state.looking = looking && times < 120 ? id : null;
       if (said() !== before) renderWhenIdle();
       if (state.looking) factsTimer = setTimeout(() => loadFacts(id, times + 1), 4000);
     }).catch(() => {
@@ -828,7 +835,7 @@
             const v = sc.dims[key];
             // Until its reviews were looked up, these two are the model's estimate.
             const guess = API && (key === "reputation" || key === "freedom") && (job.analysis[key] || {}).score == null;
-            const weak = v < WEAK_DIM && !guess;
+            const weak = isWeak(key, v) && !guess;
             return `
               <div class="dim ${weak ? "is-weak" : ""} ${guess ? "is-guess" : ""}" title="${esc(guess ? `${hint}（暂无足够的公开评价，为系统估计）` : hint)}">
                 <span class="dim-name">${label}</span>
