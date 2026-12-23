@@ -114,6 +114,30 @@ def test_failed_scores_are_reported_and_retried_next_time(setup):
     assert score_pending(conn, FakeLLM(model_output()), default_settings(), "glm-5.3-flash")["scored"] == 1
 
 
+def test_jobs_on_the_board_are_scored_again_when_the_prompt_changes(setup, monkeypatch):
+    """Only those: what is folded away keeps its score (and costs nothing) until it comes onto the board."""
+    from app import pipeline
+
+    conn, company = setup
+    weak = {"direction": 60, "skills": 60, "seniority": 70, "companyWlb": 80, "constraints": 90}
+    store_postings(conn, company, [posting("1")])
+    score_pending(conn, FakeLLM(model_output(fitSummary="可以投，挺对口")), default_settings(), "m")
+    store_postings(conn, company, [posting("2", title="Data Engineer")])
+    score_pending(conn, FakeLLM(model_output(scores={"cn": weak, "en": weak})), default_settings(), "m")
+    assert job_row(conn, "1")["filter_reason"] is None and job_row(conn, "2")["filter_reason"] == "低于 80 分"
+    assert pipeline.pending_count(conn, default_settings(), 1) == 0
+    monkeypatch.setattr(pipeline, "RUBRIC_VERSION", "next")
+    assert pipeline.pending_count(conn, default_settings(), 1) == 1
+    llm = FakeLLM(model_output(fitSummary="建议投递：岗位方向与您的经历高度契合"))
+    assert score_pending(conn, llm, default_settings(), "m")["scored"] == 1 and len(llm.calls) == 1
+    said = conn.execute("SELECT fit_summary FROM insights WHERE job_id = ?", (job_row(conn, "1")["id"],)).fetchone()["fit_summary"]
+    assert said == "建议投递：岗位方向与您的经历高度契合"
+    assert pipeline.pending_count(conn, default_settings(), 1) == 0  # once
+    settings = {**default_settings(), "minScore": 60}
+    refresh_filters(conn, settings)
+    assert pipeline.pending_count(conn, settings, 1) == 1  # it came onto the board with an old one
+
+
 def test_jobs_below_the_minimum_score_are_folded_away(setup):
     conn, company = setup
     store_postings(conn, company, [posting("1")])
