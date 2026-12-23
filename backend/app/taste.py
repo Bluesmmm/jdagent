@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 from .db import OWNER_ID, now_iso
@@ -50,7 +51,7 @@ def listed(conn: sqlite3.Connection, user_id: int) -> list[dict]:
 def saved(conn: sqlite3.Connection, user_id: int) -> dict | None:
     row = conn.execute("SELECT * FROM company_tastes WHERE user_id = ?", (user_id,)).fetchone()
     return row and {"traits": json.loads(row["traits"]), "groups": json.loads(row["groups"]),
-                    "based_on": json.loads(row["based_on"]), "next_group": row["next_group"]}
+                    "based_on": json.loads(row["based_on"])}
 
 
 def clean(out: dict, names: list[str]) -> dict | None:
@@ -89,9 +90,9 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
         except LLMError:
             continue
         if found:
-            conn.execute("""INSERT INTO company_tastes (user_id, traits, groups, based_on, next_group, created_at) VALUES (?, ?, ?, ?, 0, ?)
+            conn.execute("""INSERT INTO company_tastes (user_id, traits, groups, based_on, created_at) VALUES (?, ?, ?, ?, ?)
                             ON CONFLICT (user_id) DO UPDATE SET traits = excluded.traits, groups = excluded.groups,
-                              based_on = excluded.based_on, next_group = 0, created_at = excluded.created_at""",
+                              based_on = excluded.based_on, created_at = excluded.created_at""",
                          (user_id, json.dumps(found["traits"], ensure_ascii=False), json.dumps(found["groups"], ensure_ascii=False),
                           json.dumps(names, ensure_ascii=False), now_iso()))
             conn.commit()
@@ -99,15 +100,18 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
     return known
 
 
-def group_for(taste: dict) -> dict:
-    """The kind of company the next batch is about."""
-    return taste["groups"][taste["next_group"] % len(taste["groups"])]
+def group_for(conn: sqlite3.Connection, user_id: int, taste: dict) -> dict:
+    """The kind of company the next batch is about: the one with the fewest batches so far, the biggest kind first. A
+    look that was cut off isn't one, so its kind keeps its turn."""
+    had = Counter(r["theme"] for r in conn.execute(
+        """SELECT COALESCE(b.theme, (SELECT s.theme FROM company_suggestions s WHERE s.batch = b.id LIMIT 1)) AS theme
+           FROM company_batches b WHERE b.user_id = ?""", (user_id,)))
+    return min(taste["groups"], key=lambda g: had[g["name"]])
 
 
-def done_with_group(conn: sqlite3.Connection, user_id: int, taste: dict) -> None:
-    """The batch after gets the next kind. Only once this one's look is over: one that is cut off keeps its turn."""
-    taste["next_group"] += 1
-    conn.execute("UPDATE company_tastes SET next_group = ? WHERE user_id = ?", (taste["next_group"], user_id))
+def looked_for(conn: sqlite3.Connection, batch: int, group: dict) -> None:
+    """This batch's look for that kind is over, whether it brought anything or not."""
+    conn.execute("UPDATE company_batches SET theme = ? WHERE id = ?", (group["name"], batch))
     conn.commit()
 
 

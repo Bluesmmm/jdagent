@@ -362,7 +362,7 @@ CREATE TABLE IF NOT EXISTS company_tastes (    -- per account: what the companie
   traits         TEXT NOT NULL,               -- JSON: a few short phrases
   groups         TEXT NOT NULL,               -- JSON [{name, members, alike}]: the kinds of companies on it
   based_on       TEXT NOT NULL,               -- JSON: the names they were drawn from
-  next_group     INTEGER NOT NULL DEFAULT 0,  -- whose turn it is in the next batch
+  next_group     INTEGER NOT NULL DEFAULT 0,  -- not used any more: company_batches.theme tells whose turn it is
   created_at     TEXT NOT NULL
 );
 
@@ -370,7 +370,8 @@ CREATE TABLE IF NOT EXISTS company_batches (   -- each time new companies were l
   id             INTEGER PRIMARY KEY,
   user_id        INTEGER NOT NULL,
   created_at     TEXT NOT NULL,
-  finished_at    TEXT                         -- NULL: still going on, or cut off (taste.resume)
+  finished_at    TEXT,                        -- NULL: still going on, or cut off (taste.resume)
+  theme          TEXT                         -- the kind of company it looked for, once that is over (taste.group_for)
 );
 
 -- Companies outside your list that discovery thinks you should look at (日报「推荐新公司」).
@@ -446,6 +447,7 @@ _LATER_COLUMNS = [
     ("jobs", "via", "TEXT"),            # X 博主推荐: the blogger's account (lower case); only its followers see the job
     ("conversations", "deleted_at", "TEXT"),  # deleted by its owner: what was said is gone, only the counts stay
     ("company_batches", "finished_at", "TEXT"),
+    ("company_batches", "theme", "TEXT"),
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),
