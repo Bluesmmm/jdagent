@@ -1202,7 +1202,7 @@ def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> l
     return following.followed(conn, uid)
 
 
-@app.delete("/api/following/{name}")
+@app.delete("/api/following/{name:path}")  # :path, because a company's name may have a "/" in it
 def remove_following(name: str, request: Request, conn=Depends(get_conn)) -> list[dict]:
     uid = request.state.user["id"]
     following.unfollow(conn, uid, name)

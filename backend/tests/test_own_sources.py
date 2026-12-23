@@ -1,9 +1,11 @@
 """Each account's own sources: its own list of companies (whose careers sites count for it), and the X bloggers it
 follows (whose recommended openings only its board gets)."""
 import json
+from urllib.parse import quote
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from app import bloggers, db, following, interview
 from app.auth import create_user
@@ -54,6 +56,24 @@ def test_careers_site_jobs_count_only_for_accounts_with_the_company_on_their_lis
     following.refresh_active(conn)
     active = dict(conn.execute("SELECT name, active FROM companies").fetchall())
     assert active == {"Sea AI Lab": 1, "Raffles Hotel": 0}
+
+
+def test_a_company_can_be_taken_off_the_list_whatever_is_in_its_name(board):
+    """The page puts the name in the address. "/" arrives there as a plain slash, and until 2026-12-22 that matched no
+    route: a lab named "… / …", picked from the recommendations, couldn't be removed."""
+    from app import api
+
+    conn, owner, chef = board
+    names = ["示例大学研究中心（甲课题组 / 乙课题组）", "A/B Kitchen", "50% Off & Co?", "#1 Noodles", "/slash/"]
+    assert following.follow(conn, chef, names) == names
+    following.follow(conn, owner, names)
+    client = TestClient(api.app)
+    assert client.post("/api/auth/login", json={"username": "chef", "password": "chef-password"}).status_code == 200
+    for i, name in enumerate(names, 1):
+        resp = client.delete(f"/api/following/{quote(name, safe='')}")  # what the page's encodeURIComponent makes of it
+        assert resp.status_code == 200, name
+        assert [f["name"] for f in resp.json()] == names[i:]
+    assert following.names(conn, owner) == names  # everyone has a list of their own
 
 
 def test_the_interview_recommends_companies_and_follows_the_ticked_ones(board):
