@@ -13,8 +13,8 @@ from .collectors import SLUGLESS, Posting, detect_ats, get_collector, known_post
 from .db import OWNER_ID, now_iso
 from .llm import GLMClient, LLMError
 from .normalize import content_hash, dedupe_key, parse_time, regions_wanted, wanted_regions
-from .places import country_of, locate
-from .prefs import post_filter, pre_filter, total_score, verdict_for
+from .places import country_of, locate, place
+from .prefs import pay_stated, post_filter, pre_filter, total_score, verdict_for
 from .scoring import RUBRIC_VERSION, score_job
 
 
@@ -95,6 +95,13 @@ def _expired(conn: sqlite3.Connection, p: Posting, cutoff: datetime) -> bool:
     return False
 
 
+def _pay_in_text(description: str | None, city: str | None, country: str | None) -> str | None:
+    """Pay a posting states only in its text. Not part of its content hash: reading it there changes nothing about the
+    posting, so nothing is scored again for it."""
+    here = [p for p in (place(city), place(country)) if p]
+    return pay_stated(description, (*(p.label for p in here), *(p.en.split(",")[0] for p in here)))
+
+
 def store_postings(conn: sqlite3.Connection, company: dict, postings: list[Posting], owner_id: int | None = None
                    ) -> tuple[dict, set[int]]:
     """Upsert postings into jobs. Returns counts and the ids of every job seen in this batch.
@@ -120,6 +127,7 @@ def store_postings(conn: sqlite3.Connection, company: dict, postings: list[Posti
         if not row and _expired(conn, p, cutoff):
             counts["old"] += 1
             continue
+        salary = p.salary_raw or _pay_in_text(p.description, city, country)
         conn.execute(
             """INSERT OR IGNORE INTO postings (company_id, source, external_id, url, title, location_raw, description,
                                                salary_raw, posted_at, fetched_at, content_hash)
@@ -133,7 +141,7 @@ def store_postings(conn: sqlite3.Connection, company: dict, postings: list[Posti
                 conn.execute(
                     """UPDATE jobs SET title=?, city=?, country=?, location_raw=?, remote=?, apply_url=?, description=?,
                                       salary_raw=?, posted_at=?, content_hash=?, last_seen_at=?, status='open' WHERE id=?""",
-                    (p.title, city, country, p.location_raw, int(p.remote), p.url, p.description, p.salary_raw,
+                    (p.title, city, country, p.location_raw, int(p.remote), p.url, p.description, salary,
                      p.posted_at, chash, now, row["id"]),
                 )
                 counts["updated"] += 1
@@ -161,7 +169,7 @@ def store_postings(conn: sqlite3.Connection, company: dict, postings: list[Posti
                                  owner_id)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (key, company["id"], p.source, p.external_id, p.title, city, country, p.location_raw, int(p.remote), p.url,
-             p.description, p.salary_raw, p.posted_at, now, now, chash, owner_id),
+             p.description, salary, p.posted_at, now, now, chash, owner_id),
         )
         seen.add(cur.lastrowid)
         counts["new"] += 1
@@ -422,6 +430,17 @@ def place_again(conn: sqlite3.Connection) -> int:
             moved += 1
     conn.commit()
     return moved
+
+
+def pay_again(conn: sqlite3.Connection) -> int:
+    """Open jobs whose text states the pay but that were stored without it (before 2026-12-23 only the site's own pay
+    field was read)."""
+    found = [(pay, r["id"]) for r in conn.execute("""SELECT id, city, country, description FROM jobs
+                 WHERE status = 'open' AND COALESCE(salary_raw, '') = '' AND description IS NOT NULL""")
+             if (pay := _pay_in_text(r["description"], r["city"], r["country"]))]
+    conn.executemany("UPDATE jobs SET salary_raw = ? WHERE id = ?", found)
+    conn.commit()
+    return len(found)
 
 
 # ---------- score ----------
