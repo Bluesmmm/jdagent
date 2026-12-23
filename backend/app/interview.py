@@ -26,39 +26,38 @@ MAX_CHIP = 14
 # Each step: the question, the options shown with it, and the fields read from the answer. `suggest` asks the step
 # before for this step's options; `always` options are added to them, `fallback` ones stand in when none came.
 STEPS = [
-    {"key": "background", "title": "认识你", "upload": True, "multi": False, "chips": ["没有简历，我直接说"],
-     "ask": "先认识一下你。把简历拖进来就行（PDF、Word、图片都可以，姓名电话这些会先自动打码），我读完能少问很多；"
-            "没有简历的话，用几句话说说你现在做什么、做了几年、最拿得出手的一段经历。",
+    {"key": "background", "title": "认识你", "upload": True, "multi": False, "chips": [],  # the page opens with the résumé card
+     "ask": "你现在做什么，做了几年？挑一件最拿得出手的事讲讲。有简历的话，拖进来就行。",
      "fields": '{"summary": "这个人的背景，一两句话", "field": "职业或行业，几个字", "location": "现在在哪个城市（不知道就留空）", '
                '"seniority": "初级|中级|高级|专家", "years": 工作年数或 null, "skills": ["主要技能，最多 8 个"]}'},
     {"key": "directions", "title": "方向", "upload": False, "multi": True, "always": ["其他方向"], "fallback": [],
      "suggest": "6–8 个这个人可能想找的岗位方向，具体到岗位类别，用他这个行业里通行的叫法（比如软件行业的「后端开发」「算法研究」，"
                 "餐饮行业的「中餐主厨」「行政总厨」）",
-     "ask": "最想做哪些方向？可以多选，也可以直接说你想做的事。",
+     "ask": "接下来最想做什么？",
      "fields": '{"directions": {"方向": 0-3}}。方向用简短的岗位类别（选项里的或他自己说的）；3 优先（明确想做的），'
                "2 可以（相关的），1 少推，0 不看（明确说不要的）"},
     {"key": "regions", "title": "地区", "upload": False, "multi": True, "always": ["需要公司办签证"],
      "fallback": ["北京", "上海", "深圳", "香港", "新加坡"],
      "suggest": "5–8 个地区：结合他现在在哪、他这个行业通常在哪里招人；只写城市或国家/地区的中文名（如 上海、新加坡、东京、日本）",
-     "ask": "想在哪里工作？可以多选。需要公司帮你办工作签证的话，也告诉我。",
+     "ask": "想在哪里工作？需要公司办签证的话，一起选上。",
      "fields": '{"cities": {"地区": true}, "home": "他现在所在的国家或地区（如 中国、香港、新加坡）", "needVisa": true/false}。'
                "地区写城市或国家/地区的中文名；用户说「哪里都行」就把 cities 留空"},
     {"key": "companies", "title": "公司", "upload": False, "multi": True, "always": ["小团队也可以", "不要太小的团队"],
      "fallback": ["大公司", "中小公司", "创业公司", "外企"],
      "suggest": "5–7 类适合他的雇主，用他这个行业里的分法（比如软件行业的「互联网大厂」「AI 创业公司」，酒店业的「国际酒店集团」「精品酒店」）",
-     "ask": "更想去什么样的公司？有点名想去的公司也可以直接说。小团队能接受吗？",
+     "ask": "什么样的公司更对味，小团队行不行？有点名想去的，直接写名字。",
      "fields": '{"companyTypes": {"类型": 0-3}, "smallTeams": "keep|downrank|hide", "companies": ["他点名想去的公司"]}'},
     {"key": "limits", "title": "底线", "upload": False, "multi": True, "always": ["没有特别的底线"],
      "fallback": ["不要外包和猎头"],
      "suggest": "3–4 个选项：两三个薪资下限，用他要去的地方通常的说法和币种（比如「年薪至少 40 万」「月薪至少 6000 新币」），"
                 "再加一个他这个行业常见的底线（比如「不接受 996」「不要夜班」）",
-     "ask": "有没有硬性的底线？比如薪资下限、工作强度，或者明确不想碰的公司和岗位类型。",
+     "ask": "哪些不能让步？薪资、强度、坚决不碰的公司和岗位，都算。",
      "fields": '{"salaryFloor": 数字（0 表示不限）, "salaryUnit": "' + UNITS + '", "wlbMin": "any|mid|good", '
                '"blocked": ["不看的关键词或公司"], "penalty": ["降权的关键词"]}。salaryUnit 选他说的币种和年薪/月薪'},
     {"key": "concerns", "title": "在意的", "upload": False, "multi": True, "always": [],
      "fallback": ["团队氛围", "成长空间", "工作生活平衡", "稳定", "薪资福利"],
      "suggest": "5–7 个做这类工作的人通常在意的点（比如 团队氛围、成长空间、工作生活平衡、稳定、通勤、住宿）",
-     "ask": "最后一个问题：除了方向和薪资，你最在意什么？我挑岗位、写日报时会重点帮你看。",
+     "ask": "最后一题：除了方向和薪资，你最看重什么？我挑岗位时会多看一眼。",
      "fields": '{"concerns": ["在意的点，最多 6 个"]}'},
 ]
 
@@ -103,8 +102,7 @@ def start(conn: sqlite3.Connection, user: dict, *, again: bool = False) -> int:
     if current and current.get("conversation_id") and not again:
         return current["conversation_id"]
     cid = new_conversation(conn, user["id"], kind="interview", title="定制求职偏好")
-    hello = (f"你好，{display_name(user)}。我是你的专属求职助手，接下来用几分钟问你 {len(STEPS)} 个问题，"
-             "把你想找什么样的工作定下来。之后我每天按这个帮你挑岗位、写日报，随时可以让我改。")
+    hello = f"{display_name(user)}，我们开始。一共 {len(STEPS)} 个问题，答完我就去找；以后想改，随时跟我说。"
     add_message(conn, cid, "agent", hello)
     text, extra = question(0)
     add_message(conn, cid, "agent", text, extra)
