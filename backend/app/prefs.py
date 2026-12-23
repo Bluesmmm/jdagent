@@ -11,7 +11,7 @@ from __future__ import annotations
 import copy
 import re
 
-from .places import country_of, region_match
+from .places import country_of, region_match, says_where
 
 DIRECTIONS = ["后训练", "自进化 Harness", "强化学习", "大模型算法", "模型评测", "推理与平台", "安全与对齐"]
 # Each account's own lists: a saved one replaces the default instead of being merged into it.
@@ -291,10 +291,8 @@ def pre_filter(job: dict, company: dict, settings: dict) -> str | None:
     city = job.get("city")
     country = job.get("country") or country_of(city)
     regions = settings.get("cities") or {}
-    if regions:  # no regions at all means anywhere
-        if not city:
-            return "不在目标城市"
-        wanted = region_match(regions, city, country)
+    if regions and (city or says_where(job.get("location_raw"))):  # no regions means anywhere; no place written hides nothing
+        wanted = region_match(regions, city, country) if city else None  # None too: a place the board doesn't know
         if wanted is False:
             return f"不看{city}"
         if wanted is None:

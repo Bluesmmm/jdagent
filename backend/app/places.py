@@ -277,6 +277,16 @@ def locate(text: str | None, wanted: set[str] | None = None) -> tuple[str | None
     return (found[0].label, found[0].country) if found else (None, None)
 
 
+_ANYWHERE = re.compile(r"^\W*(?:(?:fully|100%)\s+)?(?:remote|anywhere|worldwide|global(?:ly)?|远程|全球|不限)"
+                       r"(?:[\s/,&-]*(?:remote|worldwide|anywhere|global|friendly|eligible|first|ok|only|work|role|position|办公|工作|可))*\W*$", re.I)
+
+
+def says_where(location: str | None) -> bool:
+    """Whether a location names a place at all; not when nothing is written, or only that the job is remote."""
+    text = (location or "").strip()
+    return bool(text) and not _ANYWHERE.match(text)
+
+
 def country_by_code(code: str | None) -> Place | None:
     """A country by its ISO code, two or three letters (SG, SGP); None for codes the board doesn't know."""
     code = (code or "").strip().upper()
