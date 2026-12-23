@@ -177,3 +177,14 @@ def test_cli_makes_a_signed_up_account_an_admin(tmp_path, monkeypatch, capsys):
     assert (row["role"], row["status"]) == ("admin", "active")
     with pytest.raises(SystemExit):
         cli.main(["make-admin", "nobody"])
+
+
+def test_an_account_without_a_nickname_picks_one_as_it_signs_in(board, tmp_path):
+    from app import api
+
+    assert board.post("/api/auth/login", json={"username": "Boss", "password": "admin-password-1"}).json()["pickNickname"] is True
+    assert "昵称" in board.get("/login?step=nickname", follow_redirects=False).text  # signed in, with that one step to go
+    assert board.put("/api/me", json={"nickname": "小林"}).status_code == 200
+    assert board.get("/login?step=nickname", follow_redirects=False).headers["location"] == "/"
+    again = TestClient(api.app).post("/api/auth/login", json={"username": "Boss", "password": "admin-password-1"})
+    assert again.json()["pickNickname"] is False

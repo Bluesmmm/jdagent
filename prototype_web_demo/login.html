@@ -184,8 +184,8 @@
         el.textContent = text;
         el.classList.toggle("ok", !!ok);
       }
-      async function post(path, body) {
-        const resp = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      async function post(path, body, method = "POST") {
+        const resp = await fetch(path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
         let data = {};
         try { data = await resp.json(); } catch (e) { data = {}; }
         if (!resp.ok) {
@@ -225,9 +225,11 @@
         say("password", "");
         (on ? $("nickname-new") : $("username")).focus();
       }
-      // A first sign-in with 邮箱 or GitHub: pick a 昵称, then the account waits for an admin.
+      // A first sign-in with 邮箱 or GitHub: pick a 昵称, then the account waits for an admin. Without a ticket the account
+      // is there and signed in, and only its 昵称 is missing.
       function askNickname(t, name) {
         ticket = t;
+        $("go-nickname").textContent = t ? "创建账号" : "保存并进入";
         $("title").textContent = "设置昵称";
         $("sub").textContent = "用于助手与管理员对您的称呼，可随时在设置中修改";
         $("tabs").hidden = true;
@@ -292,6 +294,7 @@
         try {
           const res = await post("/api/auth/email/verify", { email, code });
           if (res.needNickname) return askNickname(res.ticket, res.name);
+          if (res.pickNickname) return askNickname(null, "");
           location.replace("/");
         } catch (err) {
           say("email", err.message);
@@ -307,6 +310,11 @@
         if (!nickname) return say("nickname", "请输入昵称");
         $("go-nickname").disabled = true;
         try {
+          if (!ticket) {
+            await post("/api/me", { nickname }, "PUT");
+            location.replace("/");
+            return;
+          }
           await post("/api/auth/finish", { ticket, nickname });
           finished(`${nickname}，经管理员审核后，即可使用相同方式登录。`);
         } catch (err) {
@@ -331,7 +339,8 @@
         $("go-password").disabled = true;
         try {
           if (!signup) {
-            await post("/api/auth/login", { username, password });
+            const res = await post("/api/auth/login", { username, password });
+            if (res.pickNickname) return askNickname(null, "");
             location.replace("/");
             return;
           }
@@ -366,7 +375,9 @@
           first = methods.email ? "email" : methods.github ? "github" : "password";
         }
         if (query.get("from") === "github") first = "github";
-        show(first, !hash.get("ticket"));
+        const own = query.get("step") === "nickname"; // from GitHub, signed in already
+        show(first, !hash.get("ticket") && !own);
+        if (own) askNickname(null, "");
         if (hash.get("ticket")) {
           history.replaceState(null, "", location.pathname);
           askNickname(hash.get("ticket"), hash.get("name") || "");
