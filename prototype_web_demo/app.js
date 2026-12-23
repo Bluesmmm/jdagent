@@ -1082,9 +1082,9 @@
       if (!state.companySuggestions.length && !state.companyPick.looking) { // the batch is done: the next one, if it's waiting
         api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); awaitNewCompanies(); }).catch(() => {});
       }
+      if (API) refreshHides(); // followed: no longer hidden; turned down: kept, with a reason
       if (decision !== "accept" && out && out.hide) {
         askWhy(out.hide, { undo: true, twice: out.hide.whole });
-        refreshHides();
         return;
       }
       render();
