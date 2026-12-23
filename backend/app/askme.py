@@ -289,7 +289,7 @@ effect 可以有：
 - "homeCountry": 他现在所在的国家或地区（决定哪里的岗位要办签证）
 - "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、降权、不看）
 - "salaryFloor": 薪资下限的数字，0 表示不限；"salaryUnit": 单位，只能是 {"、".join(SALARY_UNITS)}（比如 万元/年 写 CNY-year 和 40，月薪 6000 新币写 SGD-month 和 6000）
-- "wlbMin": "any" | "mid" | "good"
+- "wlbMin": "any" | "mid" | "good"（平台还没有各公司的 WLB 数据，没查到的岗位都会保留，所以现在改它不会收起岗位）
 - "needVisa": true 或 false
 - "companiesAdd" / "companiesRemove": 关注的公司（看板会去读它们的招聘页）
 - "minScore": 50–95 的整数，低于它的岗位收起

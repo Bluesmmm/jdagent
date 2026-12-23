@@ -1,0 +1,80 @@
+"""The page filters the jobs it gets once more in the browser (app.js prefVisibleWith, so 设置 can show at once what a
+change would do). It must never hide a job the server kept: on 2026-12-22 every job of an account with WLB 只看好的
+was hidden there, because "not looked up yet" was sent as a middling WLB. This runs the page's own functions in node."""
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from app import db
+from app.auth import create_user
+from app.board import board_jobs
+from app.pipeline import score_pending, store_postings, upsert_company
+from app.places import PLACES
+from app.prefs import default_settings, salary_units
+from app.userprefs import save_resume, user_settings
+from tests.test_pipeline import posting
+from tests.test_scoring import model_output
+
+APP_JS = (Path(__file__).resolve().parents[2] / "prototype_web_demo" / "app.js").read_text(encoding="utf-8")
+NODE = shutil.which("node")
+pytestmark = pytest.mark.skipif(not NODE, reason="needs node to run the page's functions")
+
+
+def js_function(name):
+    start = APP_JS.index(f"function {name}(")
+    depth = 0
+    for i in range(APP_JS.index("{", start), len(APP_JS)):
+        depth += {"{": 1, "}": -1}.get(APP_JS[i], 0)
+        if depth == 0:
+            return APP_JS[start:i + 1]
+    raise AssertionError(name)
+
+
+def shown_on_page(jobs, settings):
+    """The titles the page would show, from its own code."""
+    names = [n for n in ("countryOf", "regionMatch", "needsVisa", "visaNo", "salaryCny", "unitOf", "floorCny", "prefVisibleWith")
+             if f"function {n}(" in APP_JS]
+    source_key = re.search(r"const SOURCE_KEY = \{.*?\};", APP_JS, re.S).group(0)
+    data = {"places": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],
+            "units": salary_units(), "jobs": jobs, "settings": settings}
+    script = ("const API = true; const D = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
+              "const PLACES = D.places, UNITS = D.units;\n" + source_key + "\n" + "\n".join(map(js_function, names)) +
+              "\nconsole.log(JSON.stringify(D.jobs.filter(j => prefVisibleWith(j, D.settings)).map(j => j.title)));")
+    out = subprocess.run([NODE, "-e", script], input=json.dumps(data), capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-600:]
+    return set(json.loads(out.stdout))
+
+
+class Model:
+    """Scores every job high; what it says about visas is in the title."""
+
+    def chat_json(self, *, purpose, model, messages, **kw):
+        visa = re.search(r"visa-(\w+)", messages[1]["content"]).group(1)
+        rid = re.search(r"### 简历 (\S+?)（", messages[0]["content"]).group(1)
+        high = {"direction": 95, "skills": 92, "seniority": 90, "companyWlb": 85, "constraints": 95}
+        return model_output(scores={rid: high}, bestResume=rid, visa=visa, directions=[], companyType="")
+
+
+@pytest.mark.parametrize("change", [{}, {"wlbMin": "good"}, {"wlbMin": "mid"}, {"needVisa": True},
+                                    {"wlbMin": "good", "needVisa": True, "smallTeams": "hide", "salaryFloor": 58}])
+def test_the_page_shows_every_job_the_server_kept(tmp_path, change):
+    conn = db.connect(tmp_path / "p.db")
+    uid = create_user(conn, "owner", "owner-password", admin=True)
+    save_resume(conn, uid, "Post-training research engineer")
+    db.save_preferences(conn, {**default_settings(), **change}, "test", uid)
+    company = {"id": upsert_company(conn, {"name": "Sea AI Lab", "ats": "greenhouse", "ats_slug": "sail"}), "name": "Sea AI Lab"}
+    store_postings(conn, company, [
+        posting("1", title="A visa-yes", loc="Singapore"), posting("2", title="B visa-no", loc="Singapore"),
+        posting("3", title="C visa-unknown", loc="Tokyo, Japan"), posting("4", title="D visa-unknown", loc="Beijing"),
+        posting("5", title="E visa-yes", loc="Paris")])
+    settings = user_settings(conn, uid)
+    score_pending(conn, Model(), settings, "m", user_id=uid)
+    kept = board_jobs(conn, uid)
+    titles = {j["title"] for j in kept}
+    # The server: Paris isn't wanted; "no visa" goes only for someone who needs one. Not knowing never hides a job.
+    assert titles == {"A visa-yes", "C visa-unknown", "D visa-unknown"} | (set() if change.get("needVisa") else {"B visa-no"})
+    assert shown_on_page(kept, settings) == titles

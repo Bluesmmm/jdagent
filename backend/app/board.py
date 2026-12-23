@@ -65,6 +65,7 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
         "country": row["country"] or "",
         "remote": "可远程" if row["remote"] else f"{city}线下",
         "visa": row["visa"] == "yes",
+        "visaNo": row["visa"] == "no",  # says it won't sponsor one; neither of the two: the posting doesn't say
         "level": row["level"] or "不确定",
         "directions": json.loads(row["directions"] or "[]"),
         "sourceType": source_type,
@@ -77,7 +78,7 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
         "dailyCurated": row["id"] in curated,
         "verdict": row["verdict"] or "观望",
         "wlbTag": "WLB 待核查",
-        "wlbLevel": "mid",
+        "wlbLevel": None,  # good | mid | warn once there is WLB data; not looked up yet never hides a job
         "salaryHint": row["salary_raw"] or "暂无公开薪资数据",
         "payCny": list(pay) if (pay := pay_cny_year(row["salary_raw"])) else None,  # 万元人民币 a year, roughly
         "oneLine": row["one_line"] or "",

@@ -750,6 +750,7 @@ button.rp-note:hover { transform: translateX(2px); }
 .follow-n { flex: none; display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted); font-size: 12.5px; }
 .follow-n b { color: var(--ink); font-family: var(--serif); font-size: 18px; font-weight: 600; font-variant-numeric: lining-nums tabular-nums; }
 .select-inline { max-width: 200px; }
+.set-hint { margin-left: 6px; color: var(--muted); font-size: 12.5px; }
 .follow-row.is-sugg { align-items: flex-start; }
 .follow-row.is-sugg .fdot { margin-top: 7px; }
 .follow-main b em { color: var(--muted); font-style: normal; font-weight: 500; }
