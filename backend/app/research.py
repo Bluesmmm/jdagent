@@ -608,10 +608,10 @@ def _page_rows(pages: list[dict], mark: str, limit: int) -> str:
 
 def _own_site(url: str | None) -> str | None:
     """The home page of the site an address is on, when that is a company's own rather than a hiring system's."""
-    from .following import JOB_BOARDS
+    from .following import is_job_board
 
     host = urlparse(url or "").hostname or ""
-    if not host or detect_ats(url)[0] != "generic" or domain_of(url) in SOCIAL or JOB_BOARDS.search(host):
+    if not host or detect_ats(url)[0] != "generic" or domain_of(url) in SOCIAL or is_job_board(url):
         return None
     return f"https://{'www.' if host.count('.') > 1 or host.startswith('www.') else ''}{domain_of(url)}"
 

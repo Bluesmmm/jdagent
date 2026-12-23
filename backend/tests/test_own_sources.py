@@ -19,6 +19,15 @@ from tests.test_scoring import FakeLLM
 RealClient = httpx.Client  # the endpoint test swaps httpx.Client for the fake X below
 
 
+def test_a_companys_own_careers_host_is_no_job_board():
+    """talent.example.com is that company's, not talent.com; and what runs a platform hires on it too."""
+    for url in ("https://www.linkedin.com/jobs", "https://sg.linkedin.com/company/x", "https://mp.weixin.qq.com/s/1", "https://jobs.zhaopin.com/1",
+                "https://www.seek.com.au/job/1", "https://x.com/lab", "https://www.talent.com/view", "https://jobs.51job.com/1"):
+        assert following.is_job_board(url), url
+    for url in ("https://talent.yuanshan.example/", "https://x.yuanshan.example", "https://talent.baidu.com/", "https://hr.163.com/job", "https://monster-ai.example", None, ""):
+        assert not following.is_job_board(url), url
+
+
 @pytest.fixture
 def board(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_DB", str(tmp_path / "o.db"))

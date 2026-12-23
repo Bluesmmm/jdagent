@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 
+from .company_site import domain_of
 from .db import OWNER_ID, now_iso
 from .feishu import FeishuError
 from .feishu_sync import add_companies, feishu_from_settings
@@ -212,7 +213,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
 
     # First the careers site the model knows (big employers'), read to see which hiring system it runs on.
     ask = getattr(finder, "careers_urls", None)
-    known_urls = [u for u in (ask(name) if ask else []) if not JOB_BOARDS.search(_host(u))]
+    known_urls = [u for u in (ask(name) if ask else []) if not is_job_board(u)]
     for url in known_urls:
         ats, slug = detect_ats(url)
         board = (ats, slug) if ats in readable else finder.resolve_board(name, url, guess=False)
@@ -231,7 +232,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
                                              "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
             host = _host(url).lower()
             if (re.search(r"career|jobs|join|招聘|加入我们", url + (result.get("title") or ""), re.I)
-                    and not JOB_BOARDS.search(host) and all(_host(c).lower() != host for c in candidates)):
+                    and not is_job_board(url) and all(_host(c).lower() != host for c in candidates)):
                 candidates.append(url)
     # The page itself tells which hiring system it runs on (Oracle, SuccessFactors, Phenom, a Workday link …).
     for url in candidates[:3]:
@@ -252,12 +253,19 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
 
 BOARD_PAGES = {"greenhouse": "https://job-boards.greenhouse.io/{}", "ashby": "https://jobs.ashbyhq.com/{}", "lever": "https://jobs.lever.co/{}"}
 # Job boards and other sites that list a company's jobs but aren't its careers site.
-_BOARD_NAMES = ("linkedin indeed glassdoor jobstreet jobsdb mycareersfuture seek zhipin liepin 51job zhaopin lagou maimai "
-                "kanzhun wikipedia baike zhihu facebook instagram twitter x youtube monster careerbuilder ziprecruiter "
-                "simplyhired jooble talent efinancialcareers hosco caterer hcareers hospitalityonline weixin qq sohu 163 "
-                "sina toutiao baidu 138job veryeast jobui chinahr yingjiesheng dajie douyin bilibili xiaohongshu").split()
-# A host that is one of these sites (sg.linkedin.com, mp.weixin.qq.com), not one that merely contains the name.
-JOB_BOARDS = re.compile(r"(?:^|\.)(?:" + "|".join(map(re.escape, _BOARD_NAMES)) + r")\.[a-z.]+(?::\d+)?$", re.I)
+_BOARDS = set("indeed glassdoor jobstreet jobsdb mycareersfuture seek zhipin liepin 51job zhaopin lagou maimai kanzhun monster "
+              "careerbuilder ziprecruiter simplyhired jooble talent efinancialcareers hosco caterer hcareers hospitalityonline "
+              "138job veryeast jobui chinahr yingjiesheng dajie".split())
+_PLATFORMS = set("linkedin wikipedia zhihu facebook instagram twitter x youtube weixin qq sohu 163 sina toutiao baidu douyin "
+                 "bilibili xiaohongshu".split())
+_CAREERS_HOST = re.compile(r"(?:talent|jobs?|hr|careers?|join|zhaopin|recruit\w*|campus)\.", re.I)
+
+
+def is_job_board(url: str | None) -> bool:
+    """Whether an address is on one of these sites (sg.linkedin.com, mp.weixin.qq.com), not on one that merely has the
+    word in its name (talent.deepseek.com). The companies behind the platforms hire too: talent.baidu.com is Baidu's own."""
+    name = domain_of(url or "").split(".")[0]
+    return name in _BOARDS or name in _PLATFORMS and not _CAREERS_HOST.match(_host(url))
 
 
 def _host(url: str | None) -> str:
