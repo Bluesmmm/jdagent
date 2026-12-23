@@ -871,8 +871,8 @@ button.rp-note:hover { transform: translateX(2px); }
 .dialog-note { display: flex; align-items: flex-start; gap: 10px; color: var(--ink-2); font-size: 13px; line-height: 1.6; }
 .dialog-note .ic { margin-top: 2px; color: var(--good); }
 .dialog-foot { display: flex; justify-content: flex-end; gap: 10px; }
-.toast-slot { position: fixed; left: 50%; bottom: 28px; z-index: 80; transform: translateX(-50%); pointer-events: none; }
-.toast { padding: 11px 16px; display: inline-flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--ink); color: var(--on-dark); font-size: 14px; font-weight: 600; white-space: nowrap; box-shadow: var(--shadow-pop); animation: toast-in 0.45s var(--ease-spring) backwards; }
+.toast-slot { position: fixed; left: 50%; bottom: 28px; z-index: 80; width: max-content; max-width: calc(100vw - 32px); transform: translateX(-50%); pointer-events: none; }
+.toast { padding: 11px 16px; display: inline-flex; align-items: center; gap: 8px; border-radius: 12px; background: var(--ink); color: var(--on-dark); font-size: 14px; font-weight: 600; line-height: 1.5; text-wrap: balance; box-shadow: var(--shadow-pop); animation: toast-in 0.45s var(--ease-spring) backwards; }
 
 /* ---------- Chat with the agent ---------- */
 .chat-avatar { width: 34px; height: 34px; flex: none; border-radius: 50%; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); }

@@ -3153,7 +3153,7 @@
     state.toastTimer = setTimeout(() => {
       state.toast = "";
       paintToast();
-    }, 2600);
+    }, 2200 + 60 * String(msg).length); // longer ones stay long enough to read
   }
   function paintToast() {
     const slot = document.getElementById("toast-slot");
