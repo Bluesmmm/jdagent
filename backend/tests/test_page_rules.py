@@ -118,3 +118,16 @@ def test_what_the_server_could_not_delete_comes_back_on_the_page_and_says_so():
     out = subprocess.run([NODE, "-e", script], capture_output=True, text=True)
     assert out.returncode == 0, out.stderr[-600:]
     assert json.loads(out.stdout) == [["C"], "DELETE /api/following/A%20%2F%20B", ["A / B", "C"], "没删掉"]
+
+
+def test_the_report_counts_what_is_new_today_by_the_readers_clock():
+    """The board's times are UTC: at 7 in the morning in Beijing, a job first seen at 23:30 UTC the day before is today's."""
+    jobs = [{"foundAt": "2026-12-22T23:30:00+00:00", "city": "北京"}, {"foundAt": "2026-12-22T15:30:00+00:00", "city": "新加坡"},
+            {"foundAt": "2026-12-23T00:10:00+00:00", "city": "北京"}, {"postedHours": 1, "city": "东京"}, {"postedHours": 30, "city": "首尔", "nowhere": False},
+            {"foundAt": "2026-12-01T00:00:00+00:00", "city": "地点未注明", "nowhere": True}]
+    script = ("const J = JSON.parse(require('fs').readFileSync(0, 'utf8')); const NOW = new Date('2026-12-23T09:00:00+08:00');\n"
+              + js_function("isNewToday") + "\n" + js_function("placesOf") +
+              "\nconsole.log(JSON.stringify([J.map(isNewToday), placesOf(J), placesOf(J.slice(0, 3)), placesOf([])]));")
+    out = subprocess.run([NODE, "-e", script], input=json.dumps(jobs), capture_output=True, text=True, env={"TZ": "Asia/Shanghai", "PATH": "/usr/bin:/bin"})
+    assert out.returncode == 0, out.stderr[-600:]
+    assert json.loads(out.stdout) == [[True, False, True, True, False, False], "北京、新加坡、东京等 4 地", "北京、新加坡", ""]

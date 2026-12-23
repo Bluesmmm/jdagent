@@ -31,7 +31,6 @@
     week: ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][NOW.getDay()]
   };
   const TRACKED_COMPANIES = window.DEMO_SYNC?.trackedCompanies ?? 68;
-  const X_POSTS_SCANNED = window.DEMO_SYNC?.xPosts ?? 42;
   const SHORT_NAMES = {
     "Microsoft Research Asia (MSRA)": "MSRA",
     "月之暗面 Moonshot AI": "月之暗面",
@@ -69,6 +68,7 @@
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    pin: '<path d="M20 10c0 6.5-8 12-8 12s-8-5.5-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
     building: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M9.5 21.5v-4h5v4"/><path d="M9 7h.01M12 7h.01M15 7h.01M9 10.5h.01M12 10.5h.01M15 10.5h.01M9 14h.01M12 14h.01M15 14h.01"/>',
     compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
     arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
@@ -928,20 +928,21 @@
     const curated = curatedJobs();
     const main = curated.filter(isPick).length;
     const pending = state.prefSuggestions.length;
+    const where = placesOf(curated);
     return `
       <div class="rp">
         <header class="rp-head">
           <div class="rp-date"><b>${TODAY.day}</b><span>${TODAY.month}<br />${TODAY.week}</span></div>
           <div class="rp-title">
             <h1>今日推荐</h1>
-            <p>${regionsLine()} · ${curated.length} 个岗位${main ? `，${main} 个精选` : ""}</p>
+            ${where ? `<p>${icon("pin", 14)}${esc(where)}</p>` : ""}
           </div>
         </header>
         <div class="rp-stats">
           <div><b>${curated.length}</b><span>推荐岗位</span></div>
           <div><b>${main}</b><span>精选</span></div>
+          <div><b>${visibleJobs().filter(isNewToday).length}</b><span>今日新增</span></div>
           <div><b>${TRACKED_COMPANIES}</b><span>跟踪公司</span></div>
-          <div><b>${X_POSTS_SCANNED}</b><span>X 直招帖</span></div>
         </div>
         ${pending || SYNC.repaired.length ? `
         <div class="rp-notes">
@@ -976,11 +977,15 @@
       </div>`).join("");
   }
 
-  function regionsLine() {
-    const list = myRegions();
-    if (!list.length) return "不限地区";
-    return list.length > 4 ? `${list.slice(0, 4).join(" / ")} 等 ${list.length} 个地区` : list.join(" / ");
+  // Where the day's jobs are, the places with most of them first.
+  function placesOf(jobs) {
+    const n = new Map();
+    jobs.filter(j => !j.nowhere).forEach(j => n.set(j.city, (n.get(j.city) || 0) + 1));
+    const list = [...n].sort((x, y) => y[1] - x[1]).map(([city]) => city);
+    return list.length > 3 ? `${list.slice(0, 3).join("、")}等 ${list.length} 地` : list.join("、");
   }
+  // On the board since today, by the reader's own clock.
+  function isNewToday(j) { return new Date(j.foundAt || NOW - j.postedHours * 3600e3).toDateString() === NOW.toDateString(); }
 
   // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
   function renderCompanySuggestions() {
