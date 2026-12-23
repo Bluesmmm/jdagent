@@ -325,7 +325,7 @@ def describe_settings(s: dict) -> str:
         f"- 方向：{dirs}", f"- 公司类型：{types}", f"- 地区：{cities}" + (f"（排除：{off}）" if off else ""),
         f"- 0–20 人团队：{SMALL.get(s['smallTeams'], s['smallTeams'])}",
         f"- 薪资下限：{salary_text(s)}（单位 {s.get('salaryUnit') or 'CNY-year'}）",
-        f"- 工作强度（WLB）：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在地：{home}；{home}以外的岗位须提供工作签证：{'是' if s.get('needVisa') else '否'}",
+        f"- 自由度：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在地：{home}；{home}以外的岗位须提供工签：{'是' if s.get('needVisa') else '否'}",
         f"- 屏蔽：{'、'.join(s.get('blocked') or []) or '无'}", f"- 降低优先级：{'、'.join(s.get('penalty') or []) or '无'}",
         f"- 匹配评分低于 {s.get('minScore', 80)} 分的岗位不显示；每日推荐 {s.get('dailyCount', 8)} 个岗位",
     ])
@@ -367,10 +367,10 @@ effect 可以有：
 - "directionsRemove": ["不再要的方向"]
 - "companyTypes": {{"类型": 0-3}}，可以是新类型；"companyTypesRemove": ["类型"]
 - "cities": {{"地区": true 或 false}}，地区写城市或国家/地区的中文名（如 上海、东京、日本），true 纳入，false 排除；"citiesRemove": ["地区"]
-- "homeCountry": 所在地，即他目前所在的国家或地区（其他地区的岗位需要工作签证）
+- "homeCountry": 所在地，即他目前所在的国家或地区（其他地区的岗位需要工签）
 - "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、次要、不考虑）
 - "salaryFloor": 薪资下限的数字，0 表示不限；"salaryUnit": 单位，只能是 {"、".join(SALARY_UNITS)}（比如 万元/年 写 CNY-year 和 40，月薪 6000 新币写 SGD-month 和 6000）
-- "wlbMin": "any" | "mid" | "good"（平台还没有各公司的 WLB 数据，暂无数据的岗位都会保留，所以目前修改它不影响看板上的岗位）
+- "wlbMin": "any" | "mid" | "good"（自由度：工作时间弹性、远程办公、加班强度；暂无数据的岗位都会保留）
 - "needVisa": true 或 false
 - "companiesAdd" / "companiesRemove": 关注的公司（系统将同步其招聘页面的岗位）
 - "minScore": 50–95 的整数，低于该评分的岗位不显示
@@ -551,9 +551,9 @@ def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[
     if "smallTeams" in effect:
         rows.append(["0–20 人团队", SMALL.get(s["smallTeams"], ""), SMALL[effect["smallTeams"]]])
     if "wlbMin" in effect:
-        rows.append(["工作强度", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
+        rows.append(["自由度", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
     if "needVisa" in effect:
-        rows.append(["工作签证", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
+        rows.append(["工签", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
     if "salaryFloor" in effect or "salaryUnit" in effect:
         after = {**s, **{k: effect[k] for k in ("salaryFloor", "salaryUnit") if k in effect}}
         rows.append(["薪资下限", salary_text(s), salary_text(after)])

@@ -79,7 +79,7 @@ def _job(row: sqlite3.Row, scores: dict, curated: set[int]) -> dict:
         "postedHours": posted_hours,
         "dailyCurated": row["id"] in curated,
         "verdict": row["verdict"] or "观望",
-        "wlbTag": "WLB 待核查",
+        "wlbTag": "自由度 待核查",
         "wlbLevel": None,  # good | mid | warn once there is WLB data; not looked up yet never hides a job
         "salaryHint": row["salary_raw"] or "暂无公开薪资数据",
         "payCny": list(pay) if (pay := pay_cny_year(row["salary_raw"])) else None,  # 万元人民币 a year, roughly

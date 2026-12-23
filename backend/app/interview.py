@@ -36,10 +36,10 @@ STEPS = [
      "ask": "您希望从事哪些方向的工作？",
      "fields": '{"directions": {"方向": 0-3}}。方向用简短的岗位类别（选项里的或他自己说的）；3 优先（明确想做的），'
                "2 可接受（相关的），1 次要，0 不考虑（明确说不要的）"},
-    {"key": "regions", "title": "工作地区", "upload": False, "multi": True, "always": ["需要雇主提供签证"],
+    {"key": "regions", "title": "工作地区", "upload": False, "multi": True, "always": ["需要雇主提供工签"],
      "fallback": ["北京", "上海", "深圳", "香港", "新加坡"],
      "suggest": "5–8 个地区：结合他现在在哪、他这个行业通常在哪里招人；只写城市或国家/地区的中文名（如 上海、新加坡、东京、日本）",
-     "ask": "您期望在哪些地区工作？如需雇主提供工作签证，请一并选择。",
+     "ask": "您期望在哪些地区工作？如需雇主提供工签，请一并选择。",
      "fields": '{"cities": {"地区": true}, "home": "他现在所在的国家或地区（如 中国、香港、新加坡）", "needVisa": true/false}。'
                "地区写城市或国家/地区的中文名；用户说「哪里都行」就把 cities 留空"},
     {"key": "companies", "title": "目标公司", "upload": False, "multi": True, "always": ["接受小型团队", "不考虑小型团队"],
@@ -51,7 +51,7 @@ STEPS = [
      "fallback": ["不考虑外包与猎头岗位"],
      "suggest": "3–4 个选项：两三个薪资下限，用他要去的地方通常的说法和币种（比如「年薪不低于 40 万」「月薪不低于 6000 新币」），"
                 "再加一个他这个行业常见的底线（比如「不接受 996」「不接受夜班」）",
-     "ask": "您有哪些不可妥协的条件？例如薪资下限、工作强度，或不考虑的公司与岗位类型。",
+     "ask": "您有哪些不可妥协的条件？例如薪资下限、自由度，或不考虑的公司与岗位类型。",
      "fields": '{"salaryFloor": 数字（0 表示不限）, "salaryUnit": "' + UNITS + '", "wlbMin": "any|mid|good", '
                '"blocked": ["屏蔽的关键词或公司"], "penalty": ["降低优先级的关键词"]}。salaryUnit 选他说的币种和年薪/月薪'},
     {"key": "concerns", "title": "关注重点", "upload": False, "multi": True, "always": [],
@@ -245,7 +245,7 @@ def draft_card(draft: dict) -> dict:
         "directions": {k: v for k, v in by_weight(s["directions"]).items() if v},
         "companyTypes": {k: v for k, v in by_weight(s["companyTypes"]).items() if v},
         "cities": [c for c, on in s["cities"].items() if on], "needVisa": s["needVisa"],
-        "visaText": f"{s['homeCountry']}以外的岗位须由雇主提供工作签证" if s["needVisa"] else "",
+        "visaText": f"{s['homeCountry']}以外的岗位须由雇主提供工签" if s["needVisa"] else "",
         "smallTeams": SMALL[s["smallTeams"]], "salaryFloor": s["salaryFloor"], "salaryText": salary_text(s),
         "wlbMin": WLB[s["wlbMin"]], "blocked": s["blocked"], "penalty": s["penalty"], "status": None,
     }}
