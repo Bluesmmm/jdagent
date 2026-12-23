@@ -407,12 +407,30 @@ def visible_under(conn: sqlite3.Connection, settings: dict, user_id: int = OWNER
 
 
 # ---------- score ----------
-# What waits for a score: jobs that are new or changed since their last one (or marked), and jobs on the board whose
-# score is of an older RUBRIC_VERSION. Jobs folded away keep theirs until they come onto the board.
-TO_SCORE = """(u.scored_hash IS NULL OR u.scored_hash != j.content_hash
-               OR (u.filter_reason IS NULL AND EXISTS (
-                   SELECT 1 FROM scores old JOIN resumes rs ON rs.id = old.resume_id
-                   WHERE old.job_id = j.id AND rs.user_id = u.user_id AND old.rubric_version != ?)))"""
+NEAR_MISS = 10  # points under the floor
+
+
+def to_score(conn: sqlite3.Connection, settings: dict, user_id: int, ignore_filters: bool = False,
+             job_ids: list[int] | None = None) -> list[sqlite3.Row]:
+    """The jobs waiting for a score, newest first: new or changed since their last one (or marked); and once the prompt
+    has changed (RUBRIC_VERSION), the ones on the board and the near misses. A new score moves a job either way:
+    scoring only the board's again would only ever take jobs off it (4 of 10 on 2026-12-23). The rest keep theirs."""
+    sql = """SELECT j.*, c.name AS company_name, c.company_type, c.company_size
+             FROM jobs j JOIN companies c ON c.id = j.company_id
+             JOIN user_jobs u ON u.job_id = j.id AND u.user_id = ?
+             WHERE j.status = 'open' AND (u.scored_hash IS NULL OR u.scored_hash != j.content_hash OR EXISTS (
+                 SELECT 1 FROM scores old JOIN resumes rs ON rs.id = old.resume_id
+                 WHERE old.job_id = j.id AND rs.user_id = u.user_id AND old.rubric_version != ?
+                   AND (u.filter_reason IS NULL OR old.total >= ?)))"""
+    params: list = [user_id, RUBRIC_VERSION, (settings.get("minScore") or 0) - NEAR_MISS]
+    if job_ids:
+        sql += f" AND j.id IN ({','.join('?' * len(job_ids))})"
+        params += job_ids
+    rows = conn.execute(sql + " ORDER BY j.first_seen_at DESC, j.id DESC", params).fetchall()
+    if ignore_filters:
+        return rows
+    lists = your_lists(conn, user_id)
+    return [r for r in rows if not (_excluded(r, user_id, lists) or pre_filter(dict(r), _company_of(r), settings))]
 
 
 def load_resumes(conn: sqlite3.Connection, user_id: int = OWNER_ID) -> list[dict]:
@@ -447,7 +465,7 @@ def save_score(conn: sqlite3.Connection, job_id: int, out: dict, model: str, use
 def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, model: str, limit: int | None = None,
                   ignore_filters: bool = False, job_ids: list[int] | None = None, workers: int = 1,
                   user_id: int = OWNER_ID, progress=None) -> dict:
-    """Score, for one account, the open jobs that wait for it (TO_SCORE). Jobs their preferences fold away before
+    """Score, for one account, the open jobs that wait for it (to_score). Jobs their preferences fold away before
     scoring (place, pay, blocked words …) are skipped unless asked; a job folded away only for its last score is
     scored again. `progress(done, total)` is called as scores come in."""
     from .userprefs import get_profile
@@ -458,21 +476,10 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
         raise RuntimeError("还没有简历：先运行 init，或导入简历")
     profile = get_profile(conn, user_id)
     refresh_filters(conn, settings, user_id)
-    sql = f"""SELECT j.*, c.name AS company_name, c.company_type, c.company_size
-              FROM jobs j JOIN companies c ON c.id = j.company_id
-              JOIN user_jobs u ON u.job_id = j.id AND u.user_id = ?
-              WHERE j.status = 'open' AND {TO_SCORE}"""
-    params: list = [user_id, RUBRIC_VERSION]
-    if job_ids:
-        sql += f" AND j.id IN ({','.join('?' * len(job_ids))})"
-        params += job_ids
-    sql += " ORDER BY j.first_seen_at DESC, j.id DESC"
-    rows = conn.execute(sql, params).fetchall()
-    lists = your_lists(conn, user_id)
-    if not ignore_filters:
-        rows = [r for r in rows if not (_excluded(r, user_id, lists) or pre_filter(dict(r), _company_of(r), settings))]
+    rows = to_score(conn, settings, user_id, ignore_filters, job_ids)
     if limit:
         rows = rows[:limit]
+    lists = your_lists(conn, user_id)
     run_id = start_run(conn, "score")
     scored, failed = 0, []
 
@@ -524,13 +531,7 @@ def mark_for_rescoring(conn: sqlite3.Connection, user_id: int) -> None:
 
 def pending_count(conn: sqlite3.Connection, settings: dict, user_id: int) -> int:
     """How many of this account's jobs are waiting to be scored."""
-    rows = conn.execute(
-        f"""SELECT j.*, c.name AS company_name, c.company_type, c.company_size
-            FROM jobs j JOIN companies c ON c.id = j.company_id
-            JOIN user_jobs u ON u.job_id = j.id AND u.user_id = ?
-            WHERE j.status = 'open' AND {TO_SCORE}""", (user_id, RUBRIC_VERSION)).fetchall()
-    lists = your_lists(conn, user_id)
-    return sum(1 for r in rows if not (_excluded(r, user_id, lists) or pre_filter(dict(r), _company_of(r), settings)))
+    return len(to_score(conn, settings, user_id))
 
 
 def scoring_users(conn: sqlite3.Connection) -> list[int]:
