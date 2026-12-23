@@ -18,17 +18,17 @@ from .normalize import ago
 
 DAYS = 14
 PURPOSES = {  # llm_calls.purpose → what it was for
-    "score": "打分", "score-retry": "打分",
-    "extract": "读岗位", "extract-retry": "读岗位", "extract-probe": "读岗位", "agent-pick": "读岗位",
+    "score": "匹配评分", "score-retry": "匹配评分",
+    "extract": "岗位解析", "extract-retry": "岗位解析", "extract-probe": "岗位解析", "agent-pick": "岗位解析",
     "x-classify": "X 招聘帖",
-    "discover-search": "找新公司", "discover-model": "找新公司", "web_search": "找新公司", "company-taste": "找新公司",
-    "discover-titles": "找新公司", "careers-url": "找新公司",
-    "ocr": "读简历", "redact": "读简历",
+    "discover-search": "公司推荐", "discover-model": "公司推荐", "web_search": "公司推荐", "company-taste": "公司推荐",
+    "discover-titles": "公司推荐", "careers-url": "公司推荐",
+    "ocr": "简历解析", "redact": "简历解析",
 }
 EVENT_LABELS = {
-    "signup": "创建了账号", "login": "登录", "approve": "通过了账号", "remove": "移除了账号", "role": "改了账号身份",
-    "upload": "传了文件", "feishu": "推送到飞书", "feedback": "提了意见", "feedback-reply": "回复了意见",
-    "agent-run": "让助手看了一次", "x-run": "让 X 搜了一次", "bind": "绑定了登录方式", "nickname": "改了昵称",
+    "signup": "创建账号", "login": "登录", "approve": "审核通过账号", "remove": "移除账号", "role": "变更账号身份",
+    "upload": "上传文件", "feishu": "推送至飞书", "feedback": "提交意见", "feedback-reply": "回复意见",
+    "agent-run": "手动检索招聘网站", "x-run": "手动检索 X", "bind": "绑定登录方式", "nickname": "修改昵称",
 }
 
 
@@ -50,22 +50,22 @@ def _run_line(kind: str, summary: dict, names: dict[int, str]) -> tuple[str, str
         read = [v for v in summary.values() if isinstance(v, dict) and "fetched" in v]
         failed = sum(1 for v in summary.values() if isinstance(v, dict) and "error" in v)
         new = sum(v.get("new", 0) for v in read)
-        return "公司官网", f"读了 {len(read)} 家，新岗位 {new} 个" + (f"，{failed} 家没读到" if failed else "")
+        return "公司官网", f"更新 {len(read)} 家，新增岗位 {new} 个" + (f"，{failed} 家失败" if failed else "")
     if kind == "x":
         if summary.get("error"):
-            return "X 直招", "没搜成"
-        return "X 直招", f"读了 {summary.get('fetched', 0)} 条帖子，{summary.get('jobs', 0)} 条是招聘"
+            return "X 直招", "检索失败"
+        return "X 直招", f"检索 {summary.get('fetched', 0)} 条，其中 {summary.get('jobs', 0)} 条为招聘信息"
     if kind.startswith("agent:"):
         site, _, uid = kind[6:].partition("@")
         who = names.get(int(uid), "已移除的账号") if uid.isdigit() else ""
         label = f"{SITES.get(site, {}).get('name', site)}" + (f" · {who}" if who else "")
         status = summary.get("status")
-        said = {"ok": f"看了 {summary.get('opened', 0)} 个，{summary.get('kept', 0)} 个上看板", "nothing": summary.get("note") or "没有要看的",
-                "login": "要重新登录", "verify": "遇到验证，停下了", "stopped": "中途停下", "error": "出了点问题"}.get(status, "")
+        said = {"ok": f"浏览 {summary.get('opened', 0)} 个，收录 {summary.get('kept', 0)} 个", "nothing": summary.get("note") or "暂无检索内容",
+                "login": "需重新登录", "verify": "需完成安全验证", "stopped": "已中止", "error": "检索异常"}.get(status, "")
         return label, said
     if kind == "score":
         who = names.get(summary.get("user_id"), "")
-        return "打分" + (f" · {who}" if who else ""), f"打了 {summary.get('scored', 0)} 个" + (
+        return "匹配评分" + (f" · {who}" if who else ""), f"评分 {summary.get('scored', 0)} 个" + (
             f"，{len(summary.get('failed') or [])} 个失败" if summary.get("failed") else "")
     return kind, ""
 

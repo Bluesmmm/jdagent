@@ -74,7 +74,7 @@ LINKEDIN_PER_LOOK = 3  # regions searched per look, in rotation
 LOOKS = ((9, 30), (15, 30))  # Singapore time: the agent (and X) look twice a day; deploy/jobboard.cron agrees
 WEB_EVERY_HOURS = 3  # company careers sites are read this often
 _TIMES = "、".join(f"{h}:{m:02d}" for h, m in LOOKS)
-SCHEDULE = {"web": f"每 {WEB_EVERY_HOURS} 小时", "x": f"每天 {_TIMES}", "login": f"每天 {_TIMES}"}  # for the 数据源 page
+SCHEDULE = {"web": f"每 {WEB_EVERY_HOURS} 小时", "x": f"每日 {_TIMES}", "login": f"每日 {_TIMES}"}  # for the 数据源 page
 
 
 # Runs inside a page, called with the site's patterns. Reads, never clicks or types.

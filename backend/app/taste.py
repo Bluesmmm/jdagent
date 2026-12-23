@@ -27,9 +27,9 @@ PROMPT = """下面是一位求职者自己挑的公司名单，共 {n} 家。先
 {about}名单：{names}
 
 只输出 JSON：
-{{"traits": ["共同点，每条 6–16 个字"], "groups": [{{"name": "这一类公司的叫法，4–10 个字", "members": ["名单里属于这一类的公司，最典型的在前，最多 6 家"], "alike": "再找这一类的新公司时看什么，30 字以内"}}]}}
+{{"traits": ["共同点，每条 6–16 个字"], "groups": [{{"name": "这一类公司的正式名称，4–10 个字", "members": ["名单里属于这一类的公司，最典型的在前，最多 6 家"], "alike": "再找这一类的新公司时看什么，30 字以内"}}]}}
 要求：
-- traits 3–5 条，写名单里大多数公司共有的特点，最突出的在前。只写公司的特点，不写求职者自己的要求。要具体，能用来判断一家新公司像不像，比如「有自己的模型或研究团队」「在新加坡或东京有工程团队」「小团队做开发者工具」；不要写「都是科技公司」这种放之四海皆准的话。
+- traits 3–5 条，写名单里大多数公司共有的特点，最突出的在前。只写公司的特点，不写求职者自己的要求。要具体，能用来判断一家新公司像不像，比如「有自己的模型或研究团队」「在新加坡或东京有工程团队」「小型团队，专注开发者工具」；不要写「都是科技公司」这种放之四海皆准的话。用正式的书面语。
 - groups 3–6 类，公司多的在前。每家公司最多归一类，members 只能用名单里的原名。"""
 
 
@@ -181,7 +181,7 @@ def start(settings, user_id: int) -> bool:
     False when that is already going on."""
     if user_id in _looking:
         return False
-    _looking[user_id] = "正在看你的名单"
+    _looking[user_id] = "正在分析公司名单"
     _notes.pop(user_id, None)
 
     def work() -> None:
@@ -203,11 +203,11 @@ def start(settings, user_id: int) -> bool:
                 finally:
                     conn.close()
             if out.get("skipped"):
-                _notes[user_id] = "先在设置里选好方向和地区，才知道往哪找"
+                _notes[user_id] = "请先在设置中选择求职方向与地区"
             elif not out["saved"]:
-                _notes[user_id] = "这次没找到合适的，过会儿再试"
+                _notes[user_id] = "暂未找到匹配的公司，请稍后重试"
         except Exception:  # noqa: BLE001 - say so on the page; never take the site down
-            _notes[user_id] = "没找成，稍后再试"
+            _notes[user_id] = "获取失败，请稍后重试"
         finally:
             _looking.pop(user_id, None)
 

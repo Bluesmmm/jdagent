@@ -11,11 +11,11 @@
   const UNITS = window.DEMO_UNITS || [{ key: "CNY-year", label: "万元/年", cnyYear: 10000, max: 150, step: 10 }];
   const OWN_MAX = { directions: 12, companyTypes: 10, cities: 16, following: 30, bloggers: 30 };
   const DIMS = [
-    ["direction", "方向", "岗位方向和你的目标方向是否一致"],
-    ["skills", "技能", "JD 要求和你简历里的证据重合多少"],
-    ["seniority", "职级", "按你的资历拿到这个级别的把握"],
-    ["companyWlb", "公司/WLB", "公司质量、团队规模和公开口碑"],
-    ["constraints", "硬性条件", "地区、签证、语言等硬性要求是否满足"]
+    ["direction", "方向", "岗位方向与您的目标方向的一致程度"],
+    ["skills", "技能", "职位要求与您简历内容的契合程度"],
+    ["seniority", "职级", "您的资历与该职级的匹配程度"],
+    ["companyWlb", "公司/WLB", "公司实力、团队规模与公开评价"],
+    ["constraints", "硬性条件", "地区、签证、语言等硬性要求的满足情况"]
   ];
   const WEAK_DIM = 70;
   const DEFAULT_LIMIT = 6;
@@ -275,9 +275,9 @@
   }
 
   /* ---------- Preferences ---------- */
-  const WEIGHTS = ["不看", "少推", "可以", "优先"];
-  const SMALL_TEAM_OPTS = [["keep", "正常"], ["downrank", "降权"], ["hide", "不看"]];
-  const WLB_OPTS = [["any", "不限"], ["mid", "一般及以上"], ["good", "只看好的"]];
+  const WEIGHTS = ["不考虑", "次要", "可接受", "优先"];
+  const SMALL_TEAM_OPTS = [["keep", "正常"], ["downrank", "次要"], ["hide", "不考虑"]];
+  const WLB_OPTS = [["any", "不限"], ["mid", "中等及以上"], ["good", "仅限良好"]];
   const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn" };
 
   function cloneSettings(s) { return JSON.parse(JSON.stringify(s)); }
@@ -326,7 +326,7 @@
     return v ? `${v.toLocaleString("en-US")} ${unitOf(s).label}起` : "不限";
   }
 
-  // Hard rules ("不看" and the floors) fold a job away right now; the other weights only re-rank at the next sync.
+  // Hard rules (不考虑 and the floors) fold a job away right now; the other weights only re-rank at the next sync.
   function prefVisibleWith(j, s) {
     if (j.sourceType === "手动添加") return true;
     const regions = s.cities || {};
@@ -371,7 +371,7 @@
       const A = a[key] || {}, B = b[key] || {};
       Object.keys(B).forEach(k => {
         if (!(k in A)) out.push(`${label} +「${k}」`);
-        else if (A[k] !== B[k]) out.push(key === "cities" ? (B[k] ? `看${k}` : `不看${k}`) : `${k}：${WEIGHTS[B[k]]}`);
+        else if (A[k] !== B[k]) out.push(key === "cities" ? (B[k] ? `纳入${k}` : `排除${k}`) : `${k}：${WEIGHTS[B[k]]}`);
       });
       Object.keys(A).forEach(k => { if (!(k in B)) out.push(`${label} −「${k}」`); });
     });
@@ -385,10 +385,10 @@
     if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `薪资下限 ${salaryLabel(b)}` : "薪资不限");
     if (a.wlbMin !== b.wlbMin) out.push(`WLB：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
     if ((a.homeCountry || "中国") !== (b.homeCountry || "中国")) out.push(`所在地：${b.homeCountry}`);
-    if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "要能办签证" : "不要求签证");
+    if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "需提供工作签证" : "不限工作签证");
     Object.keys(b.sources).forEach(k => { if (a.sources[k] !== b.sources[k]) out.push(b.sources[k] ? `启用${k}` : `停用${k}`); });
     if (a.agencyFilter !== b.agencyFilter) out.push(b.agencyFilter ? "过滤猎头" : "不过滤猎头");
-    [["blocked", "屏蔽"], ["penalty", "降权"], ["notes", "记住的话"]].forEach(([field, label]) => {
+    [["blocked", "屏蔽"], ["penalty", "降低优先级"], ["notes", "备注"]].forEach(([field, label]) => {
       b[field].filter(x => !a[field].includes(x)).forEach(x => out.push(`${label} +「${x}」`));
       a[field].filter(x => !b[field].includes(x)).forEach(x => out.push(`${label} −「${x}」`));
     });
@@ -453,7 +453,7 @@
     return `
       <main class="page ${anim ? "anim-page" : ""}">
         <header class="hello reveal" style="--i:0">
-          <h1 class="hello-title">今天有 <em>${main.length}</em> 个岗位值得投</h1>
+          <h1 class="hello-title">今日有 <em>${main.length}</em> 个高匹配岗位</h1>
         </header>
         <section class="hero-row">
           ${spot ? renderSpotlight(spot, anim) : ""}
@@ -467,7 +467,7 @@
           </div>` : ""}
         ${folded ? `
           <div class="pref-note">
-            <button data-action="open-prefs">${icon("sliders", 14)}<span>另有 ${folded} 个岗位不符合你的偏好，已收起</span><b>调整</b></button>
+            <button data-action="open-prefs">${icon("sliders", 14)}<span>另有 ${folded} 个岗位与您的偏好不符，已折叠</span><b>调整</b></button>
           </div>` : ""}
       </main>`;
   }
@@ -488,7 +488,7 @@
         ${PLANE}
         <div class="ring ${anim ? "anim" : ""}" style="--p:${s}"><div class="ring-num"><b ${countNum(s, anim, 300)}>${s}</b><small>匹配度</small></div></div>
         <div class="spot-body">
-          <span class="spot-tag">今日最佳</span>
+          <span class="spot-tag">今日首选</span>
           <h2 class="spot-title clamp-3">${esc(j.title)}</h2>
           <div class="spot-meta">${esc(shortName(j))} · ${esc(j.city)} · ${esc(shortSalary(j))}</div>
           <div class="spot-actions">
@@ -510,10 +510,10 @@
       <aside class="summary reveal" style="--i:2" aria-label="今日概况">
         <div class="summary-head"><span>今日概况</span><span class="summary-sync"><i class="live-dot"></i>${esc(SYNC.syncedAgo)}同步</span></div>
         <div class="summary-list">
-          <button class="sum-row" data-action="open-report" title="打开今天的日报"><span>今日推荐</span>${num(curated, 0)}</button>
-          <button class="sum-row ${state.fSource === "x" ? "is-on" : ""}" data-action="toggle-direct" aria-pressed="${state.fSource === "x"}" title="只看 X 直招"><span>X 直招</span>${num(direct, 1)}</button>
-          <button class="sum-row ${state.fCond === "new" ? "is-on" : ""}" data-action="toggle-new" aria-pressed="${state.fCond === "new"}" title="只看新发现的公司"><span>新发现公司</span>${num(fresh, 2)}</button>
-          <button class="sum-row ${pending ? "is-attn" : ""}" data-action="${API ? "open-sources" : "open-prefs"}" title="${API ? "推荐给你的公司和博主" : "打开设置，看待确认的建议"}"><span>待确认建议</span>${num(pending, 3)}</button>
+          <button class="sum-row" data-action="open-report" title="查看求职日报"><span>今日推荐</span>${num(curated, 0)}</button>
+          <button class="sum-row ${state.fSource === "x" ? "is-on" : ""}" data-action="toggle-direct" aria-pressed="${state.fSource === "x"}" title="仅显示 X 直招"><span>X 直招</span>${num(direct, 1)}</button>
+          <button class="sum-row ${state.fCond === "new" ? "is-on" : ""}" data-action="toggle-new" aria-pressed="${state.fCond === "new"}" title="仅显示新发现公司"><span>新发现公司</span>${num(fresh, 2)}</button>
+          <button class="sum-row ${pending ? "is-attn" : ""}" data-action="${API ? "open-sources" : "open-prefs"}" title="${API ? "为您推荐的公司与博主" : "前往设置查看待确认建议"}"><span>待确认建议</span>${num(pending, 3)}</button>
         </div>
       </aside>`;
   }
@@ -528,7 +528,7 @@
     const n = filterCount();
     return `
       <div class="toolbar reveal" style="--i:3">
-        <div class="seg" data-indicator="seg-board" role="group" aria-label="看哪些岗位">
+        <div class="seg" data-indicator="seg-board" role="group" aria-label="岗位范围">
           <span class="indicator" aria-hidden="true"></span>
           ${segs.map(([k, label, count]) => `<button class="${state.seg === k ? "is-on" : ""}" data-action="set-seg" data-val="${k}" aria-pressed="${state.seg === k}">${label}<span>${count}</span></button>`).join("")}
         </div>
@@ -611,13 +611,13 @@
         <div class="card-actions" data-action="noop">
           <button class="icon-btn ${isBook ? "is-on" : ""}" data-action="toggle-book" data-id="${j.id}" title="${isBook ? "取消收藏" : "收藏"}" aria-label="${isBook ? "取消收藏" : "收藏"}">${icon("star", 16, `${isBook ? "is-filled" : ""} ${pop}`)}</button>
           <button class="icon-btn" data-action="toggle-hide" data-id="${j.id}" title="${isHid ? "恢复显示" : "不感兴趣"}" aria-label="${isHid ? "恢复显示" : "不感兴趣"}">${icon(isHid ? "rotate" : "eyeOff", 16)}</button>
-          <button class="icon-btn ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${j.id}" title="${isPushed ? "已推送到飞书" : "推送到飞书"}" aria-label="${isPushed ? "已推送到飞书" : "推送到飞书"}">${icon(isPushed ? "check" : "send", 16)}</button>
+          <button class="icon-btn ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${j.id}" title="${isPushed ? "已推送至飞书" : "推送至飞书"}" aria-label="${isPushed ? "已推送至飞书" : "推送至飞书"}">${icon(isPushed ? "check" : "send", 16)}</button>
         </div>
       </article>`;
   }
 
   function renderEmpty() {
-    const msg = state.seg === "bookmarked" ? "还没有收藏的岗位" : state.seg === "hidden" ? "没有隐藏的岗位" : "没有符合条件的岗位";
+    const msg = state.seg === "bookmarked" ? "暂无收藏岗位" : state.seg === "hidden" ? "暂无隐藏岗位" : "暂无符合条件的岗位";
     return `
       <div class="tile empty">
         <div class="empty-icon">${icon("search", 22)}</div>
@@ -639,7 +639,7 @@
       key = `drawer-${job.id}`;
       body = renderDetail(job, entering);
     } else if (state.sheet === "report") {
-      label = "今日日报";
+      label = "求职日报";
       key = "sheet-report";
       body = renderReportSheet();
     } else if (state.sheet === "prefs") {
@@ -681,13 +681,13 @@
           <div class="d-score d-reveal" style="--i:2">
             <div class="ring ${tier(sc.total)}" style="--p:${sc.total}"><div class="ring-num"><b ${countNum(sc.total, entering, 250)}>${sc.total}</b><small>匹配度</small></div></div>
             <div class="d-score-side">
-              <div class="d-verdict">${verdictChip(job.verdict)}<span>用${esc(resumeShort(resumeById(rid)))}投</span>${job.directKind ? `<span>· X ${esc(job.directKind)}</span>` : ""}</div>
+              <div class="d-verdict">${verdictChip(job.verdict)}<span>建议使用${esc(resumeShort(resumeById(rid)))}</span>${job.directKind ? `<span>· X ${esc(job.directKind)}</span>` : ""}</div>
               <div class="d-actions">
                 <a class="pill pill-dark" href="${esc(job.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
                 <button class="pill pill-light ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${job.id}">${icon(isPushed ? "check" : "send", 15, "", 2.2)}${isPushed ? "已推送" : "推送飞书"}</button>
                 <span class="d-icons">
                   <button class="icon-btn ${isBook ? "is-on" : ""}" data-action="toggle-book" data-id="${job.id}" aria-pressed="${isBook}" title="${isBook ? "取消收藏" : "收藏"}" aria-label="${isBook ? "取消收藏" : "收藏"}">${icon("star", 18, `${isBook ? "is-filled" : ""} ${state.popId === job.id ? "pop" : ""}`)}</button>
-                  <button class="icon-btn ${isLiked ? "is-on" : ""}" data-action="toggle-like" data-id="${job.id}" aria-pressed="${isLiked}" title="很匹配" aria-label="很匹配">${icon("thumbsUp", 18)}</button>
+                  <button class="icon-btn ${isLiked ? "is-on" : ""}" data-action="toggle-like" data-id="${job.id}" aria-pressed="${isLiked}" title="高度匹配" aria-label="高度匹配">${icon("thumbsUp", 18)}</button>
                   <button class="icon-btn" data-action="toggle-hide" data-id="${job.id}" title="${isHid ? "恢复显示" : "不感兴趣"}" aria-label="${isHid ? "恢复显示" : "不感兴趣"}">${icon(isHid ? "rotate" : "eyeOff", 18)}</button>
                 </span>
               </div>
@@ -698,7 +698,7 @@
           <div class="tab-group" data-indicator="drawer-tabs" role="tablist">
             <span class="indicator" aria-hidden="true"></span>
             <button class="${tab === "overview" ? "is-on" : ""}" role="tab" aria-selected="${tab === "overview"}" data-action="detail-tab" data-tab="overview">概览</button>
-            <button class="${tab === "resume" ? "is-on" : ""}" role="tab" aria-selected="${tab === "resume"}" data-action="detail-tab" data-tab="resume">简历改法${rw.items.length ? `<span>${rw.items.length}</span>` : ""}</button>
+            <button class="${tab === "resume" ? "is-on" : ""}" role="tab" aria-selected="${tab === "resume"}" data-action="detail-tab" data-tab="resume">简历优化${rw.items.length ? `<span>${rw.items.length}</span>` : ""}</button>
           </div>
         </div>
         <div class="d-body">${tab === "overview" ? renderOverview(job, sc) : renderRewrites(job, rid, rw)}</div>
@@ -709,18 +709,18 @@
     const note = salaryNote(job);
     const deep = [
       ["moves", "公司动态", job.analysis.companyMoves],
-      ["jd", "JD 潜台词", job.analysis.jdSubtext],
-      ["wlb", "WLB 与口碑", job.analysis.wlbCheck],
+      ["jd", "职位要求解读", job.analysis.jdSubtext],
+      ["wlb", "工作强度与口碑", job.analysis.wlbCheck],
       ["interview", "薪资与面试", (note ? `${note}。` : "") + job.analysis.compInterview]
     ];
     const { handle, role } = authorParts(job);
     return `
       <section class="callout d-reveal" style="--i:4">
-        <span class="callout-label">一句话判断</span>
+        <span class="callout-label">综合评价</span>
         <p>${esc(job.analysis.fitSummary)}</p>
       </section>
       <section class="d-reveal" style="--i:5">
-        <h3 class="sec-title">匹配拆解</h3>
+        <h3 class="sec-title">匹配度分析</h3>
         <div class="dims">
           ${DIMS.map(([key, label, hint], i) => {
             const v = sc.dims[key];
@@ -739,7 +739,7 @@
         <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}</div>
         <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>WLB</span><b>${esc(wlbValue(job))}</b></div>
         <div><span>级别</span><b>${esc(job.level)}</b></div>
-        <div><span>签证</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "没写明"}</b></div>
+        <div><span>签证</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "未注明"}</b></div>
       </section>
       ${job.directQuote ? `
         <section class="quote d-reveal" style="--i:7">
@@ -763,7 +763,7 @@
       <section class="d-reveal" style="--i:9">
         <button class="ask-btn" data-action="ask-about" data-id="${job.id}">
           <span class="chat-avatar sm">${icon("compass", 15)}</span>
-          <span class="ask-text"><b>Ask Me</b><span>为什么是这个分数？还能怎么准备？</span></span>
+          <span class="ask-text"><b>Ask Me</b><span>了解评分依据与准备建议</span></span>
           ${icon("arrowRight", 16, "", 2.2)}
         </button>
       </section>`;
@@ -778,28 +778,28 @@
           const scored = s != null;
           return `
             <button class="resume-opt ${r.id === rid ? "is-on" : ""}" data-action="select-resume" data-id="${job.id}" data-resume="${r.id}" aria-pressed="${r.id === rid}" ${scored ? "" : "disabled"}>
-              <span class="resume-opt-main"><b>${esc(resumeTitle(r))}</b><span>${!scored ? "下次同步后评分" : r.id === top ? "最匹配" : r.lang === "EN" ? "英文" : "中文"}</span></span>
+              <span class="resume-opt-main"><b>${esc(resumeTitle(r))}</b><span>${!scored ? "将于下次更新后评分" : r.id === top ? "最匹配" : r.lang === "EN" ? "英文" : "中文"}</span></span>
               <span class="score">${scored ? s : "—"}</span>
             </button>`;
         }).join("")}
       </section>
-      ${rw.strategy ? `<section class="d-reveal" style="--i:5"><h3 class="sec-title">改写策略</h3><p class="strategy">${esc(rw.strategy)}</p></section>` : ""}
+      ${rw.strategy ? `<section class="d-reveal" style="--i:5"><h3 class="sec-title">优化策略</h3><p class="strategy">${esc(rw.strategy)}</p></section>` : ""}
       <section class="d-reveal" style="--i:6">
-        <h3 class="sec-title">逐条改写 · 只改写简历里已有的事实</h3>
+        <h3 class="sec-title">逐项优化 · 仅基于简历中的真实经历</h3>
         ${rw.items.length ? `
           <div class="rewrites">
             ${rw.items.map(it => `
               <div class="rewrite">
                 <div class="rewrite-anchor">${icon("fileText", 14)}${esc(it.anchor)}</div>
-                <div class="diff del"><span>改前</span><p>${esc(it.before)}</p></div>
-                <div class="diff add"><span>改后</span><p>${esc(it.after)}</p></div>
+                <div class="diff del"><span>原文</span><p>${esc(it.before)}</p></div>
+                <div class="diff add"><span>优化后</span><p>${esc(it.after)}</p></div>
                 <p class="rewrite-why">${esc(it.why)}</p>
               </div>`).join("")}
-          </div>` : `<div class="empty-inline">这份简历不需要为这个岗位大改，或者建议换另一份简历投。</div>`}
+          </div>` : `<div class="empty-inline">该简历无需针对此岗位大幅调整，或建议改用另一份简历投递。</div>`}
       </section>
       ${rw.gaps.length ? `
         <section class="d-reveal" style="--i:7">
-          <h3 class="sec-title">面试前准备</h3>
+          <h3 class="sec-title">面试准备</h3>
           <ul class="checklist">${rw.gaps.map(g => `<li>${esc(g)}</li>`).join("")}</ul>
         </section>` : ""}`;
   }
@@ -822,15 +822,15 @@
         <div class="rp-stats">
           <div><b>${curated.length}</b><span>推荐岗位</span></div>
           <div><b>${main}</b><span>精选</span></div>
-          <div><b>${TRACKED_COMPANIES}</b><span>扫描公司</span></div>
+          <div><b>${TRACKED_COMPANIES}</b><span>跟踪公司</span></div>
           <div><b>${X_POSTS_SCANNED}</b><span>X 直招帖</span></div>
         </div>
         <div class="rp-notes">
-          ${pending ? `<button class="rp-note" data-action="open-prefs">${icon("sliders", 15)}<span>有 ${pending} 条建议等你确认</span>${icon("arrowRight", 14, "", 2.2)}</button>` : ""}
+          ${pending ? `<button class="rp-note" data-action="open-prefs">${icon("sliders", 15)}<span>有 ${pending} 条建议待您确认</span>${icon("arrowRight", 14, "", 2.2)}</button>` : ""}
           ${SYNC.repaired.map(r => `<div class="rp-note ok">${icon("shieldCheck", 15)}<span>${esc(r.source)}：${esc(r.detail)}</span></div>`).join("")}
         </div>
         <section class="rp-sec">
-          <h2 class="rp-h2">速览</h2>
+          <h2 class="rp-h2">概览</h2>
           <div class="rp-rank">
             ${curated.map((j, k) => {
               const s = scoreOf(j).total;
@@ -847,7 +847,7 @@
         </section>
         ${renderCompanySuggestions()}
         <section class="rp-sec">
-          <h2 class="rp-h2">逐个岗位</h2>
+          <h2 class="rp-h2">岗位详情</h2>
           <div class="rp-jobs">${curated.map(renderReportJob).join("")}</div>
         </section>
       </div>`;
@@ -865,17 +865,17 @@
     const list = state.companySuggestions, p = state.companyPick;
     const next = p.looking
       ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
-      : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "找一批"}</button>`;
-    const hint = p.looking ? (list.length ? "" : "一共要两三分钟，可以先去看别的") : p.note || (list.length ? "" : p.listed >= 3 ? "照着你名单里的公司，找更多像它们的" : "关注 3 家以上的公司，就能照着它们的共同点找");
+      : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "获取推荐"}</button>`;
+    const hint = p.looking ? (list.length ? "" : "预计需要两至三分钟，您可先浏览其他内容") : p.note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
     return `
       <section class="rp-sec">
         <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? ` · ${list.length}` : ""}</h2>${next}</div>
         ${(p.traits || []).length ? `
           <div class="pick-taste">
-            <b>你名单里 ${p.listed} 家公司的共同点</b>
+            <b>您名单中 ${p.listed} 家公司的共同特征</b>
             <div class="tags">${p.traits.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>
           </div>` : ""}
-        ${list.length && p.theme ? `<p class="pick-theme">这一批找的是<b>${esc(p.theme)}</b>${p.alike.length ? `，像 ${esc(p.alike.join("、"))}` : ""}</p>` : ""}
+        ${list.length && p.theme ? `<p class="pick-theme">本批推荐：<b>${esc(p.theme)}</b>${p.alike.length ? `，参考 ${esc(p.alike.join("、"))}` : ""}</p>` : ""}
         ${hint ? `<p class="pick-theme">${esc(hint)}</p>` : ""}
         <div class="rp-cos">
           ${list.map(c => `
@@ -884,14 +884,14 @@
                 <b>${esc(c.name)}</b>
                 ${c.regions.map(r => `<span class="chip">${esc(r)}</span>`).join("")}
                 ${c.companyType ? `<span class="rp-co-type">${esc(c.companyType)}</span>` : ""}
-                <span class="rp-co-badge ${c.state === "fits" ? "is-ok" : ""}">${c.state === "fits" ? `${icon("check", 12, "", 2.8)}有 ${c.evidence.length}${c.evidence.length >= 5 ? "+" : ""} 个合适的岗位` : c.state === "none" ? "现在没有合适的岗位" : "岗位要去官网看"}</span>
+                <span class="rp-co-badge ${c.state === "fits" ? "is-ok" : ""}">${c.state === "fits" ? `${icon("check", 12, "", 2.8)}${c.evidence.length}${c.evidence.length >= 5 ? "+" : ""} 个匹配岗位` : c.state === "none" ? "暂无匹配岗位" : "请前往官网查看"}</span>
               </div>
               ${c.why ? `<p class="rp-co-why">${esc(c.why)}</p>` : ""}
               ${c.evidence.length ? `<ul class="rp-co-ev">${c.evidence.slice(0, 3).map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noreferrer">${esc(e.title)}${icon("arrowUpRight", 12, "", 2.4)}</a></li>`).join("")}</ul>` : ""}
               <div class="rp-links">
                 <button class="pill pill-dark pill-sm" data-action="accept-company" data-id="${c.id}">${icon("plus", 14, "", 2.4)}关注</button>
                 <button class="pill pill-ghost pill-sm" data-action="dismiss-company" data-id="${c.id}">不感兴趣</button>
-                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">招聘页${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
+                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">招聘页面${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
               </div>
             </article>`).join("")}
         </div>
@@ -905,7 +905,7 @@
     state.companyPick = out;
   }
   function nextCompanies(fromTheEnd) {
-    state.companyPick = { ...state.companyPick, looking: "正在看你的名单", note: "" };
+    state.companyPick = { ...state.companyPick, looking: "正在分析公司名单", note: "" };
     render();
     if (fromTheEnd) document.querySelector(".pick-head")?.scrollIntoView({ block: "start" }); // where the next batch begins
     api("POST", "/api/company-suggestions/next").then(out => {
@@ -942,13 +942,13 @@
         api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); }).catch(() => {});
       }
       render();
-      toast(decision === "accept" ? `已关注 ${c.name}${c.supported ? "，下一轮就开始读它的岗位" : "，正在找它的招聘页"}` : "不再推荐这家");
+      toast(decision === "accept" ? `已关注 ${c.name}${c.supported ? "，将于下次更新时同步其岗位" : "，正在检索其招聘页面"}` : "已不再推荐该公司");
     };
     if (!API) return done();
     api("POST", `/api/company-suggestions/${c.id}/${decision}`)
       .then(() => (decision === "accept" ? refreshFollowing() : null))
       .then(done)
-      .catch(err => toast(err.message || "没保存上，稍后再试"));
+      .catch(err => toast(err.message || "保存失败，请稍后重试"));
   }
 
   function renderReportJob(j) {
@@ -968,14 +968,14 @@
         <div class="rp-facts">
           <span class="chip">${esc(shortSalary(j))}</span>
           <span class="chip">WLB ${esc(wlbValue(j))}</span>
-          <span class="chip">用${esc(resumeShort(resumeById(rid)))}</span>
+          <span class="chip">建议使用${esc(resumeShort(resumeById(rid)))}</span>
         </div>
         <p class="rp-verdict">${esc(j.analysis.fitSummary)}</p>
         ${rw?.strategy ? `
           <div class="rp-rewrite">
-            <span class="rp-label">简历改写</span>
+            <span class="rp-label">简历优化</span>
             <p>${esc(rw.strategy)}</p>
-            ${it ? `<div class="diff del"><span>改前</span><p>${esc(it.before)}</p></div><div class="diff add"><span>改后</span><p>${esc(it.after)}</p></div>` : ""}
+            ${it ? `<div class="diff del"><span>原文</span><p>${esc(it.before)}</p></div><div class="diff add"><span>优化后</span><p>${esc(it.after)}</p></div>` : ""}
           </div>` : ""}
         <div class="rp-links">
           <a class="pill pill-dark pill-sm" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 14, "", 2.4)}</a>
@@ -991,7 +991,7 @@
         <div class="sheet-top">
           <header class="sheet-head">
             <span class="sheet-icon">${icon("fileText", 19, "", 2.2)}</span>
-            <div class="sheet-id"><b>今日日报</b></div>
+            <div class="sheet-id"><b>求职日报</b></div>
             <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
           </header>
         </div>
@@ -1007,53 +1007,53 @@
     const days = [...Array(7)].map((_, i) => { const d = new Date(NOW); d.setDate(d.getDate() - 6 + i); return `${d.getMonth() + 1}/${d.getDate()}`; });
     const words = ["后训练", "Agent", "强化学习"];
     const idle = { loggedIn: false, risk: null, running: false, phase: null, done: 0, total: 0 };
-    const login = (key, name, home, url, extra) => ({ key, name, kind: "login", enabled: false, maxOpen: 10, places: [], home, login: home, schedule: "每天 9:30、15:30",
+    const login = (key, name, home, url, extra) => ({ key, name, kind: "login", enabled: false, maxOpen: 10, places: [], home, login: home, schedule: "每日 9:30、15:30",
       searches: words.map(w => ({ label: w, url: url(w) })), onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null, state: { ...idle }, ...extra });
     return [
       { key: "web", name: "公司官网", kind: "auto", enabled: true, companies: 51, auto: 36, schedule: "每 3 小时", onBoard: 64, week: [6, 9, 4, 12, 7, 10, 8], days, lastRun: { ago: "2 小时前", failed: 0 } },
       login("boss", "BOSS直聘", "https://www.zhipin.com/web/geek/job", w => `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(w)}&city=101010100`, { pauseSeconds: 45, where: "北京" }),
       login("maimai", "脉脉", "https://maimai.cn/n/platform/homepage/jobs", w => `https://maimai.cn/web/search_center?type=job&query=${encodeURIComponent(w)}`, { pauseSeconds: 30 }),
       login("linkedin", "LinkedIn", "https://www.linkedin.com/jobs/", w => `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(w)}`, { pauseSeconds: 20, places: ["香港", "新加坡", "日本", "韩国", "马来西亚", "澳大利亚", "新西兰"] }),
-      { key: "x", name: "X 直招", kind: "soon", enabled: false, schedule: "每天 9:30、15:30", onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null }
+      { key: "x", name: "X 直招", kind: "soon", enabled: false, schedule: "每日 9:30、15:30", onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null }
     ];
   }
   function sourceSwitch(src) { return src.key === "web" ? "官网" : src.key === "x" ? "X 直招" : src.name; }
   function quoteWords(list) { return list.map(w => `「${w}」`).join(""); }
   function sourceSub(src) {
     const when = src.schedule || "";
-    if (src.key === "x") return src.kind === "soon" ? "团队成员自己发的招聘帖" : `团队成员和招聘专员自己发的招聘帖 · ${when} 各搜一次`;
-    if (src.kind === "auto") return `${src.companies} 家公司，${src.auto} 家${when}自动读一次`;
-    if (!src.enabled) return `用你自己的账号，助手${when} 替你看`;
+    if (src.key === "x") return src.kind === "soon" ? "团队成员发布的招聘信息" : `团队成员与招聘专员发布的招聘信息 · ${when} 自动检索`;
+    if (src.kind === "auto") return `共 ${src.companies} 家公司，其中 ${src.auto} 家${when}自动更新`;
+    if (!src.enabled) return `使用您的个人账号，${when} 自动检索`;
     if (src.key === "linkedin") {
-      if (!src.places.length) return "你的地区里没有中国大陆以外的，没有要搜的";
-      return `${src.places.length > 3 ? `${src.places.length} 个地区轮流搜` : src.places.join("、")} · 3 周内发布 · 每天最多看 ${src.maxOpen} 个`;
+      if (!src.places.length) return "您的目标地区不含中国大陆以外的地区，暂无检索内容";
+      return `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布 · 每日最多浏览 ${src.maxOpen} 个`;
     }
-    if (!src.searches.length) return "你的地区里没有中国大陆的，没有要搜的";
-    return `搜${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每天最多看 ${src.maxOpen} 个`;
+    if (!src.searches.length) return "您的目标地区不含中国大陆，暂无检索内容";
+    return `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每日最多浏览 ${src.maxOpen} 个`;
   }
   // BOSS直聘 searches one of your mainland cities each time, in turn.
   function bossWhere(src) {
     if (src.key !== "boss" || !src.where) return "";
     const cities = src.where.split("、");
-    return cities.length > 3 ? ` · ${cities.length} 个城市轮流` : ` · ${src.where}`;
+    return cities.length > 3 ? ` · ${cities.length} 个城市轮流检索` : ` · ${src.where}`;
   }
   // What the helper searches there, for the 登录 popup's subtitle.
   function sourceScope(src) {
-    if (src.key === "linkedin") return src.places.length ? `${src.places.length > 3 ? `${src.places.length} 个地区轮流搜` : src.places.join("、")} · 3 周内发布` : "";
-    return src.searches.length ? `搜${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}` : "";
+    if (src.key === "linkedin") return src.places.length ? `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布` : "";
+    return src.searches.length ? `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}` : "";
   }
   function lastRunText(src) {
     const r = src.lastRun;
-    if (src.key === "x") return r ? (r.status === "error" ? `上次 ${r.ago} · 没搜成` : `上次 ${r.ago} · 读了 ${r.fetched} 条，${r.jobs} 条是招聘`) : "还没搜过";
-    if (src.kind === "auto") return r ? `上次 ${r.ago}${r.failed ? ` · ${r.failed} 家没读到` : ""}` : "还没读过";
-    if (!r) return "还没看过";
+    if (src.key === "x") return r ? (r.status === "error" ? `上次 ${r.ago} · 检索失败` : `上次 ${r.ago} · 检索 ${r.fetched} 条，其中 ${r.jobs} 条为招聘信息`) : "尚未检索";
+    if (src.kind === "auto") return r ? `上次 ${r.ago}${r.failed ? ` · ${r.failed} 家更新失败` : ""}` : "尚未更新";
+    if (!r) return "尚未检索";
     const said = {
-      ok: r.note === "没有新岗位" ? "没有新岗位" : `看了 ${r.opened || 0} 个，${r.kept || 0} 个上看板`,
-      nothing: r.note || "没有要看的",
-      login: "要重新登录",
-      verify: "遇到验证，停下了",
-      stopped: "中途停下",
-      error: "出了点问题"
+      ok: r.note === "暂无新岗位" ? "暂无新岗位" : `浏览 ${r.opened || 0} 个，收录 ${r.kept || 0} 个`,
+      nothing: r.note || "暂无检索内容",
+      login: "需重新登录",
+      verify: "需完成安全验证",
+      stopped: "已中止",
+      error: "检索异常"
     }[r.status] || "";
     return `上次 ${r.ago}${said ? ` · ${said}` : ""}`;
   }
@@ -1061,16 +1061,16 @@
   function sourceState(src) {
     if (src.kind === "soon") return { chip: ["即将支持", "muted"] };
     if (src.key === "x" && src.enabled) {
-      return src.state && src.state.running ? { chip: ["正在搜", "accent"] } : { chip: ["每天自动", "ok"], actions: [["xrun", "现在搜一次"]] };
+      return src.state && src.state.running ? { chip: ["检索中", "accent"] } : { chip: ["每日自动", "ok"], actions: [["xrun", "立即检索"]] };
     }
     if (src.kind === "auto") return { chip: src.enabled ? ["自动", "ok"] : null };
     if (!src.enabled) return { chip: null };
     const st = src.state || {};
-    if (st.running) return { chip: ["正在看", "accent"], running: true, actions: [["stop", "停下"]] };
-    if (st.risk === "verify") return { chip: ["遇到验证", "bad"], actions: [["check", "去处理"], ["clear", "处理好了"]] };
-    if (st.risk === "login" || st.loggedIn === false) return { chip: ["要登录", "warn"], actions: [["login", "去登录"]] };
-    if (st.loggedIn === null) return { chip: ["没确认登录", "warn"], actions: [["login", "去登录"]] };
-    return { chip: ["已登录", "ok"], actions: [["run", "现在看一次"], ["logout", "退出登录"]] };
+    if (st.running) return { chip: ["检索中", "accent"], running: true, actions: [["stop", "停止"]] };
+    if (st.risk === "verify") return { chip: ["待验证", "bad"], actions: [["check", "前往处理"], ["clear", "已完成处理"]] };
+    if (st.risk === "login" || st.loggedIn === false) return { chip: ["需登录", "warn"], actions: [["login", "前往登录"]] };
+    if (st.loggedIn === null) return { chip: ["登录待确认", "warn"], actions: [["login", "前往登录"]] };
+    return { chip: ["已登录", "ok"], actions: [["run", "立即检索"], ["logout", "退出登录"]] };
   }
   function renderSourceRow(src, k) {
     const st = sourceState(src);
@@ -1093,8 +1093,8 @@
             </div>` : ""}
           ${showStats ? `
             <div class="src-stats">
-              <span class="src-num"><b>${src.onBoard}</b>个在看板</span>
-              <span class="src-spark" role="img" aria-label="近 7 天每天新上看板：${src.week.map((n, i) => `${src.days[i]} ${n} 个`).join("，")}">${src.week.map((n, i) => `<i style="--h:${n ? Math.max(14, Math.round(n / max * 100)) : 0}%" title="${src.days[i]} · ${n} 个"></i>`).join("")}</span>
+              <span class="src-num"><b>${src.onBoard}</b>个岗位</span>
+              <span class="src-spark" role="img" aria-label="近 7 天每日新增岗位：${src.week.map((n, i) => `${src.days[i]} ${n} 个`).join("，")}">${src.week.map((n, i) => `<i style="--h:${n ? Math.max(14, Math.round(n / max * 100)) : 0}%" title="${src.days[i]} · ${n} 个"></i>`).join("")}</span>
               <span class="src-last">${esc(lastRunText(src))}</span>
             </div>` : ""}
           ${on && st.actions ? `<div class="src-actions">${st.actions.map(([act, label]) => `<button class="pill ${act === "run" || act === "login" || act === "check" || act === "xrun" ? "pill-light" : "pill-ghost"} pill-sm" data-action="source-${act}" data-key="${src.key}">${act === "stop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>` : ""}
@@ -1119,15 +1119,15 @@
         </div>
         <div class="sheet-body">
           <div class="rp-stats three">
-            <div><b>${onBoard}</b><span>在看板</span></div>
-            <div><b>${opened}<small>/${list.filter(x => x.kind !== "soon").length}</small></b><span>开着的来源</span></div>
-            <div><b>${week}</b><span>近 7 天新上</span></div>
+            <div><b>${onBoard}</b><span>看板岗位</span></div>
+            <div><b>${opened}<small>/${list.filter(x => x.kind !== "soon").length}</small></b><span>已启用来源</span></div>
+            <div><b>${week}</b><span>近 7 天新增</span></div>
           </div>
           <div class="src-list">${list.map(renderSourceRow).join("")}</div>
           ${renderFollowing()}
           ${API ? renderCompanySuggestions() : ""}
           ${API ? renderBloggers() : ""}
-          ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网和 X 直招由管理员统一读，岗位已经在你的看板上。上面这几个网站用你自己的账号，登录加密保存，只用来替你看岗位。</span></p>`}
+          ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。以上招聘网站使用您的个人账号，登录信息加密保存，仅用于为您检索岗位。</span></p>`}
         </div>
       </div>`;
   }
@@ -1172,13 +1172,13 @@
     if (!list.length) return "";
     return `
       <section class="set-sec follow-sec">
-        <div class="sec-head"><h3 class="sec-title">关注的公司 · ${list.length}</h3><button class="link-btn" data-action="open-prefs">在设置里改</button></div>
+        <div class="sec-head"><h3 class="sec-title">关注的公司 · ${list.length}</h3><button class="link-btn" data-action="open-prefs">前往设置</button></div>
         <div class="set-group">
           ${list.map(f => `
             <div class="follow-row">
               <i class="fdot is-${esc(f.status)}" aria-hidden="true"></i>
               <div class="follow-main"><b>${esc(f.name)}</b><span>${esc(f.statusText)}${f.note ? ` · ${esc(f.note)}` : ""}</span></div>
-              ${f.openJobs ? `<span class="follow-n"><b>${f.openJobs}</b>个在招</span>` : ""}
+              ${f.openJobs ? `<span class="follow-n"><b>${f.openJobs}</b>个在招岗位</span>` : ""}
               ${delButton("del-company", f.name, f.name)}
             </div>`).join("")}
         </div>
@@ -1189,10 +1189,10 @@
   function renderBloggers() {
     const mine = state.bloggers, sugg = state.bloggerSuggestions;
     if (!mine.length && !sugg.length) return "";
-    const followers = n => (n == null ? "" : n >= 10000 ? ` · ${+(n / 10000).toFixed(1)} 万粉丝` : ` · ${n} 粉丝`);
+    const followers = n => (n == null ? "" : n >= 10000 ? ` · ${+(n / 10000).toFixed(1)} 万关注者` : ` · ${n} 关注者`);
     return `
       <section class="set-sec follow-sec">
-        <div class="sec-head"><h3 class="sec-title">X 博主${mine.length ? ` · ${mine.length}` : ""}</h3><button class="link-btn" data-action="open-prefs">在设置里改</button></div>
+        <div class="sec-head"><h3 class="sec-title">X 博主${mine.length ? ` · ${mine.length}` : ""}</h3><button class="link-btn" data-action="open-prefs">前往设置</button></div>
         <div class="set-group">
           ${mine.map(b => `
             <div class="follow-row">
@@ -1204,7 +1204,7 @@
           ${sugg.map(b => `
             <div class="follow-row is-sugg">
               <i class="fdot is-new" aria-hidden="true"></i>
-              <div class="follow-main"><b>${esc(b.name || b.username)} <em>@${esc(b.username)}${followers(b.followers)}</em></b><span>${esc(b.why || b.description)}${b.sampleUrl ? ` · <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">看一条</a>` : ""}</span></div>
+              <div class="follow-main"><b>${esc(b.name || b.username)} <em>@${esc(b.username)}${followers(b.followers)}</em></b><span>${esc(b.why || b.description)}${b.sampleUrl ? ` · <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例</a>` : ""}</span></div>
               <div class="sugg-actions">
                 <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
                 <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>
@@ -1218,8 +1218,8 @@
     if (!b) return;
     api("POST", `/api/blogger-suggestions/${b.id}/${decision}`).then(() => refreshBloggers()).then(() => {
       render();
-      toast(decision === "accept" ? `已关注 @${b.username}，下次看 X 时读它的新帖` : "不再推荐这位");
-    }).catch(err => toast(err.message || "没保存上，稍后再试"));
+      toast(decision === "accept" ? `已关注 @${b.username}，将于下次检索时同步其最新内容` : "已不再推荐该博主");
+    }).catch(err => toast(err.message || "保存失败，请稍后重试"));
   }
 
   // 登录 popup. Asks first; 去登录 shows the site's login page right here, live from the server's browser, and passes
@@ -1233,7 +1233,7 @@
     const enter = state.enter === "login" ? "is-entering" : "";
     const live = state.live && state.live.key === L.key ? state.live : null;
     const check = L.mode === "check";
-    const title = check ? `处理${src.name}的验证` : `登录${src.name}？`;
+    const title = check ? `完成${src.name}安全验证` : `登录${src.name}`;
     let body;
     let foot;
     if (live) {
@@ -1242,18 +1242,18 @@
         <div class="live ${live.frame ? "" : "is-empty"}">
           ${live.frame ? `<img class="live-img" src="${live.frame}" alt="${esc(src.name)}的页面" draggable="false" />` : ""}
           ${waiting ? `<div class="live-wait">${icon("rotate", 18, "spin", 2.2)}正在打开${esc(src.name)}…</div>` : ""}
-          ${live.status === "error" ? `<div class="live-wait">${icon("alert", 18, "", 2.2)}${esc(live.message || "页面断开了")}</div>` : ""}
-          <textarea class="live-keys" id="live-keys" aria-label="在${esc(src.name)}的页面里打字" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+          ${live.status === "error" ? `<div class="live-wait">${icon("alert", 18, "", 2.2)}${esc(live.message || "页面连接已中断")}</div>` : ""}
+          <textarea class="live-keys" id="live-keys" aria-label="在${esc(src.name)}的页面中输入文字" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
         </div>
-        <p class="live-tip">${check ? "在上面的页面里把验证做完，然后点「处理好了」。" : "像平时一样登录：可以用手机 App 扫码，也可以点输入框直接打字。登录好会自动关掉。"}</p>`;
+        <p class="live-tip">${check ? "请在上方页面完成安全验证，然后点击「已完成处理」。" : "请按常规方式登录：可使用手机 App 扫码，或点击输入框输入。登录成功后窗口将自动关闭。"}</p>`;
       foot = check
-        ? `<button class="pill pill-light" data-action="login-close">关闭</button><button class="pill pill-dark" data-action="check-done">处理好了</button>`
-        : `<button class="pill pill-light" data-action="login-close">取消</button>${src.loginByCookie === false ? `<button class="pill pill-dark" data-action="login-done">登录好了</button>` : ""}`;
+        ? `<button class="pill pill-light" data-action="login-close">关闭</button><button class="pill pill-dark" data-action="check-done">已完成处理</button>`
+        : `<button class="pill pill-light" data-action="login-close">取消</button>${src.loginByCookie === false ? `<button class="pill pill-dark" data-action="login-done">已完成登录</button>` : ""}`;
     } else {
-      body = `<p class="login-text">会在这里打开${esc(src.name)}的登录页，你用自己的账号登录，可以用手机 App 扫码。登录加密保存，只用来替你看岗位，别人用不了。之后助手${esc(src.schedule || "每天")} 各替你搜一次，读完带回来打分。</p>`;
+      body = `<p class="login-text">系统将在此窗口打开${esc(src.name)}的登录页面，请使用您的个人账号登录，支持手机 App 扫码。登录信息加密保存，仅供您本人检索岗位使用。登录后系统将于${esc(src.schedule || "每日")} 自动检索并完成匹配评分。</p>`;
       foot = `
-        <button class="pill pill-light" data-action="login-close">先不用</button>
-        <button class="pill pill-dark" data-action="login-go">${icon("arrowUpRight", 15, "", 2.4)}去登录</button>`;
+        <button class="pill pill-light" data-action="login-close">暂不登录</button>
+        <button class="pill pill-dark" data-action="login-go">${icon("arrowUpRight", 15, "", 2.4)}前往登录</button>`;
     }
     return `
       <div class="scrim scrim-dialog ${enter}"></div>
@@ -1265,7 +1265,7 @@
             <button class="icon-btn icon-btn-lg" data-action="login-close" aria-label="关闭">${icon("x", 18)}</button>
           </div>
           ${body}
-          ${check ? "" : `<p class="login-risk">${icon("alert", 14, "", 2.2)}<span>${esc(src.name)}不允许自动访问，账号有被限制的可能。助手只看不点，每页停 ${src.pauseSeconds || 30} 秒，遇到验证就停下等你处理。</span></p>`}
+          ${check ? "" : `<p class="login-risk">${icon("alert", 14, "", 2.2)}<span>${esc(src.name)}不支持自动访问，账号存在被限制的风险。系统仅浏览页面，每页停留 ${src.pauseSeconds || 30} 秒；如遇安全验证将立即停止，等待您处理。</span></p>`}
           <div class="dialog-foot">${foot}</div>
         </div>
       </div>`;
@@ -1290,7 +1290,7 @@
     ws.onclose = () => {
       if (state.live !== live || live.status === "error") return;
       live.status = "error";
-      live.message = "和服务器上的浏览器断开了，关掉再打开试试";
+      live.message = "与服务器的连接已中断，请关闭窗口后重新打开";
       render();
     };
   }
@@ -1373,10 +1373,10 @@
       state.login = null;
     }
     const minutes = Math.max(1, Math.round(((src.searches?.length || 3) + (src.maxOpen || 10)) * ((src.pauseSeconds || 30) + 8) / 60));
-    saveSources({ ...state.settings.sources, [sourceSwitch(src)]: true }, `已开启${src.name}，助手先看一轮，大约 ${minutes} 分钟`)
+    saveSources({ ...state.settings.sources, [sourceSwitch(src)]: true }, `已启用${src.name}，首次检索约需 ${minutes} 分钟`)
       .then(() => api("POST", `/api/agent/${key}/run`))
       .then(() => refreshSources(false))
-      .catch(err => toast(err.message || "没开成，稍后再试"))
+      .catch(err => toast(err.message || "启用失败，请稍后重试"))
       .finally(() => finishing.delete(key));
   }
   function closeLogin() {
@@ -1411,7 +1411,7 @@
     if (!API) return Promise.resolve();
     return api("PUT", "/api/preferences", { settings: { sources: next } })
       .then(() => refreshSources(true))
-      .catch(err => { toast(err.message || "没存到服务器，稍后再试"); throw err; });
+      .catch(err => { toast(err.message || "保存失败，请稍后重试"); throw err; });
   }
   // While the agent is looking and the 数据源 page is open, refresh its progress every few seconds.
   let sourcesPoll = null;
@@ -1432,20 +1432,20 @@
   // What members may not do: what belongs to the whole board (X, Feishu). The sites they log in to (BOSS直聘, 脉脉,
   // LinkedIn), the companies they follow and their 推荐新公司 are their own.
   const MEMBER_BLOCKED = new Set(["open-feishu", "open-feishu-batch", "confirm-feishu", "source-xrun"]);
-  // 设置 → 账号: your 昵称, the ways you sign in (邮箱, GitHub, 密码), 从头定制 and 退出登录. Other accounts are run on
+  // 设置 → 账号: your 昵称, the ways you sign in (邮箱, GitHub, 密码), 重新定制 and 退出登录. Other accounts are run on
   // the 平台 page.
   function renderAccountGroup() {
     if (!API || !USER) return "";
     const edit = state.acctEdit;
     const rows = [setRow("昵称", edit === "nickname" ? `
       <div class="acct-pw">
-        <input class="field" id="acct-nickname" maxlength="20" autocomplete="nickname" placeholder="助手和管理员会这样称呼你" data-draft value="${esc(state.drafts["acct-nickname"] ?? USER.nickname ?? "")}" />
+        <input class="field" id="acct-nickname" maxlength="20" autocomplete="nickname" placeholder="用于助手与管理员对您的称呼" data-draft value="${esc(state.drafts["acct-nickname"] ?? USER.nickname ?? "")}" />
         <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
         <button class="pill pill-dark pill-sm" data-action="acct-nickname-save">保存</button>
       </div>` : `
       <span class="acct-name">${esc(USER.nickname || USER.username)}</span><span class="chip">${USER.admin ? "管理员" : "成员"}</span>
       <span class="acct-acts">
-        <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="nickname">改昵称</button>
+        <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="nickname">修改昵称</button>
         <button class="pill pill-ghost pill-sm" data-action="acct-logout">退出登录</button>
       </span>`)];
     const ways = [];
@@ -1453,34 +1453,34 @@
       const step = state.emailStep;
       ways.push(setRow("邮箱", edit === "email" ? `
         <div class="acct-pw">
-          <input class="field" id="bind-email" type="email" autocomplete="email" placeholder="你的邮箱" data-draft value="${draftValue("bind-email")}" />
-          <button class="pill pill-light pill-sm" data-action="bind-email-code" ${step && step.wait ? "disabled" : ""}>${step && step.wait ? `${step.wait} 秒后重发` : step && step.sent ? "重发验证码" : "获取验证码"}</button>
+          <input class="field" id="bind-email" type="email" autocomplete="email" placeholder="请输入邮箱" data-draft value="${draftValue("bind-email")}" />
+          <button class="pill pill-light pill-sm" data-action="bind-email-code" ${step && step.wait ? "disabled" : ""}>${step && step.wait ? `${step.wait} 秒后重新发送` : step && step.sent ? "重新发送" : "获取验证码"}</button>
           ${step && step.sent ? `
             <input class="field" id="bind-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码" data-draft value="${draftValue("bind-code")}" />
             <button class="pill pill-dark pill-sm" data-action="bind-email-verify">确认</button>` : ""}
           <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
         </div>` : `
-        <span class="acct-name">${USER.email ? esc(USER.email) : `<span class="acct-meta">没绑定，绑定后可以用邮箱验证码登录</span>`}</span>
-        <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "换一个" : "绑定"}</button>` : ""}</span>`));
+        <span class="acct-name">${USER.email ? esc(USER.email) : `<span class="acct-meta">尚未绑定，绑定后可使用邮箱验证码登录</span>`}</span>
+        <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "更换" : "绑定"}</button>` : ""}</span>`));
     }
     if (SIGNIN.github || USER.github) {
       ways.push(setRow("GitHub", `
-        <span class="acct-name">${USER.github ? `${icon("github", 15, "acct-ic")}${esc(USER.github)}` : `<span class="acct-meta">没绑定，绑定后可以用 GitHub 登录</span>`}</span>
+        <span class="acct-name">${USER.github ? `${icon("github", 15, "acct-ic")}${esc(USER.github)}` : `<span class="acct-meta">尚未绑定，绑定后可使用 GitHub 登录</span>`}</span>
         <span class="acct-acts">${SIGNIN.github && !USER.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">绑定</a>` : ""}</span>`));
     }
     ways.push(setRow("密码", edit === "password" ? `
       <div class="acct-pw">
         ${USER.hasPassword ? `<input class="field" id="pw-old" type="password" autocomplete="current-password" placeholder="原密码" data-draft value="${draftValue("pw-old")}" />` : ""}
-        <input class="field" id="pw-new" type="password" autocomplete="new-password" placeholder="新密码，至少 8 位" data-draft value="${draftValue("pw-new")}" />
+        <input class="field" id="pw-new" type="password" autocomplete="new-password" placeholder="新密码（不少于 8 位）" data-draft value="${draftValue("pw-new")}" />
         <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
         <button class="pill pill-dark pill-sm" data-action="acct-password-save">保存</button>
       </div>` : `
-      <span class="acct-meta">${USER.hasPassword ? `可以用账号 ${esc(USER.username)} 和密码登录` : "还没设密码，设了以后也能用账号密码登录"}</span>
+      <span class="acct-meta">${USER.hasPassword ? `可使用账号 ${esc(USER.username)} 及密码登录` : "尚未设置密码，设置后可使用账号密码登录"}</span>
       <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="acct-edit" data-val="password">${USER.hasPassword ? "修改密码" : "设置密码"}</button></span>`));
     rows.push(...ways);
     if (CHAT_APP) {
-      rows.push(setRow("从头定制", `
-        <span class="acct-meta">和助手聊几分钟，重新定一遍偏好</span>
+      rows.push(setRow("重新定制", `
+        <span class="acct-meta">通过数分钟的问答，重新设定求职偏好</span>
         <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="redo-interview">开始</button></span>`));
     }
     return setGroup("账号", rows);
@@ -1491,17 +1491,17 @@
   function renderFeedbackGroup() {
     if (!API || !USER) return "";
     const list = state.myFeedback || [];
-    const status = f => f.reply ? "管理员回复了" : f.status === "done" ? "处理好了" : f.status === "read" ? "管理员看过了" : "已送到";
+    const status = f => f.reply ? "管理员已回复" : f.status === "done" ? "已处理" : f.status === "read" ? "管理员已阅" : "已提交";
     const items = list.slice(0, 6).map(f => `
       <div class="fb-item">
         <p class="fb-text">${esc(f.text)}</p>
-        <div class="fb-meta"><span>${esc(f.ago)}${f.source === "askme" ? " · 在 Ask Me 里说的" : ""}</span><span class="fb-status ${f.reply ? "is-replied" : ""}">${status(f)}</span></div>
+        <div class="fb-meta"><span>${esc(f.ago)}${f.source === "askme" ? " · 来自 Ask Me" : ""}</span><span class="fb-status ${f.reply ? "is-replied" : ""}">${status(f)}</span></div>
         ${f.reply ? `<div class="fb-reply ${f.replySeen ? "" : "is-new"}"><b>管理员</b><p>${esc(f.reply)}</p></div>` : ""}
       </div>`).join("");
     const rows = [`
       <div class="fb-compose">
-        <textarea class="field" id="fb-text" rows="3" maxlength="2000" placeholder="哪里不好用、想要什么功能，直接写。管理员会看到，回复会出现在这里。" data-draft>${draftValue("fb-text")}</textarea>
-        <div class="fb-send"><span>也可以直接告诉 Ask Me，它会转给管理员</span><button class="pill pill-dark pill-sm" data-action="feedback-send">${icon("send", 14, "", 2.2)}发送</button></div>
+        <textarea class="field" id="fb-text" rows="3" maxlength="2000" placeholder="请填写您的使用意见或功能需求。管理员将予以查阅，回复将显示在此处。" data-draft>${draftValue("fb-text")}</textarea>
+        <div class="fb-send"><span>您也可以通过 Ask Me 反馈，内容将转交管理员</span><button class="pill pill-dark pill-sm" data-action="feedback-send">${icon("send", 14, "", 2.2)}提交</button></div>
       </div>`];
     if (items) rows.push(`<div class="fb-list">${items}</div>`);
     return setGroup("意见与建议", rows);
@@ -1518,22 +1518,22 @@
   function sendFeedback() {
     const text = (state.drafts["fb-text"] || "").trim();
     if (text.length < 2) {
-      toast("多写几个字吧");
+      toast("请输入更详细的内容");
       return;
     }
     api("POST", "/api/feedback", { text, context: "设置" }).then(item => {
       state.drafts["fb-text"] = "";
       state.myFeedback = [item, ...(state.myFeedback || [])];
       render();
-      toast("已送到管理员那里，回复会出现在这里");
-    }).catch(err => toast(err.message || "没送出去，稍后再试"));
+      toast("已提交至管理员，回复将显示在此处");
+    }).catch(err => toast(err.message || "提交失败，请稍后重试"));
   }
   // Binding an email: a code to the address, then the code back.
   let emailTimer = null;
   function bindEmailCode() {
     const email = (state.drafts["bind-email"] || "").trim();
     if (!email) {
-      toast("先填邮箱");
+      toast("请输入邮箱");
       return;
     }
     api("POST", "/api/me/email/code", { email }).then(res => {
@@ -1549,17 +1549,17 @@
         st.wait -= 1;
         const btn = document.querySelector('[data-action="bind-email-code"]');
         if (btn) {
-          btn.textContent = st.wait ? `${st.wait} 秒后重发` : "重发验证码";
+          btn.textContent = st.wait ? `${st.wait} 秒后重新发送` : "重新发送";
           btn.disabled = !!st.wait;
         }
       }, 1000);
-      toast("验证码发到邮箱了，10 分钟内有效");
+      toast("验证码已发送至您的邮箱，10 分钟内有效");
     }).catch(err => {
-      const wait = /^(\d+) 秒后可以再发/.exec(err.message || "");
+      const wait = /请在 (\d+) 秒后/.exec(err.message || "");
       if (wait) { // one went out less than a minute ago: it still works
         state.emailStep = { email, sent: true, wait: 0 };
         render();
-        toast(`刚发过验证码，用邮箱里那个就行；${wait[1]} 秒后可以再发`);
+        toast(`验证码已发送，请查收邮件；如需重新获取，请等待 ${wait[1]} 秒`);
         return;
       }
       toast(err.message);
@@ -1569,7 +1569,7 @@
     const st = state.emailStep;
     const code = (state.drafts["bind-code"] || "").trim();
     if (!st || !code) {
-      toast("填上邮箱里的验证码");
+      toast("请输入邮箱验证码");
       return;
     }
     api("POST", "/api/me/email/verify", { email: st.email, code }).then(res => {
@@ -1578,16 +1578,16 @@
       state.emailStep = null;
       state.drafts["bind-code"] = "";
       render();
-      toast("邮箱绑好了，以后也能用它登录");
+      toast("邮箱绑定成功，可用于登录");
     }).catch(err => toast(err.message));
   }
 
   /* ---------- 平台 (admins) ---------- */
   // The admins' own page: what the platform spent and did today and over 14 days, the accounts, 意见与建议 to answer,
   // and the logs of every run and every sign-in, upload and push. Numbers come from /api/admin/overview.
-  const PLAT_SERIES = [["spend", "花费", "spendByDay"], ["jobs", "新岗位", "newJobsByDay"], ["asks", "Ask Me", "asksByDay"]];
-  const RUN_STATUS = { ok: ["正常", "ok"], nothing: ["没有新的", "muted"], warn: ["有几家没读到", "warn"], error: ["出错", "bad"],
-    login: ["要登录", "warn"], verify: ["遇到验证", "bad"], stopped: ["中途停下", "muted"] };
+  const PLAT_SERIES = [["spend", "费用", "spendByDay"], ["jobs", "新岗位", "newJobsByDay"], ["asks", "Ask Me", "asksByDay"]];
+  const RUN_STATUS = { ok: ["正常", "ok"], nothing: ["暂无新增", "muted"], warn: ["部分更新失败", "warn"], error: ["异常", "bad"],
+    login: ["需登录", "warn"], verify: ["待验证", "bad"], stopped: ["已中止", "muted"] };
   function yuan(n) { return `¥${n >= 100 ? Math.round(n) : n.toFixed(2)}`; }
   function fmtNum(n) { return Number(n || 0).toLocaleString("en-US"); }
   function loadPlatform() {
@@ -1604,7 +1604,7 @@
       if (data.newFeedback) {
         api("POST", "/api/admin/feedback/seen").then(() => { USER.newFeedback = 0; }).catch(() => {});
       }
-    }).catch(err => toast(err.message || "没读到平台的数据"));
+    }).catch(err => toast(err.message || "平台数据加载失败"));
   }
   function openPlatform(on) {
     state.view = on ? "platform" : "board";
@@ -1634,7 +1634,7 @@
             ${label(v, i)}<i style="--h:${max ? Math.max(v ? 4 : 0, Math.round((v / max) * 100)) : 0}%"></i>
           </div>`).join("")}
       </div>
-      <div class="cols-axis"><span>${esc(days[0])}</span><span>${esc(days[Math.floor(last / 2)])}</span><span>今天</span></div>`;
+      <div class="cols-axis"><span>${esc(days[0])}</span><span>${esc(days[Math.floor(last / 2)])}</span><span>今日</span></div>`;
   }
   function renderPlatform() {
     const d = state.platform;
@@ -1642,7 +1642,7 @@
       return `
         <main class="page plat">
           <header class="hello"><h1 class="hello-title">平台</h1></header>
-          <div class="tile empty"><div class="empty-icon">${icon("rotate", 22, "spin", 2.2)}</div><div class="empty-title">正在读平台的数据…</div></div>
+          <div class="tile empty"><div class="empty-icon">${icon("rotate", 22, "spin", 2.2)}</div><div class="empty-title">正在加载平台数据…</div></div>
         </main>`;
     }
     const anim = state.animPage;
@@ -1657,19 +1657,19 @@
       <main class="page plat ${anim ? "anim-page" : ""}">
         <header class="hello plat-hello reveal" style="--i:0">
           <h1 class="hello-title">平台</h1>
-          <p class="plat-sub">${NOW.getMonth() + 1} 月 ${NOW.getDate()} 日 · 公司官网每 3 小时读一次，X 和招聘网站每天 9:30、15:30 各看一次</p>
+          <p class="plat-sub">${NOW.getMonth() + 1} 月 ${NOW.getDate()} 日 · 公司官网每 3 小时更新一次，X 与招聘网站每日 9:30、15:30 更新</p>
         </header>
         <section class="kpis">
-          ${kpi("今日花费", yuan(t.spend), `本月 ${yuan(d.month.spend)}${t.failedCalls ? ` · ${t.failedCalls} 次调用失败` : ""}`, 1)}
-          ${kpi("今日活跃", `${t.activeAccounts}<small>人</small>`, `共 ${ac.active} 个账号${ac.pending ? ` · <a href="#plat-accounts" class="kpi-link">${ac.pending} 个等你通过</a>` : ""}`, 2)}
-          ${kpi("Ask Me", `${fmtNum(t.asks)}<small>条</small>`, "今天收到的消息", 3)}
-          ${kpi("新岗位", fmtNum(t.newJobs), `在库 ${fmtNum(d.openJobs)} 个 · 今天打分 ${fmtNum(t.scored)} 个`, 4)}
+          ${kpi("今日费用", yuan(t.spend), `本月 ${yuan(d.month.spend)}${t.failedCalls ? ` · ${t.failedCalls} 次调用失败` : ""}`, 1)}
+          ${kpi("今日活跃", `${t.activeAccounts}<small>人</small>`, `共 ${ac.active} 个账号${ac.pending ? ` · <a href="#plat-accounts" class="kpi-link">${ac.pending} 个待审核</a>` : ""}`, 2)}
+          ${kpi("Ask Me", `${fmtNum(t.asks)}<small>条</small>`, "今日收到的消息", 3)}
+          ${kpi("新岗位", fmtNum(t.newJobs), `在库 ${fmtNum(d.openJobs)} 个 · 今日评分 ${fmtNum(t.scored)} 个`, 4)}
         </section>
         <section class="plat-grid reveal" style="--i:5">
           <article class="plat-card">
             <div class="plat-card-head">
               <h2>近 14 天</h2>
-              <div class="seg seg-sm" data-indicator="seg-plat" role="group" aria-label="看哪一项">
+              <div class="seg seg-sm" data-indicator="seg-plat" role="group" aria-label="统计项目">
                 <span class="indicator" aria-hidden="true"></span>
                 ${PLAT_SERIES.map(([k, label]) => `<button class="${series[0] === k ? "is-on" : ""}" data-action="plat-tab" data-val="${k}" aria-pressed="${series[0] === k}">${label}</button>`).join("")}
               </div>
@@ -1677,20 +1677,20 @@
             ${dayColumns(d[series[2]], d.days, fmt)}
           </article>
           <article class="plat-card">
-            <div class="plat-card-head"><h2>钱花在哪</h2><span class="plat-note">近 14 天 · ${yuan(spend14)}</span></div>
+            <div class="plat-card-head"><h2>费用构成</h2><span class="plat-note">近 14 天 · ${yuan(spend14)}</span></div>
             ${d.spendByPurpose.length ? `<div class="meters-list">${d.spendByPurpose.map(x => `
               <div class="mrow" tabindex="0" data-tip="${esc(x.label)} · ${yuan(x.cny)}">
                 <span class="mrow-name">${esc(x.label)}</span>
                 <span class="mrow-bar"><i style="--w:${Math.max(2, Math.round((x.cny / maxPurpose) * 100))}%"></i></span>
                 <b>${yuan(x.cny)}</b>
-              </div>`).join("")}</div>` : `<p class="plat-empty">近 14 天还没有花钱</p>`}
+              </div>`).join("")}</div>` : `<p class="plat-empty">近 14 天暂无费用</p>`}
           </article>
         </section>
         ${renderPlatFeedback(d, newFb)}
         ${renderPlatAccounts(d)}
         <section class="plat-grid plat-logs">
           <article class="plat-card">
-            <div class="plat-card-head"><h2>采集流水</h2><span class="plat-note">最近 ${d.runs.length} 次</span></div>
+            <div class="plat-card-head"><h2>采集记录</h2><span class="plat-note">最近 ${d.runs.length} 次</span></div>
             ${d.runs.length ? `<div class="log-list">${d.runs.map(r => {
               const [word, tone] = RUN_STATUS[r.status] || RUN_STATUS.ok;
               return `
@@ -1698,20 +1698,20 @@
                   <div class="log-main"><b>${esc(r.label)}</b><span>${esc(r.detail)}</span></div>
                   <div class="log-side"><span class="src-chip ${tone}">${word}</span><em>${esc(r.ago)}${r.minutes ? ` · ${r.minutes} 分钟` : ""}</em></div>
                 </div>`;
-            }).join("")}</div>` : `<p class="plat-empty">还没有跑过</p>`}
+            }).join("")}</div>` : `<p class="plat-empty">暂无采集记录</p>`}
           </article>
           <article class="plat-card">
-            <div class="plat-card-head"><h2>平台流水</h2><span class="plat-note">登录、上传、推送和改动</span></div>
+            <div class="plat-card-head"><h2>操作记录</h2><span class="plat-note">登录、上传、推送与变更</span></div>
             ${d.events.length ? `<div class="log-list">${d.events.map(e => `
               <div class="log-row">
                 <div class="log-main"><b>${esc(e.who)} ${esc(e.what)}${e.times ? ` <small>× ${e.times}</small>` : ""}</b>${e.detail ? `<span>${esc(e.detail)}</span>` : ""}</div>
                 <div class="log-side"><em>${esc(e.ago)}</em></div>
-              </div>`).join("")}</div>` : `<p class="plat-empty">还没有记录</p>`}
+              </div>`).join("")}</div>` : `<p class="plat-empty">暂无记录</p>`}
           </article>
         </section>
         ${d.siteWishes.length ? `
           <section class="plat-sec">
-            <div class="sec-head"><h3 class="sec-title">大家想要的招聘网站</h3><span class="plat-note">Ask Me 聊天时记下的，还没接进来</span></div>
+            <div class="sec-head"><h3 class="sec-title">用户期望接入的招聘网站</h3><span class="plat-note">来自 Ask Me 对话，尚未接入</span></div>
             <div class="set-group">${d.siteWishes.map(w => `
               <div class="wish-row"><b>${esc(w.site)}</b><span class="chip">${w.people} 人</span><p>${esc(w.note)}</p><em>${esc(w.ago)}</em></div>`).join("")}</div>
           </section>` : ""}
@@ -1721,41 +1721,41 @@
     const list = d.feedback;
     return `
       <section class="plat-sec" id="plat-feedback">
-        <div class="sec-head"><h3 class="sec-title">意见与建议 · ${list.length}</h3>${newFb ? `<span class="plat-note is-accent">${newFb} 条新的</span>` : `<span class="plat-note">成员在设置里写的，和对 Ask Me 说的</span>`}</div>
+        <div class="sec-head"><h3 class="sec-title">意见与建议 · ${list.length}</h3>${newFb ? `<span class="plat-note is-accent">${newFb} 条待处理</span>` : `<span class="plat-note">来自设置页面与 Ask Me 的用户反馈</span>`}</div>
         ${list.length ? `<div class="set-group">${list.map(f => `
           <div class="fbx ${f.status === "new" ? "is-new" : ""} ${f.status === "done" ? "is-done" : ""}">
-            <div class="fbx-top"><b>${esc(f.user)}</b><span>${esc(f.ago)} · ${f.source === "askme" ? "对 Ask Me 说的" : "在设置里写的"}</span>${f.status === "done" ? `<span class="src-chip ok">处理好了</span>` : f.status === "new" ? `<span class="src-chip accent">新的</span>` : ""}</div>
+            <div class="fbx-top"><b>${esc(f.user)}</b><span>${esc(f.ago)} · ${f.source === "askme" ? "来自 Ask Me" : "来自设置页面"}</span>${f.status === "done" ? `<span class="src-chip ok">已处理</span>` : f.status === "new" ? `<span class="src-chip accent">待处理</span>` : ""}</div>
             <p class="fbx-text">${esc(f.text)}</p>
             ${f.reply ? `<div class="fb-reply"><b>回复</b><p>${esc(f.reply)}</p></div>` : ""}
             ${state.replyId === f.id ? `
               <div class="fb-compose">
-                <textarea class="field" id="reply-${f.id}" rows="2" maxlength="2000" placeholder="写给 ${esc(f.user)}，对方会在设置里看到" data-draft>${draftValue(`reply-${f.id}`)}</textarea>
+                <textarea class="field" id="reply-${f.id}" rows="2" maxlength="2000" placeholder="回复 ${esc(f.user)}，对方可在设置页面查看" data-draft>${draftValue(`reply-${f.id}`)}</textarea>
                 <div class="fb-send"><span></span><button class="pill pill-ghost pill-sm" data-action="plat-reply" data-id="">取消</button><button class="pill pill-dark pill-sm" data-action="plat-reply-send" data-id="${f.id}">${icon("send", 14, "", 2.2)}回复</button></div>
               </div>` : `
               <div class="fbx-acts">
-                <button class="pill pill-light pill-sm" data-action="plat-reply" data-id="${f.id}">${f.reply ? "再回复" : "回复"}</button>
-                <button class="pill pill-ghost pill-sm" data-action="plat-done" data-id="${f.id}" data-val="${f.status === "done" ? "read" : "done"}">${f.status === "done" ? "重新打开" : "处理好了"}</button>
+                <button class="pill pill-light pill-sm" data-action="plat-reply" data-id="${f.id}">${f.reply ? "再次回复" : "回复"}</button>
+                <button class="pill pill-ghost pill-sm" data-action="plat-done" data-id="${f.id}" data-val="${f.status === "done" ? "read" : "done"}">${f.status === "done" ? "重新打开" : "标记为已处理"}</button>
               </div>`}
-          </div>`).join("")}</div>` : `<div class="set-group"><p class="plat-empty">还没有人提意见</p></div>`}
+          </div>`).join("")}</div>` : `<div class="set-group"><p class="plat-empty">暂无用户反馈</p></div>`}
       </section>`;
   }
   function renderPlatAccounts(d) {
     return `
       <section class="plat-sec" id="plat-accounts">
-        <div class="sec-head"><h3 class="sec-title">账号 · ${d.accounts.length}</h3><span class="plat-note">花费和 Ask Me 是近 14 天的</span></div>
+        <div class="sec-head"><h3 class="sec-title">账号 · ${d.accounts.length}</h3><span class="plat-note">费用与 Ask Me 为近 14 天数据</span></div>
         <div class="acct-table">
-          <div class="acct-tr acct-th" aria-hidden="true"><span>账号</span><span>登录方式</span><span>在看板</span><span>花费</span><span>Ask Me</span><span>最近</span><span></span></div>
+          <div class="acct-tr acct-th" aria-hidden="true"><span>账号</span><span>登录方式</span><span>看板岗位</span><span>费用</span><span>Ask Me</span><span>最近登录</span><span></span></div>
           ${d.accounts.map(a => `
             <div class="acct-tr ${a.pending ? "is-pending" : ""}">
-              <span class="acct-who"><b>${esc(a.nickname || a.username)}</b><em>${esc(a.username)}</em>${a.pending ? `<span class="src-chip warn">等你通过</span>` : a.admin ? `<span class="chip">管理员</span>` : ""}${a.self ? `<span class="chip">你</span>` : ""}</span>
+              <span class="acct-who"><b>${esc(a.nickname || a.username)}</b><em>${esc(a.username)}</em>${a.pending ? `<span class="src-chip warn">待审核</span>` : a.admin ? `<span class="chip">管理员</span>` : ""}${a.self ? `<span class="chip">当前账号</span>` : ""}</span>
               <span class="acct-ways" data-label="登录方式">${esc(a.ways.join("、") || "—")}</span>
-              <span class="acct-num" data-label="在看板">${fmtNum(a.onBoard)}</span>
-              <span class="acct-num" data-label="花费">${yuan(a.spend)}</span>
+              <span class="acct-num" data-label="看板岗位">${fmtNum(a.onBoard)}</span>
+              <span class="acct-num" data-label="费用">${yuan(a.spend)}</span>
               <span class="acct-num" data-label="Ask Me">${fmtNum(a.asks)}</span>
-              <span class="acct-when" data-label="最近">${a.pending ? `${esc(a.createdAgo)}创建` : a.lastLoginAgo ? `${esc(a.lastLoginAgo)}登录` : "还没登录过"}</span>
+              <span class="acct-when" data-label="最近登录">${a.pending ? `${esc(a.createdAgo)}创建` : a.lastLoginAgo ? `${esc(a.lastLoginAgo)}登录` : "尚未登录"}</span>
               <span class="acct-acts">${a.self ? "" : `
                 ${a.pending ? `<button class="pill pill-dark pill-sm" data-action="acct-approve" data-id="${a.id}">通过</button>`
-                  : `<button class="pill pill-light pill-sm" data-action="acct-role" data-id="${a.id}" data-val="${a.admin ? "0" : "1"}">${a.admin ? "改回成员" : "设为管理员"}</button>`}
+                  : `<button class="pill pill-light pill-sm" data-action="acct-role" data-id="${a.id}" data-val="${a.admin ? "0" : "1"}">${a.admin ? "设为成员" : "设为管理员"}</button>`}
                 <button class="pill pill-ghost pill-sm" data-action="acct-remove" data-id="${a.id}">${state.removeId === a.id ? "确定移除" : "移除"}</button>`}</span>
             </div>`).join("")}
         </div>
@@ -1797,10 +1797,10 @@
   function homePrompts() {
     const top = curatedJobs()[0] || visibleJobs().sort(byScore)[0];
     return [
-      top ? `为什么 ${shortName(top)} 是 ${scoreOf(top).total} 分？` : "",
-      "帮我看看偏好要不要调",
-      "我的简历还能怎么改？",
-      "以后别推 0–20 人的团队"
+      top ? `请说明「${shortName(top)}」岗位的评分依据` : "",
+      "请评估我的求职偏好是否需要调整",
+      "请提供简历优化建议",
+      "请不再推荐 0–20 人规模的团队"
     ].filter(Boolean);
   }
   // 14:05 today, otherwise 12月17日.
@@ -1819,7 +1819,7 @@
     return `
       <div class="scoring" role="status">
         <div class="scoring-inner">
-          <span>${icon("rotate", 14, "spin", 2.2)}正在按你的偏好给岗位打分</span>
+          <span>${icon("rotate", 14, "spin", 2.2)}正在根据您的偏好进行匹配评分</span>
           <em>${s.done}${s.total ? ` / ${s.total}` : ""}</em>
           <i style="--p:${pct}%"></i>
         </div>
@@ -1834,7 +1834,7 @@
   }
   function ivExit() {
     return PROFILE.onboarded
-      ? `<button class="link-btn" data-action="go-board">先不改了</button>`
+      ? `<button class="link-btn" data-action="go-board">暂不修改</button>`
       : `<button class="link-btn" data-action="acct-logout">退出登录</button>`;
   }
   function renderWelcome() {
@@ -1846,13 +1846,13 @@
         <div class="wel-top">${ivExit()}</div>
         <div class="wel-main">
           <div class="wel-text">
-            <h1>你想找<br />什么样的工作？</h1>
-            <p class="wel-lead">放份简历，再答几个问题，大约三分钟。<br />剩下的招聘页，我去翻。</p>
+            <h1>您期望从事<br />怎样的工作？</h1>
+            <p class="wel-lead">上传简历并回答 6 个问题，约需三分钟。<br />系统将持续跟踪招聘信息，为您匹配合适的岗位。</p>
             ${file
-              ? `<div class="wel-drop" role="status">${sheet}<span class="wel-drop-text"><b>正在读你的简历</b><span>${esc(file.name)}</span></span>${icon("rotate", 20, "spin", 2.2)}</div>`
-              : `<button class="wel-drop" data-action="attach">${sheet}<span class="wel-drop-text"><b>把简历放进来</b><span>PDF、Word、照片都可以</span></span><span class="pill pill-dark">选文件</span></button>
-                <button class="wel-drop is-second" data-action="iv-talk"><span class="wel-ask" aria-hidden="true">${icon("message", 22)}</span><span class="wel-drop-text"><b>没有准备简历？</b><span>用几句话说说你的经历也行</span></span>${icon("arrowRight", 20)}</button>`}
-            <p class="wel-under">${icon("shieldCheck", 15)}姓名、电话先打码，原文件不保存</p>
+              ? `<div class="wel-drop" role="status">${sheet}<span class="wel-drop-text"><b>正在解析您的简历</b><span>${esc(file.name)}</span></span>${icon("rotate", 20, "spin", 2.2)}</div>`
+              : `<button class="wel-drop" data-action="attach">${sheet}<span class="wel-drop-text"><b>上传简历</b><span>支持 PDF、Word 及图片格式</span></span><span class="pill pill-dark">选择文件</span></button>
+                <button class="wel-drop is-second" data-action="iv-talk"><span class="wel-ask" aria-hidden="true">${icon("message", 22)}</span><span class="wel-drop-text"><b>没有准备简历？</b><span>您也可以通过文字介绍工作经历</span></span>${icon("arrowRight", 20)}</button>`}
+            <p class="wel-under">${icon("shieldCheck", 15)}姓名、电话等个人信息将自动脱敏，原文件不予保存</p>
           </div>
           <div class="wel-jobs" aria-hidden="true">
             ${jobs.map(([p, bars], i) => `
@@ -1878,8 +1878,8 @@
         <header class="iv-head">
           <div class="iv-head-inner">
             <div class="iv-title">
-              <b>定制你的求职偏好</b>
-              <span>${drafted ? "最后确认一下" : `第 ${step} / ${total} 步${q && q.stepTitle ? ` · ${esc(q.stepTitle)}` : ""}`}</span>
+              <b>定制求职偏好</b>
+              <span>${drafted ? "请确认您的求职偏好" : `第 ${step} / ${total} 步${q && q.stepTitle ? ` · ${esc(q.stepTitle)}` : ""}`}</span>
             </div>
             ${ivExit()}
           </div>
@@ -1924,11 +1924,11 @@
         ${m.text ? `<div class="msg-bubble">${formatText(m.text)}</div>` : ""}
         ${open && m.choices && m.choices.length ? `
           <div class="choices">${m.choices.map(c => `<button class="choice ${state.picks.has(c) ? "is-on" : ""}" data-action="pick-choice" data-val="${esc(c)}" aria-pressed="${state.picks.has(c)}">${state.picks.has(c) ? icon("check", 13, "", 2.8) : ""}${esc(c)}</button>`).join("")}</div>` : ""}
-        ${open && m.upload ? `<button class="pill pill-light pill-sm msg-upload" data-action="attach">${icon("paperclip", 14)}传简历</button>` : ""}
+        ${open && m.upload ? `<button class="pill pill-light pill-sm msg-upload" data-action="attach">${icon("paperclip", 14)}上传简历</button>` : ""}
         ${m.proposal ? renderServerProposal(m) : ""}
         ${m.draft ? renderDraft(m, lastDraft) : ""}
-        ${m.feedback ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已转给管理员，回复会出现在设置里</div>` : ""}
-        ${m.wish && m.wish.sites ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已记下：${esc(m.wish.sites.join("、"))}</div>` : ""}
+        ${m.feedback ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已转交管理员，回复将显示在设置页面</div>` : ""}
+        ${m.wish && m.wish.sites ? `<div class="msg-note">${icon("check", 13, "", 2.6)}已记录：${esc(m.wish.sites.join("、"))}</div>` : ""}
       </div>`;
   }
 
@@ -1945,8 +1945,8 @@
   function renderServerProposal(m) {
     const p = m.proposal;
     const done = p.status === "applied"
-      ? `<span class="prop-status">${icon("check", 14, "", 2.6)}已记住</span>`
-      : p.status === "dismissed" ? `<span class="prop-status is-off">没有改</span>` : "";
+      ? `<span class="prop-status">${icon("check", 14, "", 2.6)}已保存</span>`
+      : p.status === "dismissed" ? `<span class="prop-status is-off">未修改</span>` : "";
     const rows = (p.changes || []).map(([label, from, to]) => `
       <div class="prop-row">
         <span class="prop-key">${esc(label)}</span>
@@ -1960,8 +1960,8 @@
         <div class="prop-rows">${rows}</div>
         <div class="prop-check">${icon("shieldCheck", 14)}<span>${esc(p.check || "")}</span></div>
         <div class="prop-actions">${done || `
-          <button class="pill pill-ghost pill-sm" data-action="proposal-dismiss" data-id="${m.id}">算了</button>
-          <button class="pill pill-dark pill-sm" data-action="proposal-apply" data-id="${m.id}">${icon("check", 14, "", 2.6)}记住</button>`}
+          <button class="pill pill-ghost pill-sm" data-action="proposal-dismiss" data-id="${m.id}">取消</button>
+          <button class="pill pill-dark pill-sm" data-action="proposal-apply" data-id="${m.id}">${icon("check", 14, "", 2.6)}确认修改</button>`}
         </div>
       </div>`;
   }
@@ -1974,12 +1974,12 @@
     const row = (label, html) => html ? `<div class="draft-row"><span class="draft-key">${label}</span><div class="draft-val">${html}</div></div>` : "";
     return `
       <div class="draft ${applied ? "is-done" : ""}">
-        <div class="draft-head">${icon("compass", 15)}<span>你的求职偏好</span></div>
+        <div class="draft-head">${icon("compass", 15)}<span>您的求职偏好</span></div>
         ${d.summary ? `<p class="draft-sum">${esc(d.summary)}</p>` : ""}
         <div class="draft-rows">
           ${row("方向", weights(d.directions))}
-          ${row("地区", esc((d.cities || []).join("、") || "都不限"))}
-          ${row("签证", d.needVisa ? esc(d.visaText || "要能办工作签证") : "")}
+          ${row("地区", esc((d.cities || []).join("、") || "不限"))}
+          ${row("签证", d.needVisa ? esc(d.visaText || "需提供工作签证") : "")}
           ${row("公司类型", weights(d.companyTypes))}
           ${row("关注", (d.companies || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
           ${row("推荐公司", (d.recommended || []).map(k => {
@@ -1987,44 +1987,44 @@
             return isLast && !applied
               ? `<button class="tchip pick-chip ${on ? "is-on" : ""}" data-action="toggle-draft-pick" data-val="${esc(k)}" aria-pressed="${on}">${on ? icon("check", 12, "", 2.8) : ""}${esc(k)}</button>`
               : `<span class="chip">${esc(k)}</span>`;
-          }).join("") + (isLast && !applied && (d.recommended || []).length ? `<span class="draft-note">点掉不想看的，留下的会一起关注</span>` : ""))}
-          ${row("底线", `${floor} · WLB ${esc(d.wlbMin)} · 0–20 人团队${esc(d.smallTeams)}`)}
-          ${row("不看", (d.blocked || []).map(esc).join("、"))}
-          ${row("降权", (d.penalty || []).map(esc).join("、"))}
+          }).join("") + (isLast && !applied && (d.recommended || []).length ? `<span class="draft-note">点击可取消不感兴趣的公司，其余公司将一并关注</span>` : ""))}
+          ${row("基本要求", `${floor} · 工作强度：${esc(d.wlbMin)} · 0–20 人团队：${esc(d.smallTeams)}`)}
+          ${row("屏蔽", (d.blocked || []).map(esc).join("、"))}
+          ${row("降低优先级", (d.penalty || []).map(esc).join("、"))}
           ${row("关键词", (d.keywords || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
-          ${row("在意的", (d.concerns || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
+          ${row("关注重点", (d.concerns || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
         </div>
         <div class="draft-actions">
           ${applied ? `<span class="prop-status">${icon("check", 14, "", 2.6)}已生效</span>`
-            : isLast ? `<span class="draft-hint">想改哪里，直接告诉我</span><button class="pill pill-dark" data-action="confirm-draft">${icon("check", 15, "", 2.6)}就这样，开始找</button>`
-            : `<span class="draft-hint">已经按你说的改了，看下面那份</span>`}
+            : isLast ? `<span class="draft-hint">如需调整，请直接告知</span><button class="pill pill-dark" data-action="confirm-draft">${icon("check", 15, "", 2.6)}确认并开始匹配</button>`
+            : `<span class="draft-hint">已根据您的意见更新，请查看最新版本</span>`}
         </div>
       </div>`;
   }
 
   function fileChip(f, i) {
     const kinds = Object.entries(f.maskedKinds || {}).map(([k, n]) => `${k} ${n} 处`).join("、");
-    const note = f.status === "reading" ? `${icon("rotate", 12, "spin", 2.2)}打码中`
-      : f.masked ? `${icon("shieldCheck", 12)}已打码 ${f.masked} 处` : "已读好";
+    const note = f.status === "reading" ? `${icon("rotate", 12, "spin", 2.2)}脱敏处理中`
+      : f.masked ? `${icon("shieldCheck", 12)}已脱敏 ${f.masked} 处` : "解析完成";
     return `<span class="file-chip is-${f.status}" ${kinds ? `title="已隐去：${esc(kinds)}"` : ""}>${icon("fileText", 13)}<b>${esc(f.name)}</b><em>${note}</em>
-      <button data-action="remove-file" data-id="${i}" aria-label="去掉 ${esc(f.name)}">${icon("x", 12, "", 2.6)}</button></span>`;
+      <button data-action="remove-file" data-id="${i}" aria-label="移除 ${esc(f.name)}">${icon("x", 12, "", 2.6)}</button></span>`;
   }
 
   function renderComposer(where) {
     const msgs = state.conv ? state.conv.messages : [];
     const open = openQuestion(msgs);
     const picks = [...state.picks];
-    const placeholder = where === "interview"
-      ? (open && open.upload ? "说说你的经历，或者把简历拖进来" : "点上面的选项，或者直接说")
-      : "问点什么，或者让它改看板";
-    const note = where === "interview" && open && open.multi ? "可以多选，也可以自己补充" : "";
+    const placeholder = where !== "interview" ? "请输入您的问题或需求"
+      : open ? (open.upload ? "请介绍您的工作经历，或上传简历" : "请选择上方选项，或直接输入")
+      : msgs.some(m => m.draft) ? "如需调整，请在此说明" : "请输入您的回答";
+    const note = where === "interview" && open && open.multi ? "支持多选，也可自行补充" : "";
     return `
       <div class="composer-wrap is-${where}">
         <div class="composer">
           ${state.files.length ? `<div class="composer-files">${state.files.map(fileChip).join("")}</div>` : ""}
           ${picks.length ? `<div class="composer-picks">${icon("check", 13, "", 2.6)}<span>${picks.map(esc).join("、")}</span></div>` : ""}
           <div class="composer-row">
-            <button class="icon-btn" data-action="attach" title="传文件（PDF、Word、图片）" aria-label="传文件">${icon("paperclip", 18)}</button>
+            <button class="icon-btn" data-action="attach" title="上传文件（PDF、Word、图片）" aria-label="上传文件">${icon("paperclip", 18)}</button>
             <textarea id="chat-input" data-draft rows="1" placeholder="${placeholder}" aria-label="${where === "interview" ? "回答" : "给 Ask Me 发消息"}">${esc(state.drafts["chat-input"] || "")}</textarea>
             <button class="chat-send" data-action="send-main" ${state.sending ? "disabled" : ""} aria-label="发送">${state.sending ? icon("rotate", 16, "spin", 2.4) : icon("arrowUp", 17, "", 2.4)}</button>
           </div>
@@ -2113,7 +2113,7 @@
   async function sendToAgent(raw) {
     if (state.sending) return;
     if (state.files.some(f => f.status === "reading")) {
-      toast("文件还在读，稍等一下");
+      toast("文件正在解析，请稍候");
       return;
     }
     const picks = [...state.picks];
@@ -2129,7 +2129,7 @@
       }
     } catch (err) {
       state.sending = false;
-      toast(err.message || "没发出去，稍后再试");
+      toast(err.message || "发送失败，请稍后重试");
       return;
     }
     const conv = state.conv;
@@ -2150,7 +2150,7 @@
       const unsent = conv.messages.some(m => m.pending);
       conv.messages = conv.messages.filter(m => !m.pending);
       if (unsent && !state.drafts["chat-input"]) state.drafts["chat-input"] = typed; // keep what you wrote
-      toast(err.message || "没发出去，稍后再试");
+      toast(err.message || "发送失败，请稍后重试");
     } finally {
       state.sending = false;
       state.reply = null;
@@ -2191,17 +2191,17 @@
         <div class="dialog dialog-privacy ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="privacy-title">
           <div class="dialog-head">
             <span class="dialog-icon">${icon("shieldCheck", 20)}</span>
-            <div><h2 id="privacy-title">传之前，先隐去个人信息</h2><p>姓名、电话、邮箱、住址、证件号，能删的先删掉</p></div>
+            <div><h2 id="privacy-title">上传前请隐去个人信息</h2><p>建议您先行删除姓名、电话、邮箱、住址及证件号码</p></div>
           </div>
           <div class="pv-sample" aria-hidden="true">
             <div class="pv-line"><i class="pv-mask is-lg">姓名</i></div>
             <div class="pv-line"><i class="pv-mask">电话</i><i class="pv-mask">邮箱</i><i class="pv-mask is-wide">住址</i></div>
             <div class="pv-line pv-keep"><span>工作经历</span><span>技能</span><span>学历</span></div>
           </div>
-          <p class="dialog-note">${icon("check", 15, "", 2.6)}<span>漏掉的也会先自动打码再读，照片会去掉，原文件不保存</span></p>
+          <p class="dialog-note">${icon("check", 15, "", 2.6)}<span>遗漏的信息将自动脱敏后再解析，照片将被移除，原文件不予保存</span></p>
           <div class="dialog-foot">
             <button class="pill pill-ghost" data-action="privacy-cancel">取消</button>
-            <button class="pill pill-dark" data-action="privacy-ok">${state.privacy.files ? "知道了，上传" : "知道了，选文件"}</button>
+            <button class="pill pill-dark" data-action="privacy-ok">${state.privacy.files ? "确认并上传" : "确认并选择文件"}</button>
           </div>
         </div>
       </div>`;
@@ -2211,16 +2211,16 @@
     const opening = onWelcome();
     for (const file of list) {
       if (state.files.length >= 3) {
-        toast("一次最多带 3 个文件");
+        toast("单次最多上传 3 个文件");
         break;
       }
       const ext = (file.name.split(".").pop() || "").toLowerCase();
       if (!FILE_TYPES.includes(ext)) {
-        toast("只能传 PDF、Word、Markdown、TXT 或图片");
+        toast("仅支持 PDF、Word、Markdown、TXT 及图片格式");
         continue;
       }
       if (file.size > MAX_FILE_MB * 1024 * 1024) {
-        toast(`文件超过 ${MAX_FILE_MB} MB 了`);
+        toast(`文件大小不能超过 ${MAX_FILE_MB} MB`);
         continue;
       }
       const entry = { name: file.name, status: "reading" };
@@ -2233,11 +2233,11 @@
           return;
         }
         const data = await resp.json().catch(() => ({}));
-        if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "读不了这个文件");
+        if (!resp.ok) throw new Error(typeof data.detail === "string" ? data.detail : "无法解析该文件");
         Object.assign(entry, { id: data.id, chars: data.chars, masked: data.masked || 0, maskedKinds: data.maskedKinds || {}, status: "ready" });
       } catch (err) {
         state.files = state.files.filter(f => f !== entry);
-        toast(err.message || "读不了这个文件");
+        toast(err.message || "无法解析该文件");
       }
       render();
     }
@@ -2281,7 +2281,7 @@
     const last = state.conv && [...state.conv.messages].reverse().find(m => m.draft);
     const picked = ((last && last.draft.recommended) || []).filter(c => !state.draftDropped.has(c));
     api("POST", "/api/interview/confirm", { picked }).then(() => {
-      toast("好了，开始按你的偏好挑岗位");
+      toast("设置完成，正在为您匹配岗位");
       setTimeout(() => location.replace("/"), 700);
     }).catch(err => toast(err.message));
   }
@@ -2332,7 +2332,7 @@
       }
       return Promise.all([reloadMe(), reloadJobs()]).then(() => {
         relayout();
-        toast(res && res.resume ? "简历换好了，正在重新打分" : res && res.rescore ? "记住了，正在给岗位打分" : "记住了，看板已经按新的来");
+        toast(res && res.resume ? "简历已更新，正在重新评分" : res && res.rescore ? "已保存，正在进行匹配评分" : "已保存，看板已同步更新");
         if (res && res.rescore) setTimeout(pollScoring, 1500);
       });
     }).catch(err => toast(err.message));
@@ -2353,13 +2353,13 @@
   // Settings controls. All edits go to state.settingsDraft; nothing changes on the board until 保存.
   // Directions, company types and regions are your own lists: tap a chip to change it, × to take it out, type to add.
   function weightChip(field, key, v) {
-    return `<span class="wchip w${v}"><button class="chip-main" data-action="set-weight" data-field="${field}" data-key="${esc(key)}" title="${WEIGHTS[v]} · 点一下切换" aria-label="${esc(key)}：${WEIGHTS[v]}">${esc(key)}<span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span></button>${removeX(field, key)}</span>`;
+    return `<span class="wchip w${v}"><button class="chip-main" data-action="set-weight" data-field="${field}" data-key="${esc(key)}" title="${WEIGHTS[v]} · 点击切换" aria-label="${esc(key)}：${WEIGHTS[v]}">${esc(key)}<span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span></button>${removeX(field, key)}</span>`;
   }
   function toggleChip(field, key, on) {
-    return `<span class="tchip ${on ? "is-on" : ""}"><button class="chip-main" data-action="set-flag" data-field="${field}" data-key="${esc(key)}" aria-pressed="${on}" title="${on ? "想去 · 点一下改成不看" : "不看 · 点一下改成想去"}">${on ? icon("check", 13, "", 2.8) : ""}${esc(key)}</button>${removeX(field, key)}</span>`;
+    return `<span class="tchip ${on ? "is-on" : ""}"><button class="chip-main" data-action="set-flag" data-field="${field}" data-key="${esc(key)}" aria-pressed="${on}" title="${on ? "已纳入 · 点击排除" : "已排除 · 点击纳入"}">${on ? icon("check", 13, "", 2.8) : ""}${esc(key)}</button>${removeX(field, key)}</span>`;
   }
   function removeX(field, key) {
-    return `<button class="chip-x" data-action="remove-own" data-field="${field}" data-key="${esc(key)}" title="去掉" aria-label="去掉 ${esc(key)}">${icon("x", 10, "", 3)}</button>`;
+    return `<button class="chip-x" data-action="remove-own" data-field="${field}" data-key="${esc(key)}" title="移除" aria-label="移除 ${esc(key)}">${icon("x", 10, "", 3)}</button>`;
   }
   function ownInput(field, placeholder) {
     const list = field === "cities" && PLACES.length ? 'list="place-list"' : "";
@@ -2377,18 +2377,18 @@
       <div class="tags">
         ${names.map(n => {
           const f = info(n);
-          const tip = f ? `${f.statusText}${f.note ? ` · ${f.note}` : ""}` : "保存后去找它的招聘页";
-          return `<span class="tag follow-tag" title="${esc(tip)}"><i class="fdot is-${f ? f.status : "new"}" aria-hidden="true"></i>${esc(n)}<button data-action="remove-own" data-field="following" data-key="${esc(n)}" aria-label="不再关注 ${esc(n)}">${icon("x", 12, "", 2.6)}</button></span>`;
+          const tip = f ? `${f.statusText}${f.note ? ` · ${f.note}` : ""}` : "保存后将检索其招聘页面";
+          return `<span class="tag follow-tag" title="${esc(tip)}"><i class="fdot is-${f ? f.status : "new"}" aria-hidden="true"></i>${esc(n)}<button data-action="remove-own" data-field="following" data-key="${esc(n)}" aria-label="取消关注 ${esc(n)}">${icon("x", 12, "", 2.6)}</button></span>`;
         }).join("")}
-        ${names.length < OWN_MAX.following ? ownInput("following", "加公司") : ""}
+        ${names.length < OWN_MAX.following ? ownInput("following", "添加公司") : ""}
       </div>`;
   }
   // X 博主 you follow: their new posts are read twice a day, and the openings they recommend come to your board.
   function bloggerCtrl(handles) {
     return `
       <div class="tags">
-        ${handles.map(h => `<span class="tag">@${esc(h)}<button data-action="remove-own" data-field="bloggers" data-key="${esc(h)}" aria-label="不再关注 @${esc(h)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
-        ${handles.length < OWN_MAX.bloggers ? ownInput("bloggers", "加博主 @账号") : ""}
+        ${handles.map(h => `<span class="tag">@${esc(h)}<button data-action="remove-own" data-field="bloggers" data-key="${esc(h)}" aria-label="取消关注 @${esc(h)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
+        ${handles.length < OWN_MAX.bloggers ? ownInput("bloggers", "添加博主 @账号") : ""}
       </div>`;
   }
   function placeList() {
@@ -2424,7 +2424,7 @@
       </span>` : `<span class="unit-pick">${esc(u.label)}</span>`;
     return `
       <div class="range">
-        <div class="range-top"><span class="range-val"><b id="set-salary-val">${s.salaryFloor ? s.salaryFloor.toLocaleString("en-US") : "不限"}</b>${unitPick}</span><span>薪资未公开的岗位保留</span></div>
+        <div class="range-top"><span class="range-val"><b id="set-salary-val">${s.salaryFloor ? s.salaryFloor.toLocaleString("en-US") : "不限"}</b>${unitPick}</span><span>未公开薪资的岗位将予以保留</span></div>
         <input type="range" id="set-salary" min="0" max="${u.max}" step="${u.step}" value="${v}" style="--pct:${(v / u.max) * 100}%" aria-label="薪资下限，${esc(u.label)}" />
         <div class="range-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
       </div>`;
@@ -2433,7 +2433,7 @@
     const list = COUNTRIES.includes(home) ? COUNTRIES : [home, ...COUNTRIES];
     return `
       <span class="select-wrap select-inline">
-        <select class="field select" data-select="homeCountry" aria-label="你现在所在的国家或地区">${list.map(c => `<option value="${esc(c)}" ${c === home ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
+        <select class="field select" data-select="homeCountry" aria-label="您目前所在的国家或地区">${list.map(c => `<option value="${esc(c)}" ${c === home ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>
         ${icon("chevronDown", 15, "select-caret", 2.2)}
       </span>`;
   }
@@ -2452,9 +2452,9 @@
     const changes = describeChanges(state.settings, draft);
     if (!changes.length) return "";
     const delta = prefHidden(draft).length - prefHidden(state.settings).length;
-    const effect = delta > 0 ? `，将收起 ${delta} 个岗位` : delta < 0 ? `，将恢复 ${-delta} 个岗位` : "";
+    const effect = delta > 0 ? `，将折叠 ${delta} 个岗位` : delta < 0 ? `，将恢复 ${-delta} 个岗位` : "";
     return `
-      <div class="set-foot-text"><b>改了 ${changes.length} 处</b>${effect}</div>
+      <div class="set-foot-text"><b>已修改 ${changes.length} 项</b>${effect}</div>
       <button class="pill pill-ghost pill-sm" data-action="reset-settings">撤销</button>
       <button class="pill pill-dark pill-sm" data-action="save-settings">${icon("check", 14, "", 2.6)}保存</button>`;
   }
@@ -2487,24 +2487,24 @@
         </div>
         <div class="sheet-body">
           ${pending.length ? setGroup(`建议 · ${pending.length}`, pending.map(renderSuggestion)) : ""}
-          ${setGroup("想看什么", [
-            setRow("方向", ownRow("directions", s, "加方向")),
-            setRow("公司类型", ownRow("companyTypes", s, "加类型")),
-            setRow("地区", ownRow("cities", s, "加城市或国家")),
+          ${setGroup("求职意向", [
+            setRow("方向", ownRow("directions", s, "添加方向")),
+            setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
+            setRow("地区", ownRow("cities", s, "添加城市或国家")),
             setRow("关注的公司", followCtrl(s.following || [])),
             setRow("关注的博主", bloggerCtrl(s.bloggers || [])),
             setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
           ], legend)}
-          ${setGroup("底线", [
+          ${setGroup("基本要求", [
             setRow("薪资下限", salaryCtrl(s)),
-            setRow("WLB", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">还没查到的岗位保留</span>`),
+            setRow("工作强度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
             COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
-            switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位要能办签证`)
+            switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工作签证`)
           ])}
-          ${setGroup("屏蔽", [
-            setRow("不看", tagsCtrl("blocked", s.blocked, "加关键词或公司")),
-            setRow("降权", tagsCtrl("penalty", s.penalty, "加关键词")),
-            switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头和中介")
+          ${setGroup("排除条件", [
+            setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
+            setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
+            switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
           ])}
           ${renderAccountGroup()}
           ${renderFeedbackGroup()}
@@ -2537,31 +2537,31 @@
         <div class="dialog dialog-add ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="add-title">
           <div class="dialog-head">
             <span class="dialog-icon">${icon("plus", 20, "", 2.4)}</span>
-            <div><h2 id="add-title">添加岗位</h2><p>整页粘进来，公司、岗位和城市会自动认出来</p></div>
+            <div><h2 id="add-title">添加岗位</h2><p>粘贴岗位页面内容，系统将自动识别公司、岗位与城市</p></div>
             <button class="icon-btn icon-btn-lg" data-action="close-add" aria-label="关闭">${icon("x", 18)}</button>
           </div>
           <div class="form">
-            <label class="field-icon">${icon("link", 16)}<input class="field" id="manual-url" data-draft value="${draftValue("manual-url")}" placeholder="粘贴岗位链接" autocomplete="off" aria-label="岗位链接" /></label>
+            <label class="field-icon">${icon("link", 16)}<input class="field" id="manual-url" data-draft value="${draftValue("manual-url")}" placeholder="请粘贴岗位链接" autocomplete="off" aria-label="岗位链接" /></label>
             <div class="det-chips" aria-label="识别到的来源">${SOURCE_DETECT.map(s => `<span class="det-chip ${src === s ? "is-on" : ""}" data-source-chip="${s}">${s}</span>`).join("")}</div>
             <div class="form-2">
-              <label class="form-row"><span>公司</span><input class="field" id="manual-company" data-draft value="${draftValue("manual-company")}" placeholder="不填就自动认" autocomplete="off" /></label>
-              <label class="form-row"><span>岗位</span><input class="field" id="manual-title" data-draft value="${draftValue("manual-title")}" placeholder="不填就自动认" autocomplete="off" /></label>
+              <label class="form-row"><span>公司</span><input class="field" id="manual-company" data-draft value="${draftValue("manual-company")}" placeholder="留空则自动识别" autocomplete="off" /></label>
+              <label class="form-row"><span>岗位</span><input class="field" id="manual-title" data-draft value="${draftValue("manual-title")}" placeholder="留空则自动识别" autocomplete="off" /></label>
             </div>
             <label class="form-row">
               <span>城市</span>
               <span class="select-wrap">
                 <select class="field select" data-select="manualCity" aria-label="城市">
-                  <option value="">自动认</option>
+                  <option value="">自动识别</option>
                   ${myRegions().map(c => `<option value="${esc(c)}" ${state.manualCity === c ? "selected" : ""}>${esc(c)}</option>`).join("")}
                 </select>
                 ${icon("chevronDown", 15, "select-caret", 2.2)}
               </span>
             </label>
-            <label class="form-row"><span>岗位内容</span><textarea class="field" id="manual-jd" data-draft rows="5" placeholder="在岗位页面按 ⌘A 全选、⌘C 复制，粘到这里">${draftValue("manual-jd")}</textarea></label>
+            <label class="form-row"><span>岗位内容</span><textarea class="field" id="manual-jd" data-draft rows="5" placeholder="请在岗位页面全选并复制内容，粘贴至此处">${draftValue("manual-jd")}</textarea></label>
           </div>
           <div class="dialog-foot">
             <button class="pill pill-light" data-action="close-add">取消</button>
-            <button class="pill pill-dark" data-action="submit-manual">打分并加入看板</button>
+            <button class="pill pill-dark" data-action="submit-manual">评分并加入看板</button>
           </div>
         </div>
       </div>`;
@@ -2579,7 +2579,7 @@
         <div class="dialog ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="feishu-title">
           <div class="dialog-head">
             <span class="dialog-icon">${icon("send", 20, "", 2.2)}</span>
-            <div><h2 id="feishu-title">推送到飞书</h2><p>${API ? "写进你的求职多维表格" : "多维表格「求职投递进度」"}</p></div>
+            <div><h2 id="feishu-title">推送至飞书</h2><p>${API ? "写入您的求职多维表格" : "多维表格「求职投递进度」"}</p></div>
             <button class="icon-btn icon-btn-lg" data-action="close-feishu" aria-label="关闭">${icon("x", 18)}</button>
           </div>
           <div class="dialog-list">
@@ -2588,14 +2588,14 @@
               return `
                 <div class="dialog-item">
                   <div class="dialog-item-main"><b>${esc(j.title)}</b><span>${esc(shortName(j))} · ${esc(j.city)}</span></div>
-                  ${state.pushed.has(j.id) ? `<span class="chip">已在表中</span>` : `<span class="score">${s}</span>`}
+                  ${state.pushed.has(j.id) ? `<span class="chip">已收录</span>` : `<span class="score">${s}</span>`}
                 </div>`;
             }).join("")}
           </div>
-          <div class="dialog-note">${icon("shieldCheck", 16)}<span>只新增还没入库的岗位，不会改你手动维护的「当前状态」列</span></div>
+          <div class="dialog-note">${icon("shieldCheck", 16)}<span>仅新增尚未收录的岗位，不影响您手动维护的「当前状态」列</span></div>
           <div class="dialog-foot">
             <button class="pill pill-light" data-action="close-feishu">取消</button>
-            <button class="pill pill-dark" data-action="confirm-feishu" ${fresh.length ? "" : "disabled"}>${fresh.length ? `写入 ${fresh.length} 条` : "都已在表中"}</button>
+            <button class="pill pill-dark" data-action="confirm-feishu" ${fresh.length ? "" : "disabled"}>${fresh.length ? `写入 ${fresh.length} 条` : "均已收录"}</button>
           </div>
         </div>
       </div>`;
@@ -2619,18 +2619,18 @@
     state.chat = [];
     if (!API) {
       pushChat({ role: "day", text: "12-14" });
-      pushChat({ role: "user", text: "X 上第三方猎头发的帖子别再推给我了" });
-      pushChat({ role: "agent", text: "好。以后 X 直招只认团队本人和公司自己的招聘专员。" });
-      pushChat({ role: "memo", text: "已记到偏好里" });
-      pushChat({ role: "day", text: "今天" });
+      pushChat({ role: "user", text: "请不再推荐第三方猎头在 X 上发布的招聘信息" });
+      pushChat({ role: "agent", text: "已记录。X 直招将仅采纳团队成员及公司招聘专员发布的信息。" });
+      pushChat({ role: "memo", text: "已保存至求职偏好" });
+      pushChat({ role: "day", text: "今日" });
     }
     pushChat(spot ? {
       role: "agent",
-      text: `早。今天推荐了 ${curated.length} 个岗位，${main} 个精选，最值得看的是 ${shortName(spot)}。\n想调整什么直接说，我会记住。`,
-      links: [[`看 ${shortName(spot)}`, "open-drawer", spot.id]]
+      text: `您好，今日为您推荐 ${curated.length} 个岗位，其中 ${main} 个精选，建议优先查看 ${shortName(spot)}。\n如需调整，请直接告知。`,
+      links: [[`查看 ${shortName(spot)}`, "open-drawer", spot.id]]
     } : {
       role: "agent",
-      text: "今天还没有符合偏好的岗位。可以在设置里放宽一点，或者告诉我多去哪里找找。"
+      text: "今日暂无符合您偏好的岗位。您可以在设置中放宽条件，或告知希望增加的信息来源。"
     });
     state.chat.forEach(m => { m.isNew = false; });
     state.chatToEnd = false;
@@ -2640,10 +2640,10 @@
     const manus = API ? spotlightJob() : state.jobs.find(j => j.id === "job-6");
     const mailTo = API ? manus : { companyShort: "Sea AI Lab" };
     return [
-      manus ? `为什么 ${shortName(manus)} 是 ${scoreOf(manus).total} 分？` : "",
-      "以后别推 0–20 人的团队",
-      "X 上多搜 RLVR 相关的帖子",
-      mailTo ? `帮我给 ${shortName(mailTo)} 的负责人写封邮件` : ""
+      manus ? `请说明「${shortName(manus)}」岗位的评分依据` : "",
+      "请不再推荐 0–20 人规模的团队",
+      "请在 X 上增加检索 RLVR",
+      mailTo ? `请为我撰写一封致 ${shortName(mailTo)} 负责人的邮件` : ""
     ].filter(Boolean);
   }
 
@@ -2672,8 +2672,8 @@
     if (/抓|扒|爬|来源|招聘页|渠道|关键词|搜|订阅|网站|careers|rss|https?:\/\//.test(t)) return replyScraper(text, job);
     if (/以后|别推|不要|少推|多推|优先|不看|记住|只看|不考虑|别给我|不想/.test(t)) return replyPref(text);
     if (job) return replyExplain(job);
-    if (/^(你好|hi|hello|在吗|早)/.test(t.trim())) return { text: "在。想聊哪个岗位、改什么偏好，或者让我去哪里多找找，直接说。" };
-    return { text: "原型里我先会这几件事：解释打分、写联系邮件、记住你的偏好、改抓取规则。接上模型以后，别的也能聊。" };
+    if (/^(你好|hi|hello|在吗|早)/.test(t.trim())) return { text: "您好。您可以咨询岗位、调整求职偏好，或增加信息来源。" };
+    return { text: "演示版本支持：说明评分依据、撰写联系邮件、调整求职偏好与信息来源。" };
   }
 
   function replyExplain(job) {
@@ -2683,19 +2683,19 @@
     const top = dims[dims.length - 1];
     const prep = job.rewritesByResume[bestResumeId(job)]?.gaps?.[0];
     return {
-      text: `${shortName(job)} 是 ${sc.total} 分。扣分主要在${lo1[0]}（${lo1[1]}）和${lo2[0]}（${lo2[1]}），${top[0]}最强（${top[1]}）。\n\n${job.analysis.fitSummary}${prep ? `\n\n要投的话，先准备：${prep}` : ""}`,
-      links: [["看完整分析", "open-drawer", job.id]]
+      text: `${shortName(job)} 的匹配评分为 ${sc.total} 分。${top[0]}匹配度最高（${top[1]}），${lo1[0]}（${lo1[1]}）与${lo2[0]}（${lo2[1]}）相对偏低。\n\n${job.analysis.fitSummary}${prep ? `\n\n投递前建议准备：${prep}` : ""}`,
+      links: [["查看完整分析", "open-drawer", job.id]]
     };
   }
 
   const EMAIL_POINTS = {
     "cn-posttrain": {
       en: ["built a GRPO/DPO post-training pipeline with synthetic reasoning data", "set up code-execution evals and kept multi-GPU runs stable"],
-      zh: ["搭过 GRPO/DPO 后训练管线和推理数据合成", "做过代码评测基准，调过多卡训练稳定性"]
+      zh: ["搭建 GRPO/DPO 后训练管线与推理数据合成流程", "构建代码评测基准，优化多卡训练稳定性"]
     },
     "en-harness": {
       en: ["built trace-driven harness iteration for coding agents", "designed sandboxed execution evals and tool-use post-training"],
-      zh: ["做过 trace 驱动的 Agent Harness 迭代", "搭过沙箱执行评测和工具调用后训练"]
+      zh: ["推进 trace 驱动的 Agent Harness 迭代", "搭建沙箱执行评测与工具调用后训练流程"]
     }
   };
   function replyEmail(job) {
@@ -2704,9 +2704,9 @@
     const first = authorParts(job).handle.replace("@", "").split("_")[0];
     const name = first.length >= 3 && !/dev|talent|hr|team|manus/.test(first) ? first[0].toUpperCase() + first.slice(1) : "";
     const email = job.city === "北京"
-      ? `主题：应聘「${job.title}」\n\n您好，\n\n看到${shortName(job)}在招这个岗位。我最近的工作和它比较对口：\n· ${p.zh[0]}\n· ${p.zh[1]}\n\n方便的话想约 20 分钟聊聊，简历在附件。\n\n祝好\n[你的名字]`
+      ? `主题：应聘「${job.title}」\n\n您好，\n\n获悉${shortName(job)}正在招聘该岗位，我近期的工作与岗位要求较为契合：\n· ${p.zh[0]}\n· ${p.zh[1]}\n\n如您方便，希望能与您进行 20 分钟的沟通，简历请见附件。\n\n此致\n敬礼\n[您的姓名]`
       : `Subject: ${job.title}\n\nHi ${name || "there"},\n\nI saw ${job.directKind ? "your post" : "the opening"} for the ${job.title} role at ${shortName(job)}. Two things from my recent work that line up:\n· I ${p.en[0]}\n· I ${p.en[1]}\n\nWould you be open to a 20-minute chat? Resume attached.\n\nBest,\n[Your name]`;
-    return { text: `写好了，按你的${resumeShort(resumeById(rid))}挑了最对口的两点。发之前改一下署名。`, email };
+    return { text: `邮件已撰写完成，内容依据您的${resumeShort(resumeById(rid))}选取了契合度最高的两点。发送前请修改署名。`, email };
   }
 
   function replyScraper(text, job) {
@@ -2717,13 +2717,13 @@
     if (onX && words.length) {
       const n = 7 + (words.join("").length % 6);
       return {
-        text: `可以。X 上加搜 ${words.join("、")}，还是只看团队本人和公司招聘专员发的帖。`,
+        text: `可以。X 将增加检索 ${words.join("、")}，仍仅采纳团队成员及公司招聘专员发布的信息。`,
         proposal: {
           kind: "scraper",
-          title: `X 搜索加上 ${words.join(" / ")}`,
-          changes: [["X 搜索关键词", "", words.join("、")]],
-          check: `试跑过去 7 天：多出 ${n} 条帖，${n - 3} 条是团队本人发的，3 条猎头帖已被过滤`,
-          doneText: "已更新抓取规则，下次同步生效"
+          title: `X 增加检索 ${words.join(" / ")}`,
+          changes: [["X 检索关键词", "", words.join("、")]],
+          check: `近 7 天检索预览：新增 ${n} 条，其中 ${n - 3} 条由团队成员发布，已过滤 3 条猎头信息`,
+          doneText: "检索规则已更新，将于下次同步时生效"
         }
       };
     }
@@ -2734,21 +2734,21 @@
     if (name && !job) {
       const label = name.charAt(0).toUpperCase() + name.slice(1);
       return {
-        text: `好，把 ${label} 的招聘页加进来。页面改版时我会自己修好。`,
+        text: `可以。系统将跟踪 ${label} 的招聘页面，并在页面改版时自动适配。`,
         proposal: {
           kind: "scraper",
-          title: `追踪 ${label} 的招聘页`,
-          changes: [["追踪招聘页", "", label], ...(url ? [["地址", "", url]] : [])],
-          check: "试跑：解析出 6 个岗位，标题、地点、JD 都齐全",
-          doneText: "已加入追踪，下次同步开始抓"
+          title: `跟踪 ${label} 的招聘页面`,
+          changes: [["跟踪招聘页面", "", label], ...(url ? [["地址", "", url]] : [])],
+          check: "检索预览：识别到 6 个岗位，名称、地点与职位描述完整",
+          doneText: "已加入跟踪，将于下次同步时更新"
         }
       };
     }
-    if (job) return { text: `${shortName(job)} 已经在追踪了，来源是${sourceLabel(job)}，${SYNC.syncedAgo}同步过。`, links: [["看这个岗位", "open-drawer", job.id]] };
+    if (job) return { text: `${shortName(job)} 已在跟踪范围内，来源为${sourceLabel(job)}，${SYNC.syncedAgo}同步。`, links: [["查看该岗位", "open-drawer", job.id]] };
     const counts = {};
     state.jobs.forEach(j => { const k = SOURCE_KEY[j.sourceType]; if (k) counts[k] = (counts[k] || 0) + 1; });
     return {
-      text: `现在从这几处找：${Object.entries(counts).map(([k, v]) => `${k} ${v} 个`).join("、")}。想多搜什么词、加哪家公司的招聘页，直接告诉我。`,
+      text: `当前岗位来源：${Object.entries(counts).map(([k, v]) => `${k} ${v} 个`).join("、")}。如需增加关键词或公司，请直接告知。`,
       links: [["来源设置", "open-prefs"]]
     };
   }
@@ -2778,23 +2778,23 @@
     if (/0\s*[–\-~到至]\s*20|小团队|早期|初创|创业公司/.test(t)) {
       const v = neg ? (soft ? "downrank" : "hide") : "keep";
       effect.smallTeams = v;
-      title = { hide: "0–20 人的团队不再推荐", downrank: "0–20 人的团队降权", keep: "0–20 人的团队正常推荐" }[v];
+      title = { hide: "不再推荐 0–20 人规模的团队", downrank: "降低 0–20 人规模团队的优先级", keep: "正常推荐 0–20 人规模的团队" }[v];
       changes = [["0–20 人团队", optLabel(SMALL_TEAM_OPTS, cur.smallTeams), optLabel(SMALL_TEAM_OPTS, v)]];
     } else if (cities.length) {
       const only = /只看|只要|只找/.test(t);
       const next = { ...cur.cities };
       regions.forEach(c => { if (only) next[c] = cities.includes(c); else if (cities.includes(c)) next[c] = !neg; });
       effect.cities = next;
-      title = only ? `只看${cities.join("、")}的岗位` : neg ? `不再看${cities.join("、")}的岗位` : `${cities.join("、")}的岗位恢复推荐`;
-      changes = regions.filter(c => cur.cities[c] !== next[c]).map(c => [c, cur.cities[c] ? "看" : "不看", next[c] ? "看" : "不看"]);
+      title = only ? `仅保留${cities.join("、")}的岗位` : neg ? `排除${cities.join("、")}的岗位` : `恢复推荐${cities.join("、")}的岗位`;
+      changes = regions.filter(c => cur.cities[c] !== next[c]).map(c => [c, cur.cities[c] ? "纳入" : "排除", next[c] ? "纳入" : "排除"]);
     } else if (/签证|visa|(^|[^a-z])ep([^a-z]|$)/.test(t)) {
       effect.needVisa = !/不需要|不用/.test(t);
-      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位要能办签证` : "不再要求签证担保";
-      changes = [["签证担保", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
+      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位须提供工作签证` : "不限工作签证";
+      changes = [["工作签证", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
     } else if (/wlb|加班|996|卷|work.?life/.test(t)) {
       effect.wlbMin = /只看好|很好|必须好/.test(t) ? "good" : "mid";
-      title = effect.wlbMin === "good" ? "只看 WLB 好的公司" : "WLB 太差的公司不再推荐";
-      changes = [["WLB 底线", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
+      title = effect.wlbMin === "good" ? "仅限工作强度良好的公司" : "工作强度须为中等及以上";
+      changes = [["工作强度", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
     } else if (dirs.length) {
       const v = neg ? (soft ? 1 : 0) : 3;
       effect.directions = Object.fromEntries(dirs.map(d => [d, v]));
@@ -2805,28 +2805,28 @@
       effect.agencyFilter = true;
       effect.blockedAdd = words;
       title = `屏蔽${words.join("、")}`;
-      changes = [["不看", "", words.join("、")]];
+      changes = [["屏蔽", "", words.join("、")]];
     } else {
       const note = text.replace(/^(请|帮我)?(记住|以后)[，,：:\s]*/, "").trim() || text.trim();
       effect.notesAdd = [note];
-      title = `记住：${note}`;
-      changes = [["记住", "", note]];
+      title = `备注：${note}`;
+      changes = [["备注", "", note]];
     }
     const next = applyEffect(effect, cloneSettings(cur));
     const was = new Set(prefHidden(cur).map(j => j.id));
     const gone = prefHidden(next).filter(j => !was.has(j.id));
     const back = state.jobs.filter(j => was.has(j.id) && prefVisibleWith(j, next));
-    const check = gone.length ? `会收起 ${gone.length} 个岗位：${gone.map(j => shortName(j)).join("、")}`
-      : back.length ? `会恢复 ${back.length} 个岗位：${back.map(j => shortName(j)).join("、")}`
-      : "不影响现在看板上的岗位，下次同步开始生效";
-    return { text: "好，确认后我就记住：", proposal: { kind: "pref", title, changes, check, effect } };
+    const check = gone.length ? `将折叠 ${gone.length} 个岗位：${gone.map(j => shortName(j)).join("、")}`
+      : back.length ? `将恢复 ${back.length} 个岗位：${back.map(j => shortName(j)).join("、")}`
+      : "当前岗位不受影响，将于下次同步时生效";
+    return { text: "请确认以下修改：", proposal: { kind: "pref", title, changes, check, effect } };
   }
 
   function renderProposal(m) {
     const p = m.proposal;
     const done = p.status === "applied"
       ? `<span class="prop-status">${icon("check", 14, "", 2.6)}${esc(p.doneText)}</span>`
-      : p.status === "dismissed" ? `<span class="prop-status is-off">没有改</span>` : "";
+      : p.status === "dismissed" ? `<span class="prop-status is-off">未修改</span>` : "";
     const rows = p.changes.length
       ? p.changes.map(([label, from, to]) => `
           <div class="prop-row">
@@ -2834,16 +2834,16 @@
             ${from ? `<s>${esc(from)}</s>${icon("arrowRight", 12, "", 2.4)}` : `<span class="prop-plus">+</span>`}
             <b>${esc(to)}</b>
           </div>`).join("")
-      : `<div class="prop-row"><b>和现在的设置一样</b></div>`;
+      : `<div class="prop-row"><b>与当前设置一致</b></div>`;
     return `
       <div class="prop ${p.status ? "is-done" : ""}">
-        <div class="prop-head">${icon(p.kind === "pref" ? "sliders" : "search", 14)}<span>${p.kind === "pref" ? "偏好" : "抓取规则"}</span>${p.status ? "" : `<span class="prop-tag">待确认</span>`}</div>
+        <div class="prop-head">${icon(p.kind === "pref" ? "sliders" : "search", 14)}<span>${p.kind === "pref" ? "求职偏好" : "检索规则"}</span>${p.status ? "" : `<span class="prop-tag">待确认</span>`}</div>
         <div class="prop-title">${esc(p.title)}</div>
         <div class="prop-rows">${rows}</div>
         <div class="prop-check">${icon("shieldCheck", 14)}<span>${esc(p.check)}</span></div>
         <div class="prop-actions">${done || `
-          <button class="pill pill-ghost pill-sm" data-action="dismiss-proposal" data-id="${m.id}">算了</button>
-          <button class="pill pill-dark pill-sm" data-action="apply-proposal" data-id="${m.id}">${icon("check", 14, "", 2.6)}${p.kind === "pref" ? "记住" : "确认修改"}</button>`}
+          <button class="pill pill-ghost pill-sm" data-action="dismiss-proposal" data-id="${m.id}">取消</button>
+          <button class="pill pill-dark pill-sm" data-action="apply-proposal" data-id="${m.id}">${icon("check", 14, "", 2.6)}确认修改</button>`}
         </div>
       </div>`;
   }
@@ -2869,18 +2869,18 @@
       if (modal) return "";
       const { x, y } = bubbleXY();
       const enter = state.enter === "fab" || (firstRender && !reducedMotion);
-      return `<button class="chat-bubble ${left ? "on-left" : ""} ${enter ? "is-entering" : ""}" style="--bx:${x}px;--by:${y}px" data-action="open-chat" aria-label="Ask Me（可以拖到屏幕两侧）" title="点一下聊天，按住可以拖动">Ask Me</button>`;
+      return `<button class="chat-bubble ${left ? "on-left" : ""} ${enter ? "is-entering" : ""}" style="--bx:${x}px;--by:${y}px" data-action="open-chat" aria-label="Ask Me（可拖动至屏幕两侧）" title="点击开始对话，按住可拖动">Ask Me</button>`;
     }
     if (CHAT_APP) return renderAskMe(left);
     return `
-      <section class="chat ${left ? "on-left" : ""} ${state.enter === "chat" ? "is-entering" : ""}" role="dialog" aria-label="和 agent 聊天">
+      <section class="chat ${left ? "on-left" : ""} ${state.enter === "chat" ? "is-entering" : ""}" role="dialog" aria-label="Ask Me 对话">
         <header class="chat-head">
           <span class="chat-avatar">${icon("compass", 16)}</span>
           <div class="chat-id">
             <b>Agent</b>
-            <button class="chat-mem" data-action="open-prefs">记得你的偏好${icon("arrowRight", 12, "", 2.4)}</button>
+            <button class="chat-mem" data-action="open-prefs">您的求职偏好${icon("arrowRight", 12, "", 2.4)}</button>
           </div>
-          <button class="icon-btn" data-action="close-chat" title="收起（Esc）" aria-label="收起聊天">${icon("chevronDown", 18, "", 2.2)}</button>
+          <button class="icon-btn" data-action="close-chat" title="收起（Esc）" aria-label="收起">${icon("chevronDown", 18, "", 2.2)}</button>
         </header>
         <div class="chat-log" id="chat-log" data-scroll="chat-log">
           ${state.chat.map(renderMsg).join("")}
@@ -2888,7 +2888,7 @@
         </div>
         <div class="chat-chips">${quickPrompts().map(q => `<button class="chat-chip" data-action="quick-chat" data-text="${esc(q)}">${esc(q)}</button>`).join("")}</div>
         <div class="chat-compose">
-          <textarea id="chat-input" data-draft rows="1" placeholder="问点什么，或者告诉它以后怎么找" aria-label="给 agent 发消息">${esc(state.drafts["chat-input"] || "")}</textarea>
+          <textarea id="chat-input" data-draft rows="1" placeholder="请输入您的问题或需求" aria-label="给 Ask Me 发消息">${esc(state.drafts["chat-input"] || "")}</textarea>
           <button class="chat-send" data-action="send-chat" aria-label="发送">${icon("arrowUp", 17, "", 2.4)}</button>
         </div>
       </section>`;
@@ -2900,7 +2900,7 @@
     const conv = state.conv;
     const msgs = conv ? conv.messages : [];
     const busy = state.sending ? "disabled" : "";
-    const sub = state.histOpen ? "以前的对话" : conv && conv.title ? conv.title : "新对话";
+    const sub = state.histOpen ? "历史对话" : conv && conv.title ? conv.title : "新对话";
     let body;
     if (state.histOpen) {
       body = `
@@ -2909,13 +2909,13 @@
             <div class="chat-hist-row ${conv && conv.id === c.id ? "is-on" : ""}">
               <button class="chat-hist-item" data-action="open-conv" data-id="${c.id}"><b>${esc(c.title)}</b><span>${esc(whenShort(c.updatedAt))}</span></button>
               ${delButton("del-conv", c.id, c.title)}
-            </div>`).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
+            </div>`).join("") : `<p class="chat-hint">历史对话将显示在此处</p>`}
         </div>`;
     } else {
       const empty = !msgs.length && !(conv && state.reply && state.reply.convId === conv.id);
       body = `
         <div class="chat-log" id="chat-log" data-scroll="chat-log">
-          ${empty ? `<p class="chat-hint">问岗位、问简历，或者让它改看板上的任何东西。改动会先给你看，点了「记住」才生效。</p>` : renderLog(conv)}
+          ${empty ? `<p class="chat-hint">您可以咨询岗位与简历相关问题，或提出看板调整需求。所有修改均需经您确认后方可生效。</p>` : renderLog(conv)}
         </div>
         ${empty ? `<div class="chat-chips">${homePrompts().map(q => `<button class="chat-chip" data-action="quick-main" data-text="${esc(q)}">${esc(q)}</button>`).join("")}</div>` : ""}
         ${renderComposer("side")}`;
@@ -2925,7 +2925,7 @@
         <header class="chat-head">
           <span class="chat-avatar">${icon("compass", 16)}</span>
           <div class="chat-id"><b>Ask Me</b><span class="chat-sub">${esc(sub)}</span></div>
-          <button class="icon-btn ${state.histOpen ? "is-on" : ""}" data-action="toggle-history" title="以前的对话" aria-label="以前的对话" aria-pressed="${state.histOpen}" ${busy}>${icon("clock", 18)}</button>
+          <button class="icon-btn ${state.histOpen ? "is-on" : ""}" data-action="toggle-history" title="历史对话" aria-label="历史对话" aria-pressed="${state.histOpen}" ${busy}>${icon("clock", 18)}</button>
           <button class="icon-btn" data-action="new-chat" title="新对话" aria-label="新对话" ${busy}>${icon("plus", 18, "", 2.2)}</button>
           <button class="icon-btn" data-action="close-chat" title="收起（Esc）" aria-label="收起">${icon("chevronDown", 18, "", 2.2)}</button>
         </header>
@@ -2987,19 +2987,19 @@
     const pending = state.prefSuggestions.length + replies;
     const platformNews = USER && USER.admin ? (USER.pendingAccounts || 0) + (USER.newFeedback || 0) : 0;
     const onPlatform = state.view === "platform";
-    const settingsTip = replies ? `设置 · 管理员回复了你的意见` : pending ? `设置 · ${pending} 条建议待确认` : "设置";
+    const settingsTip = replies ? `设置 · 管理员已回复您的意见` : pending ? `设置 · ${pending} 条建议待确认` : "设置";
     return `
       <header class="topbar">
         <div class="topbar-inner">
           ${renderClock()}
           <div class="topbar-end">
-            <button class="pill pill-light" data-action="open-report" title="打开今天的日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
+            <button class="pill pill-light" data-action="open-report" title="查看求职日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
             <button class="pill pill-light ${pending ? "has-dot" : ""}" data-action="open-prefs" title="${settingsTip}">${icon("sliders", 15)}<span class="hide-sm">设置</span></button>
-            <button class="pill pill-light" data-action="open-sources" title="岗位从哪里来">${icon("plug", 15)}<span class="hide-sm">数据源</span></button>
-            ${PLATFORM ? `<button class="pill ${onPlatform ? "pill-dark" : "pill-light"} ${platformNews && !onPlatform ? "has-dot" : ""}" data-action="toggle-platform" aria-pressed="${onPlatform}" title="${platformNews ? `平台 · ${USER.pendingAccounts ? `${USER.pendingAccounts} 个账号等你通过` : ""}${USER.pendingAccounts && USER.newFeedback ? "，" : ""}${USER.newFeedback ? `${USER.newFeedback} 条新意见` : ""}` : "平台：花费、账号和各项流水"}">${icon("chart", 15, "", 2.2)}<span class="hide-sm">平台</span></button>` : ""}
-            <button class="pill pill-light" data-action="open-add" title="添加一个岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>
+            <button class="pill pill-light" data-action="open-sources" title="管理岗位数据来源">${icon("plug", 15)}<span class="hide-sm">数据源</span></button>
+            ${PLATFORM ? `<button class="pill ${onPlatform ? "pill-dark" : "pill-light"} ${platformNews && !onPlatform ? "has-dot" : ""}" data-action="toggle-platform" aria-pressed="${onPlatform}" title="${platformNews ? `平台 · ${USER.pendingAccounts ? `${USER.pendingAccounts} 个账号待审核` : ""}${USER.pendingAccounts && USER.newFeedback ? "，" : ""}${USER.newFeedback ? `${USER.newFeedback} 条待处理意见` : ""}` : "平台：费用、账号与运行记录"}">${icon("chart", 15, "", 2.2)}<span class="hide-sm">平台</span></button>` : ""}
+            <button class="pill pill-light" data-action="open-add" title="添加岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>
             <button class="icon-btn icon-btn-lg" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${icon(state.theme === "dark" ? "sun" : "moon", 18)}</button>
-            ${ADMIN ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="把收藏的岗位推送到飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
+            ${ADMIN ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="将收藏岗位推送至飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
           </div>
         </div>
       </header>`;
@@ -3207,7 +3207,7 @@
         if (state.settingsDraft) applyEffect(s.effect, state.settingsDraft);
         toast("已采纳，设置已更新");
       } else {
-        toast("已忽略这条建议");
+        toast("已忽略该建议");
       }
       relayout();
     };
@@ -3235,20 +3235,20 @@
     if (n >= OWN_MAX[field]) { toast(`最多 ${OWN_MAX[field]} 个`); return; }
     if (field === "cities") {
       const label = placeLabel(v);
-      if (!label) { toast(`没找到「${v}」，换成城市或国家的中文名试试`); return; }
+      if (!label) { toast(`未找到「${v}」，请使用城市或国家的中文名称`); return; }
       d.cities = { ...d.cities, [label]: true };
     } else if (field === "bloggers") {
       const m = v.match(/(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})/i);
       const handle = (m ? m[1] : v).replace(/^@/, "").toLowerCase();
-      if (!/^[a-z0-9_]{1,15}$/.test(handle)) { toast("X 账号只能有字母、数字和下划线，比如 @ai_jobs"); return; }
+      if (!/^[a-z0-9_]{1,15}$/.test(handle)) { toast("X 账号仅可包含字母、数字和下划线，例如 @ai_jobs"); return; }
       d.bloggers = d.bloggers || [];
       if (!d.bloggers.includes(handle)) d.bloggers.push(handle);
     } else if (field === "following") {
-      if (v.length < 2 || v.length > 60) { toast("公司名 2–60 个字"); return; }
+      if (v.length < 2 || v.length > 60) { toast("公司名称须为 2–60 个字符"); return; }
       d.following = d.following || [];
       if (!d.following.some(x => x.toLowerCase() === v.toLowerCase())) d.following.push(v);
     } else {
-      if (v.length > 20) { toast("20 个字以内"); return; }
+      if (v.length > 20) { toast("请控制在 20 个字以内"); return; }
       if (!(v in d[field])) d[field] = { ...d[field], [v]: 3 };
     }
     const input = document.getElementById(`own-${field}`);
@@ -3275,7 +3275,7 @@
     const delta = prefHidden().length - before;
     state.footShown = false;
     relayout();
-    const saved = `已保存${delta > 0 ? `，收起了 ${delta} 个岗位` : delta < 0 ? `，恢复了 ${-delta} 个岗位` : ""}`;
+    const saved = `已保存${delta > 0 ? `，已折叠 ${delta} 个岗位` : delta < 0 ? `，已恢复 ${-delta} 个岗位` : ""}`;
     if (!API) { toast(saved); return; }
     const { following = [], bloggers = [], ...settings } = state.settings;
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -3289,7 +3289,7 @@
     let res = null;
     chain = chain.then(r => { res = r; });
     const failed = err => { problems.push(err.message); }; // e.g. no such account on X
-    const kept = what => () => { problems.push(`有${what}没删掉，稍后再试`); }; // still in the draft as removed, so 保存 stays there to try again
+    const kept = what => () => { problems.push(`部分${what}删除失败，请稍后重试`); }; // still in the draft as removed, so 保存 stays there to try again
     added.forEach(name => { chain = chain.then(() => api("POST", "/api/following", { name }).catch(failed)); });
     removed.forEach(name => { chain = chain.then(() => api("DELETE", `/api/following/${encodeURIComponent(name)}`).catch(kept("公司"))); });
     blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(failed)); });
@@ -3297,11 +3297,11 @@
     chain.then(() => Promise.all([refreshFollowing(), refreshBloggers(), reloadJobs()])).then(() => {
       relayout();
       if (problems.length) { toast(problems[0]); return; }
-      if (res && res.renamed) toast("已保存，正在按新的方向和公司类型重新打分");
-      else if (res && res.rescore) toast("已保存，正在给新进来的岗位打分");
-      else toast(added.length ? `${saved}，正在找 ${added.length} 家公司的招聘页` : saved);
+      if (res && res.renamed) toast("已保存，正在根据新的偏好重新评分");
+      else if (res && res.rescore) toast("已保存，正在对新增岗位进行评分");
+      else toast(added.length ? `${saved}，正在检索 ${added.length} 家公司的招聘页面` : saved);
       if (res && res.rescore) setTimeout(pollScoring, 1500);
-    }).catch(() => toast("设置没存到服务器，稍后再试"));
+    }).catch(() => toast("设置保存失败，请稍后重试"));
   }
   function refreshBloggers() {
     return api("GET", "/api/bloggers").then(out => {
@@ -3326,7 +3326,7 @@
       method,
       headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined
-    }).catch(() => { throw new Error("连不上服务器，稍后再试"); }).then(r => {
+    }).catch(() => { throw new Error("网络连接失败，请稍后重试"); }).then(r => {
       if (r.status === 401) {
         location.href = "/login"; // signed out (elsewhere, or the session ran out)
         return new Promise(() => {});
@@ -3337,7 +3337,7 @@
     });
   }
   function saveAction(id, kind, on) {
-    api("POST", `/api/jobs/${id}/actions`, { kind, on }).catch(() => toast("没存到服务器，稍后再试"));
+    api("POST", `/api/jobs/${id}/actions`, { kind, on }).catch(() => toast("保存失败，请稍后重试"));
   }
 
   // Closing the 设置 sheet drops unsaved edits; say so instead of losing them silently.
@@ -3348,7 +3348,7 @@
     state.settingsDraft = null;
     state.footShown = false;
     render();
-    if (dropped) toast("没保存的改动已丢弃");
+    if (dropped) toast("未保存的修改已放弃");
   }
 
   function sendChat(raw) {
@@ -3378,8 +3378,8 @@
     if (accept && p.kind === "pref") {
       applyEffect(p.effect, state.settings);
       if (state.settingsDraft) applyEffect(p.effect, state.settingsDraft);
-      p.doneText = "已记住";
-      pushChat({ role: "memo", text: "已记到偏好里" });
+      p.doneText = "已保存";
+      pushChat({ role: "memo", text: "已保存至求职偏好" });
       relayout();
       return;
     }
@@ -3399,7 +3399,7 @@
       let ok = false;
       try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
       ta.remove();
-      toast(ok ? okMsg : "浏览器不允许复制，请手动选中复制");
+      toast(ok ? okMsg : "浏览器不支持自动复制，请手动复制");
     };
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(() => toast(okMsg), fallback);
     else fallback();
@@ -3413,7 +3413,7 @@
         state.bookmarked.delete(id);
         state.liked.delete(id);
         if (state.drawerJobId === id) state.drawerJobId = null;
-        toast("已隐藏，会用来更新偏好建议");
+        toast("已隐藏，将用于优化推荐");
       } else {
         state.hidden.delete(id);
         toast("已恢复显示");
@@ -3447,7 +3447,7 @@
   }
   function importBatch(items) {
     state.adding = true;
-    toast(`正在读 ${items.length} 个岗位并打分…`);
+    toast(`正在解析 ${items.length} 个岗位并评分…`);
     const host = u => String(u || "").toLowerCase();
     const body = { items: items.slice(0, 100).map(x => ({
       source: x.source || (host(x.url).includes("zhipin.com") ? "boss" : host(x.url).includes("maimai.cn") ? "maimai" : host(x.url).includes("linkedin.com") ? "linkedin" : "manual"),
@@ -3459,9 +3459,9 @@
         res.jobs.filter(j => !known.has(j.id)).forEach(j => state.jobs.unshift(j));
         clearAddDraft();
         relayout();
-        toast(`带回 ${res.received} 个，新的 ${res.new} 个，${res.jobs.length} 个上了看板`);
+        toast(`共导入 ${res.received} 个，新增 ${res.new} 个，收录 ${res.jobs.length} 个`);
       })
-      .catch(err => toast(err.message || "导入失败，稍后再试"))
+      .catch(err => toast(err.message || "导入失败，请稍后重试"))
       .finally(() => { state.adding = false; });
   }
 
@@ -3478,7 +3478,7 @@
     }
     const readsPage = API && jd.length >= 30;
     if ((!company || !title) && !readsPage) {
-      toast(API ? "填上公司和岗位，或者把岗位页面整页粘进来" : "至少填写公司和岗位");
+      toast(API ? "请填写公司与岗位，或粘贴岗位页面内容" : "请填写公司与岗位");
       return;
     }
     const finish = job => {
@@ -3493,10 +3493,10 @@
     if (API) {
       if (state.adding) return;
       state.adding = true;
-      toast(company && title && city ? "正在打分，大约 10 秒…" : "正在认公司和岗位，再打分，大约 20 秒…");
+      toast(company && title && city ? "正在评分，约需 10 秒…" : "正在识别并评分，约需 20 秒…");
       api("POST", "/api/jobs", { company, title, city, url: (d["manual-url"] || "").trim() || null, jd })
         .then(finish)
-        .catch(err => toast(err.message || "添加失败，稍后再试"))
+        .catch(err => toast(err.message || "添加失败，请稍后重试"))
         .finally(() => { state.adding = false; });
       return;
     }
@@ -3524,20 +3524,20 @@
       wlbTag: "WLB 待核查",
       wlbLevel: null,
       salaryHint: "暂无公开薪资数据",
-      oneLine: jd ? jd.slice(0, 88) : "你刚手动添加的岗位，已完成初评。",
+      oneLine: jd ? jd.slice(0, 88) : "您手动添加的岗位，已完成初步评估。",
       scoresByResume: {
         "cn-posttrain": { total: 84, dims: { direction: 88, skills: 84, seniority: 82, companyWlb: 78, constraints: 90 } },
         "en-harness": { total: 81, dims: { direction: 84, skills: 80, seniority: 82, companyWlb: 78, constraints: 86 } }
       },
       analysis: {
-        companyMoves: "已加入公司追踪队列，下次同步会补上近期论文、开源和融资动态。",
-        jdSubtext: jd || "补充 JD 正文后，会抽取真实考察点。",
+        companyMoves: "已加入公司跟踪列表，下次同步时将补充近期论文、开源及融资动态。",
+        jdSubtext: jd || "补充职位描述后，将提取核心考察要点。",
         wlbCheck: "正在检索公开口碑。",
-        compInterview: "暂时没有可靠的公开薪资数据，系统不会编造。",
-        fitSummary: "已和你的简历做了初步对照。补充完整 JD 后会生成逐条改写建议。"
+        compInterview: "暂无可靠的公开薪资数据。",
+        fitSummary: "已与您的简历完成初步对照。补充完整职位描述后，将生成逐项优化建议。"
       },
       rewritesByResume: {
-        "cn-posttrain": { strategy: "把和这个岗位最相关的训练、评测量化成果放到第一屏。", items: [], gaps: ["补充完整 JD 后再生成逐条改写。"] },
+        "cn-posttrain": { strategy: "将与该岗位最相关的训练、评测量化成果置于简历首屏。", items: [], gaps: ["补充完整职位描述后，将生成逐项优化建议。"] },
         "en-harness": { strategy: "Lead with reproducible evaluation and agent runtime metrics.", items: [], gaps: [] }
       }
     };
@@ -3572,7 +3572,7 @@
     if (!el) return;
     const id = el.dataset.id;
     if (!ADMIN && MEMBER_BLOCKED.has(el.dataset.action)) {
-      toast("只有管理员能用");
+      toast("仅限管理员操作");
       return;
     }
 
@@ -3651,11 +3651,11 @@
         const name = sourceSwitch(src);
         if (src.kind === "auto") {
           const on = state.settings.sources[name] === false;
-          saveSources({ ...state.settings.sources, [name]: on }, on ? "已开启公司官网" : "已关闭公司官网：每天不再读，看板上也不再显示").catch(() => {});
+          saveSources({ ...state.settings.sources, [name]: on }, on ? "已启用公司官网" : "已停用公司官网：停止更新，相关岗位不再显示").catch(() => {});
         } else if (!src.enabled) {
           startLogin(src.key);
         } else {
-          saveSources({ ...state.settings.sources, [name]: false }, `已关闭${src.name}：助手不再去看，看板上也不再显示它的岗位`).catch(() => {});
+          saveSources({ ...state.settings.sources, [name]: false }, `已停用${src.name}：停止检索，相关岗位不再显示`).catch(() => {});
           if (src.state && src.state.running) api("POST", `/api/agent/${src.key}/stop`).catch(() => {});
         }
         break;
@@ -3667,24 +3667,24 @@
         startLogin(el.dataset.key, "check", true);
         break;
       case "source-xrun":
-        api("POST", "/api/x/run").then(() => { toast("开始搜 X，读完和打完分大约要两三分钟"); refreshSources(false); }).catch(err => toast(err.message));
+        api("POST", "/api/x/run").then(() => { toast("已开始检索 X，预计需要两至三分钟"); refreshSources(false); }).catch(err => toast(err.message));
         break;
       case "source-run":
-        api("POST", `/api/agent/${el.dataset.key}/run`).then(() => { toast("助手开始看了，每页停几十秒，看完会自动刷新"); refreshSources(false); }).catch(err => toast(err.message));
+        api("POST", `/api/agent/${el.dataset.key}/run`).then(() => { toast("已开始检索，完成后将自动刷新"); refreshSources(false); }).catch(err => toast(err.message));
         break;
       case "source-stop":
-        api("POST", `/api/agent/${el.dataset.key}/stop`).then(() => toast("好，助手看完这一页就停")).catch(err => toast(err.message));
+        api("POST", `/api/agent/${el.dataset.key}/stop`).then(() => toast("当前页面浏览完成后将停止")).catch(err => toast(err.message));
         break;
       case "source-logout": {
         const src = state.sources.find(x => x.key === el.dataset.key);
         api("POST", `/api/agent/${el.dataset.key}/logout`).then(() => {
-          toast(`已退出${src ? src.name : ""}，助手不再用你的账号去看`);
+          toast(`已退出${src ? src.name : ""}，系统将不再使用您的账号进行检索`);
           return refreshSources(true);
         }).catch(err => toast(err.message));
         break;
       }
       case "source-clear":
-        api("POST", `/api/agent/${el.dataset.key}/clear`).then(() => { toast("好的，助手之后照常去看"); refreshSources(false); }).catch(err => toast(err.message));
+        api("POST", `/api/agent/${el.dataset.key}/clear`).then(() => { toast("已恢复自动检索"); refreshSources(false); }).catch(err => toast(err.message));
         break;
       case "login-go":
         if (state.login) {
@@ -3701,7 +3701,7 @@
       case "check-done":
         if (state.login) {
           const key = state.login.key;
-          api("POST", `/api/agent/${key}/clear`).then(() => { closeLogin(); toast("好的，助手之后照常去看"); refreshSources(false); }).catch(err => toast(err.message));
+          api("POST", `/api/agent/${key}/clear`).then(() => { closeLogin(); toast("已恢复自动检索"); refreshSources(false); }).catch(err => toast(err.message));
         }
         break;
       case "login-close":
@@ -3717,14 +3717,14 @@
       case "acct-nickname-save": {
         const nickname = (state.drafts["acct-nickname"] || "").trim();
         if (!nickname) {
-          toast("起个昵称吧");
+          toast("请输入昵称");
           break;
         }
         api("PUT", "/api/me", { nickname }).then(res => {
           USER.nickname = res.nickname;
           state.acctEdit = null;
           render();
-          toast("昵称改好了");
+          toast("昵称已更新");
         }).catch(err => toast(err.message));
         break;
       }
@@ -3741,7 +3741,7 @@
         const oldPw = state.drafts["pw-old"] || "";
         const newPw = state.drafts["pw-new"] || "";
         if ((USER.hasPassword && !oldPw) || newPw.length < 8) {
-          toast(USER.hasPassword && !oldPw ? "先填原密码" : "新密码至少 8 位");
+          toast(USER.hasPassword && !oldPw ? "请输入原密码" : "新密码不得少于 8 位");
           break;
         }
         api("POST", "/api/auth/password", { old: oldPw, new: newPw }).then(() => {
@@ -3751,7 +3751,7 @@
           USER.hasPassword = true;
           state.acctEdit = null;
           render();
-          toast(first ? `密码设好了，以后也能用账号 ${USER.username} 登录` : "密码改好了，其他地方的登录都已退出");
+          toast(first ? `密码设置成功，可使用账号 ${USER.username} 登录` : "密码已更新，其他设备已退出登录");
         }).catch(err => toast(err.message));
         break;
       }
@@ -3759,7 +3759,7 @@
         api("POST", "/api/auth/logout").finally(() => { location.href = "/login"; });
         break;
       case "acct-approve":
-        api("POST", `/api/accounts/${id}/approve`).then(() => { toast("已通过，对方现在可以登录了"); loadPlatform(); }).catch(err => toast(err.message));
+        api("POST", `/api/accounts/${id}/approve`).then(() => { toast("已审核通过，该账号可以登录"); loadPlatform(); }).catch(err => toast(err.message));
         break;
       case "acct-remove":
         if (String(state.removeId) !== String(id)) {
@@ -3767,11 +3767,11 @@
           render();
           break;
         }
-        api("POST", `/api/accounts/${id}/remove`).then(() => { state.removeId = null; toast("已移除，连同这个账号的数据"); loadPlatform(); }).catch(err => toast(err.message));
+        api("POST", `/api/accounts/${id}/remove`).then(() => { state.removeId = null; toast("已移除该账号及其全部数据"); loadPlatform(); }).catch(err => toast(err.message));
         break;
       case "acct-role": {
         const admin = el.dataset.val === "1";
-        api("POST", `/api/accounts/${id}/role`, { admin }).then(() => { toast(admin ? "已设为管理员" : "已改回成员"); loadPlatform(); }).catch(err => toast(err.message));
+        api("POST", `/api/accounts/${id}/role`, { admin }).then(() => { toast(admin ? "已设为管理员" : "已设为成员"); loadPlatform(); }).catch(err => toast(err.message));
         break;
       }
       case "toggle-platform":
@@ -3789,7 +3789,7 @@
       case "plat-reply-send": {
         const text = (state.drafts[`reply-${id}`] || "").trim();
         if (!text) {
-          toast("写点什么再回复");
+          toast("请输入回复内容");
           break;
         }
         api("POST", `/api/admin/feedback/${id}/reply`, { text }).then(item => {
@@ -3797,7 +3797,7 @@
           state.replyId = null;
           if (state.platform) state.platform.feedback = state.platform.feedback.map(f => f.id === item.id ? { ...f, ...item } : f);
           render();
-          toast("已回复，对方会在设置里看到");
+          toast("回复已发送，对方可在设置页面查看");
         }).catch(err => toast(err.message));
         break;
       }
@@ -3841,12 +3841,12 @@
       case "toggle-like":
         if (state.liked.has(id)) {
           state.liked.delete(id);
-          toast("已取消「很匹配」");
+          toast("已取消「高度匹配」标记");
           saveAction(id, "like", false);
         } else {
           state.liked.add(id);
           state.hidden.delete(id);
-          toast("已标记很匹配，会用来更新偏好建议");
+          toast("已标记为高度匹配，将用于优化推荐");
           saveAction(id, "like", true);
         }
         render();
@@ -3861,7 +3861,7 @@
         break;
       case "open-feishu-batch":
         if (!state.bookmarked.size) {
-          toast("先收藏至少 1 个岗位");
+          toast("请至少收藏 1 个岗位");
           return;
         }
         state.feishuIds = [...state.bookmarked];
@@ -3883,9 +3883,9 @@
               fresh.forEach(x => state.pushed.add(x));
               state.feishuIds = null;
               render();
-              toast(res.skipped ? `已写入飞书 ${res.created} 条，${res.skipped} 条表里已有` : `已写入飞书 ${res.created} 条`);
+              toast(res.skipped ? `已写入飞书 ${res.created} 条，${res.skipped} 条已存在` : `已写入飞书 ${res.created} 条`);
             })
-            .catch(err => { el.disabled = false; toast(err.message || "写入飞书失败，稍后再试"); })
+            .catch(err => { el.disabled = false; toast(err.message || "写入飞书失败，请稍后重试"); })
             .finally(() => { state.pushing = false; });
           return;
         }
@@ -3897,7 +3897,7 @@
       }
       case "set-weight": {
         const d = editDraft()[el.dataset.field];
-        d[el.dataset.key] = ((d[el.dataset.key] ?? 2) + 3) % 4; // 优先 → 可以 → 少推 → 不看 → 优先
+        d[el.dataset.key] = ((d[el.dataset.key] ?? 2) + 3) % 4; // 优先 → 可接受 → 次要 → 不考虑 → 优先
         render();
         break;
       }
@@ -3980,7 +3980,7 @@
         openConversation(id);
         break;
       case "go-board":
-        // Leaving an interview started again from 设置: nothing changes until 就这样.
+        // Leaving an interview started again from 设置: nothing changes until 确认并开始匹配.
         state.view = "board";
         state.conv = null;
         state.picks.clear();
@@ -4097,14 +4097,14 @@
         if (CHAT_APP) {
           if (state.sending) {
             render();
-            toast("上一条还在回答，等它写完");
+            toast("上一条消息正在回复，请稍候");
             break;
           }
           state.conv = null; // a fresh conversation about this job
           state.histOpen = false;
           state.askJob = job.id;
         }
-        sendChat(`为什么 ${shortName(job)} 是 ${scoreOf(job).total} 分？还能怎么准备？`);
+        sendChat(`请说明「${shortName(job)} · ${job.title}」的评分依据，并提供准备建议`);
         break;
       }
       case "accept-pref":
@@ -4362,7 +4362,7 @@
   if (state.sheet === "sources") refreshSources(false);
   if (state.sheet === "prefs") loadMyFeedback();
   if (state.view === "platform") loadPlatform();
-  if (bound) toast(bound === "github" ? "GitHub 绑好了，以后也能用它登录" : "这个 GitHub 账号已经绑在别的账号上了");
+  if (bound) toast(bound === "github" ? "GitHub 绑定成功，可用于登录" : "该 GitHub 账号已绑定其他账号");
   if (CHAT_APP) {
     if (state.view === "interview") startInterview(false);
     else pollScoring();

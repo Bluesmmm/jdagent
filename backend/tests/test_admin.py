@@ -40,8 +40,8 @@ def test_spend_is_counted_per_singapore_day_purpose_and_account(board):
     assert out["today"] == {"spend": 0.35, "calls": 3, "failedCalls": 1, "asks": 0, "newJobs": 0, "scored": 0,
                             "activeAccounts": out["today"]["activeAccounts"]}
     assert out["month"]["spend"] == 0.45
-    assert out["spendByPurpose"] == [{"label": "打分", "cny": 0.3}, {"label": "X 招聘帖", "cny": 0.1},
-                                     {"label": "读简历", "cny": 0.05}]
+    assert out["spendByPurpose"] == [{"label": "匹配评分", "cny": 0.3}, {"label": "X 招聘帖", "cny": 0.1},
+                                     {"label": "简历解析", "cny": 0.05}]
     accounts = {a["username"]: a for a in out["accounts"]}
     assert accounts["mia"]["spend"] == 0.35 and accounts["Boss"]["spend"] == 0
     assert accounts["late"]["pending"] and accounts["late"]["ways"] == ["账号密码", "邮箱"]
@@ -66,12 +66,12 @@ def test_runs_and_the_activity_log_read_as_plain_lines(board):
     db.log_event(conn, None, "login", "x")
     out = admin.overview(conn, boss)
     runs = [(r["label"], r["detail"], r["status"]) for r in out["runs"]]
-    assert runs == [("BOSS直聘 · 米娅", "看了 6 个，2 个上看板", "ok"),
-                    ("X 直招", "读了 120 条帖子，4 条是招聘", "ok"),
-                    ("公司官网", "读了 2 家，新岗位 4 个，1 家没读到", "warn")]
+    assert runs == [("BOSS直聘 · 米娅", "浏览 6 个，收录 2 个", "ok"),
+                    ("X 直招", "检索 120 条，其中 4 条为招聘信息", "ok"),
+                    ("公司官网", "更新 2 家，新增岗位 4 个，1 家失败", "warn")]
     assert next(r for r in out["runs"] if r["label"].startswith("BOSS"))["minutes"] == 11
     assert out["scoredByDay"][-1] == 7
-    assert out["events"][0]["who"] == "平台" and out["events"][1] == {"who": "米娅", "what": "传了文件", "detail": "PDF · 打码 5 处",
+    assert out["events"][0]["who"] == "平台" and out["events"][1] == {"who": "米娅", "what": "上传文件", "detail": "PDF · 打码 5 处",
                                                                     "ago": out["events"][1]["ago"]}
 
 
@@ -103,6 +103,6 @@ def test_the_same_thing_done_again_right_after_shows_once(board):
     db.log_event(conn, member, "upload", "PDF")
     db.log_event(conn, member, "login", "账号密码")
     events = admin.overview(conn, boss)["events"]
-    assert [(e["what"], e.get("times")) for e in events] == [("登录", None), ("传了文件", None), ("登录", 3)]
+    assert [(e["what"], e.get("times")) for e in events] == [("登录", None), ("上传文件", None), ("登录", 3)]
     call(conn, "2026-12-18T08:00:00+00:00", "ocr", 0.0004, member)  # rounds to ¥0.00: not a row of 钱花在哪
     assert admin.overview(conn, boss, now=NOW)["spendByPurpose"] == []

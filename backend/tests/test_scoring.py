@@ -45,7 +45,7 @@ def test_system_prompt_holds_everything_shared_across_jobs():
     s = default_settings()
     prompt = build_system_prompt(RESUMES, s)
     assert "GRPO" in prompt and "Agent harness" in prompt
-    assert "后训练（优先）" in prompt and "推理与平台（少推）" in prompt
+    assert "后训练（优先）" in prompt and "推理与平台（次要）" in prompt
     assert JOB["title"] not in prompt  # job-specific text goes in the user message, so the prefix stays cacheable
     assert prompt == build_system_prompt(RESUMES, s)
 
@@ -79,7 +79,7 @@ def test_the_prompt_is_about_the_candidates_own_field():
     chef.update(directions={"中餐主厨": 3, "行政总厨": 2, "西餐": 0}, companyTypes={"高端酒店": 3, "连锁餐饮": 1},
                 cities={"新加坡": True}, needVisa=True, homeCountry="中国")
     prompt = build_system_prompt(RESUMES, chef)
-    assert "中餐主厨（优先）" in prompt and "西餐（不看）" in prompt and "高端酒店（优先）" in prompt
+    assert "中餐主厨（优先）" in prompt and "西餐（不考虑）" in prompt and "高端酒店（优先）" in prompt
     assert "后训练（" not in prompt and "AI 研究" not in prompt  # the AI directions aren't offered (the resume may say it)
     assert "在中国以外工作需要公司担保工作签证" in prompt and "目标地区：新加坡" in prompt
     assert "directions 只能取这些值：中餐主厨、行政总厨、西餐" in prompt

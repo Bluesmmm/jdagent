@@ -67,7 +67,7 @@ def extract_fields(llm: GLMClient, model: str, url: str | None, text: str) -> di
     company = str(out.get("company") or "").strip()
     title = str(out.get("title") or "").strip()
     if not company or not title:
-        raise ValueError("没能从页面里认出公司和岗位")
+        raise ValueError("未能从页面内容中识别公司与岗位")
     return {
         "company": company[:200],
         "title": title[:300],
@@ -146,7 +146,7 @@ def _read(llm: GLMClient, model: str, item: dict) -> dict:
     try:
         if not (fields["company"] and fields["title"]):
             if not out["description"]:
-                raise ValueError("既没有公司和岗位，也没有页面文字")
+                raise ValueError("缺少公司、岗位及页面内容")
             found = extract_fields(llm, model, out["url"], out["description"])
             out["fields"] = {k: fields[k] or found[k] for k in ("company", "title", "city", "salary")}
             out["description"] = found["description"]

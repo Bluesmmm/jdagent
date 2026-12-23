@@ -10,12 +10,12 @@ from .prefs import DIM_KEYS, total_score, verdict_for
 RUBRIC_VERSION = "v1"
 LEVELS = ["初级", "中级", "高级", "专家", "不确定"]
 VISA_VALUES = ["yes", "no", "unknown"]
-WEIGHT_LABEL = {3: "优先", 2: "可以", 1: "少推", 0: "不看"}
+WEIGHT_LABEL = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
 MAX_JD_CHARS = 12000
 
 
 def own_lists(settings: dict) -> tuple[list[str], list[str]]:
-    """The account's own directions and company types (not 不看 ones last: they are named too, so they can be told)."""
+    """The account's own directions and company types (不考虑 ones too: named, they can be told apart)."""
     return list(settings.get("directions") or {}), list(settings.get("companyTypes") or {})
 
 
@@ -24,8 +24,8 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
     company types and regions come from their settings: the board isn't tied to one profession."""
     cities = "、".join(c for c, on in settings["cities"].items() if on) or "不限"
     dirs, types = own_lists(settings)
-    directions = "、".join(f"{d}（{WEIGHT_LABEL.get(settings['directions'][d], '可以')}）" for d in dirs) or "（没有写，按求职画像判断）"
-    kinds = "、".join(f"{t}（{WEIGHT_LABEL.get(settings['companyTypes'][t], '可以')}）" for t in types) or "（没有写）"
+    directions = "、".join(f"{d}（{WEIGHT_LABEL.get(settings['directions'][d], '可接受')}）" for d in dirs) or "（没有写，按求职画像判断）"
+    kinds = "、".join(f"{t}（{WEIGHT_LABEL.get(settings['companyTypes'][t], '可接受')}）" for t in types) or "（没有写）"
     home = settings.get("homeCountry") or "中国"
     visa = f"在{home}以外工作需要公司担保工作签证" if settings.get("needVisa") else "不需要签证担保"
     resume_blocks = "\n\n".join(f"### 简历 {r['id']}（{r['lang']}）\n{r['text'].strip()}" for r in resumes)
@@ -47,7 +47,7 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
         "oneLine": "一句话概括这个岗位做什么，30 字以内",
         "scores": {r["id"]: {k: "0-100 的整数" for k in DIM_KEYS} for r in resumes},
         "bestResume": resumes[0]["id"],
-        "fitSummary": "针对最匹配的那份简历，一句话说能不能投、为什么，60 字以内",
+        "fitSummary": "针对最匹配的那份简历，一句话说明是否建议投递及理由，60 字以内",
         "reasons": ["最多 3 条关键理由，每条 40 字以内"],
     }
     return f"""你是资深的招聘顾问，熟悉候选人所在行业，负责评估岗位和候选人简历的匹配度。只输出一个 JSON 对象，不要输出任何其他文字。
@@ -74,6 +74,7 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
 - constraints 硬性条件：地区、签证、语言、坐班要求能否满足
 参考尺度：90 以上非常匹配；80–89 匹配；70–79 有明显短板；60–69 勉强；60 以下不匹配。
 不要因为不确定就压低分数，也不要假设简历里没写的经历。
+oneLine、fitSummary、reasons 都用正式、专业的书面语，不用口语；提到候选人时称「您」。
 
 ## 输出格式
 {json.dumps(schema, ensure_ascii=False)}

@@ -66,8 +66,8 @@ def _open_pdf(data: bytes):
         return pdfium.PdfDocument(data)
     except pdfium.PdfiumError as exc:
         if "password" in str(exc).lower():
-            raise FileError("这个 PDF 有密码，去掉密码再传") from exc
-        raise FileError("这个 PDF 打不开，可能已经损坏") from exc
+            raise FileError("该 PDF 已加密，请解除密码后上传") from exc
+        raise FileError("该 PDF 无法打开，可能已损坏") from exc
 
 
 def _chars(textpage) -> str:
@@ -237,7 +237,7 @@ def _photo(data: bytes) -> tuple[bytes, str]:
         image = Image.open(io.BytesIO(data))
         image.load()
     except (UnidentifiedImageError, OSError) as exc:
-        raise FileError("这张图片打不开，换一张试试") from exc
+        raise FileError("该图片无法打开，请更换后重试") from exc
     if max(image.size) > MAX_SIDE:
         image.thumbnail((MAX_SIDE, MAX_SIDE))
     buf = io.BytesIO()
@@ -350,9 +350,9 @@ def _enough(text: str) -> bool:
 def read_upload(name: str, data: bytes, *, settings, conn, user_id: int | None = None) -> Result:
     """The masked text of an upload. Raises FileError with a message to show when it can't be read."""
     if not data:
-        raise FileError("文件是空的")
+        raise FileError("文件内容为空")
     if len(data) > MAX_BYTES:
-        raise FileError("文件超过 10 MB 了")
+        raise FileError("文件大小不能超过 10 MB")
     kind = kind_of(name)
     llm = for_user(GLMClient(settings, conn), user_id) if settings.glm_api_key else None
     model = settings.score_model
@@ -361,20 +361,20 @@ def read_upload(name: str, data: bytes, *, settings, conn, user_id: int | None =
     if kind in ("docx", "md", "txt"):
         text = _tidy(_docx(data) if kind == "docx" else _plain(data))
         if not _enough(text):
-            raise FileError("文件里几乎没有文字")
+            raise FileError("文件中未检测到有效文字")
         text, counts = _finish(llm, model, text, {})
         return Result(kind, text[:MAX_CHARS], counts)
 
     if kind == "image":
         if llm is None:
-            raise FileError("现在读不了图片，换成 PDF 或 Word 再传")
+            raise FileError("暂不支持图片解析，请上传 PDF 或 Word 文件")
         image = _photo(data)
         try:
             text = _tidy(_read_pages(llm, [image], user_tag))
         except LLMError as exc:
-            raise FileError("这张图片没读出来，稍后再试，或者换成 PDF") from exc
+            raise FileError("图片解析失败，请稍后重试或改用 PDF") from exc
         if not _enough(text):
-            raise FileError("这张图片里读不到文字")
+            raise FileError("图片中未检测到文字")
         text, counts = _finish(llm, model, text, {})
         return Result(kind, text[:MAX_CHARS], counts, ocr=True)
 
@@ -392,7 +392,7 @@ def read_upload(name: str, data: bytes, *, settings, conn, user_id: int | None =
             return Result(kind, text[:MAX_CHARS], counts, ocr=True)
     if not has_text:
         if llm is None:
-            raise FileError("这个 PDF 里读不到文字，可能是扫描件或图片。导出成文字版的 PDF，或者把内容粘进来")
-        raise FileError("这个 PDF 是扫描件，刚才没读出来，稍后再试")
+            raise FileError("该 PDF 中未检测到文字，可能为扫描件。请导出为文字版 PDF，或直接粘贴内容")
+        raise FileError("该 PDF 为扫描件，解析失败，请稍后重试")
     text, counts = _finish(llm, model, _tidy(own_text), counts, names=names, known=values)
     return Result(kind, text[:MAX_CHARS], counts)

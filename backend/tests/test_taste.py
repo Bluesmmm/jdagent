@@ -186,7 +186,7 @@ def test_the_page_goes_from_batch_to_batch(board, monkeypatch):
     model = Model(["Alpha", "Beta"], ["Gamma"])
     find(conn, owner, model, http), find(conn, owner, model, http)
     started = []
-    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or taste._looking.update({uid: "正在看你的名单"}))
+    monkeypatch.setattr(taste, "start", lambda settings, uid: started.append(uid) or taste._looking.update({uid: "正在分析公司名单"}))
     client = TestClient(api.app)
     assert client.post("/api/auth/login", json={"username": "owner", "password": "owner-password"}).status_code == 200
     page = client.get("/api/company-suggestions").json()
@@ -198,7 +198,7 @@ def test_the_page_goes_from_batch_to_batch(board, monkeypatch):
     assert [c["name"] for c in page["items"]] == ["Gamma"] and page["theme"] == "量化基金" and not started
     assert dict(conn.execute("SELECT name, status FROM company_suggestions").fetchall()) == {"Alpha": "passed", "Beta": "passed", "Gamma": "new"}
     page = client.post("/api/company-suggestions/next").json()  # none is: the old one stays while one is found
-    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["looking"] == "正在看你的名单" and started == [owner]
+    assert [c["name"] for c in page["items"]] == ["Gamma"] and page["looking"] == "正在分析公司名单" and started == [owner]
     taste._looking.clear()
     monkeypatch.setattr(taste, "ADMIN_DAILY_BATCHES", 2)
     assert client.post("/api/company-suggestions/next").status_code == 429
@@ -228,7 +228,7 @@ def test_a_batch_found_in_the_background_takes_the_old_ones_place(board, monkeyp
         return [c["name"] for c in page["items"]], page["note"], page["looking"]
 
     assert look() == (["Beta"], "", "")
-    assert look() == (["Beta"], "这次没找到合适的，过会儿再试", "")  # what was there stays, and the page says why
+    assert look() == (["Beta"], "暂未找到匹配的公司，请稍后重试", "")  # what was there stays, and the page says why
 
 
 def test_a_look_that_a_restart_cut_off_begins_again_with_the_same_kind(board, monkeypatch):
@@ -248,7 +248,7 @@ def test_a_look_that_a_restart_cut_off_begins_again_with_the_same_kind(board, mo
     monkeypatch.setattr(Discovery, "_find", lambda *a: (_ for _ in ()).throw(Cut()))
     with pytest.raises(Cut):
         find(conn, owner, Model(["Alpha"]), http)
-    assert steps == ["正在找像Anthropic、Sakana AI的公司", "正在核对它们的招聘页"]
+    assert steps == ["正在检索与Anthropic、Sakana AI同类的公司", "正在核验招聘信息"]
     assert taste.saved(conn, owner)["next_group"] == 0  # that kind still has its turn
     old = "2026-01-01T00:00:00+00:00"
     conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (member, old))  # long forgotten

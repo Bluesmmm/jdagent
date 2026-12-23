@@ -187,7 +187,7 @@ def test_when_the_reader_fails_a_pdf_falls_back_to_its_own_masked_text(read):
 def test_scans_and_photos_are_read_first_then_masked(read):
     with pytest.raises(FileError, match="扫描件"):
         read("scan.pdf", pdf_bytes(scan=True), key=False)
-    with pytest.raises(FileError, match="读不了图片"):
+    with pytest.raises(FileError, match="暂不支持图片解析"):
         read("cv.png", png_bytes(), key=False)
     FakeGLM.ocr_text = "# 李雷\n\n电话：13912345678\n\n2019 年至今在美团做推荐算法，负责召回和排序。"
     for name, data in (("scan.pdf", pdf_bytes(scan=True)), ("cv.png", png_bytes())):
@@ -206,9 +206,9 @@ def test_word_markdown_and_text_are_masked_too(read):
 
 
 def test_what_cannot_be_read_says_why(read):
-    for name, data, message in (("a.doc", b"x", "老的 .doc"), ("a.exe", b"MZ", "只支持"), ("a.txt", b"", "空的"),
-                                ("big.pdf", b"x" * (MAX_BYTES + 1), "10 MB"), ("bad.docx", b"not a zip", "打不开"),
-                                ("bad.pdf", b"%PDF-1.4 broken", "打不开"), ("short.md", "就几个字".encode(), "几乎没有文字"),
-                                ("bad.png", b"not a picture", "打不开")):
+    for name, data, message in (("a.doc", b"x", "暂不支持 .doc"), ("a.exe", b"MZ", "仅支持"), ("a.txt", b"", "内容为空"),
+                                ("big.pdf", b"x" * (MAX_BYTES + 1), "10 MB"), ("bad.docx", b"not a zip", "无法打开"),
+                                ("bad.pdf", b"%PDF-1.4 broken", "无法打开"), ("short.md", "就几个字".encode(), "未检测到有效文字"),
+                                ("bad.png", b"not a picture", "无法打开")):
         with pytest.raises(FileError, match=message):
             read(name, data)

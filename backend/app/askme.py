@@ -2,7 +2,7 @@
 
 The agent knows the account's 求职画像, preferences and today's best jobs. When the user wants something on their board
 changed, it proposes the change in a block at the end of its reply; the board shows it as a card and nothing changes
-until the user presses 记住 (apply_effect).
+until the user presses 确认修改 (apply_effect).
 """
 from __future__ import annotations
 
@@ -21,10 +21,10 @@ from .places import place_label
 from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text
 
 SOCKET = os.environ.get("ASKME_SOCKET", "/askme/askme.sock")
-WEIGHTS = {3: "优先", 2: "可以", 1: "少推", 0: "不看"}
-SMALL = {"keep": "正常", "downrank": "降权", "hide": "不看"}
-WLB = {"any": "不限", "mid": "一般及以上", "good": "只看好的"}
-LIST_FIELDS = {"blocked": "不看", "penalty": "降权", "keywords": "关键词", "concerns": "在意"}
+WEIGHTS = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
+SMALL = {"keep": "正常", "downrank": "次要", "hide": "不考虑"}
+WLB = {"any": "不限", "mid": "中等及以上", "good": "仅限良好"}
+LIST_FIELDS = {"blocked": "屏蔽", "penalty": "降低优先级", "keywords": "关键词", "concerns": "关注重点"}
 MEMBER_DAILY_MESSAGES = 80
 MEMBER_DAILY_FILES = 20  # every upload is read by GLM-OCR and a model pass
 MAX_FILE_CHARS_IN_PROMPT = 30000
@@ -45,7 +45,7 @@ async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, o
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(SOCKET, limit=16 * 1024 * 1024), 5)
     except (OSError, asyncio.TimeoutError) as exc:
-        raise AskMeError("助手暂时连不上，稍后再试") from exc
+        raise AskMeError("助手服务暂不可用，请稍后重试") from exc
     try:
         req = {"session_id": session_id, "resume": resume, "system": system, "prompt": prompt}
         writer.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
@@ -53,16 +53,16 @@ async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, o
         while True:
             line = await asyncio.wait_for(reader.readline(), 330)
             if not line:
-                raise AskMeError("助手中途断开了，再发一次试试")
+                raise AskMeError("连接已中断，请重新发送")
             msg = json.loads(line)
             if msg.get("type") == "delta":
                 await on_delta(msg.get("text") or "")
             elif msg.get("type") == "done":
                 return msg.get("text") or ""
             elif msg.get("type") == "error":
-                raise (SessionGone if msg.get("gone") else AskMeError)(msg.get("message") or "助手出错了")
+                raise (SessionGone if msg.get("gone") else AskMeError)(msg.get("message") or "助手服务异常，请稍后重试")
     except asyncio.TimeoutError as exc:
-        raise AskMeError("助手太久没回应，再发一次试试") from exc
+        raise AskMeError("助手响应超时，请重新发送") from exc
     finally:
         writer.close()
 
@@ -79,9 +79,9 @@ def delete_records(session_ids: list[str]) -> None:
             s.sendall((json.dumps({"forget": session_ids}) + "\n").encode("utf-8"))
             reply = json.loads(s.makefile(encoding="utf-8").readline())
     except (OSError, ValueError) as exc:
-        raise AskMeError("助手暂时连不上，稍后再试") from exc
+        raise AskMeError("助手服务暂不可用，请稍后重试") from exc
     if reply.get("type") != "done":
-        raise AskMeError("没删掉，稍后再试")
+        raise AskMeError("删除失败，请稍后重试")
 
 
 class Visible:
@@ -316,23 +316,23 @@ def files_block(files: list[dict]) -> str:
 
 # ---------- what the agent knows ----------
 def describe_settings(s: dict) -> str:
-    dirs = "、".join(f"{d}（{WEIGHTS.get(w, w)}）" for d, w in s["directions"].items()) or "（还没有）"
-    types = "、".join(f"{t}（{WEIGHTS.get(w, w)}）" for t, w in s["companyTypes"].items()) or "（还没有）"
+    dirs = "、".join(f"{d}（{WEIGHTS.get(w, w)}）" for d, w in s["directions"].items()) or "（未设置）"
+    types = "、".join(f"{t}（{WEIGHTS.get(w, w)}）" for t, w in s["companyTypes"].items()) or "（未设置）"
     cities = "、".join(c for c, on in s["cities"].items() if on) or "不限"
     off = "、".join(c for c, on in s["cities"].items() if not on)
     home = s.get("homeCountry") or "中国"
     return "\n".join([
-        f"- 方向：{dirs}", f"- 公司类型：{types}", f"- 地区：{cities}" + (f"（不看：{off}）" if off else ""),
+        f"- 方向：{dirs}", f"- 公司类型：{types}", f"- 地区：{cities}" + (f"（排除：{off}）" if off else ""),
         f"- 0–20 人团队：{SMALL.get(s['smallTeams'], s['smallTeams'])}",
         f"- 薪资下限：{salary_text(s)}（单位 {s.get('salaryUnit') or 'CNY-year'}）",
-        f"- WLB：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在国家或地区：{home}；{home}以外要能办签证：{'是' if s.get('needVisa') else '否'}",
-        f"- 不看：{'、'.join(s.get('blocked') or []) or '无'}", f"- 降权：{'、'.join(s.get('penalty') or []) or '无'}",
-        f"- 低于 {s.get('minScore', 80)} 分的岗位收起；日报每天挑 {s.get('dailyCount', 8)} 个",
+        f"- 工作强度（WLB）：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在地：{home}；{home}以外的岗位须提供工作签证：{'是' if s.get('needVisa') else '否'}",
+        f"- 屏蔽：{'、'.join(s.get('blocked') or []) or '无'}", f"- 降低优先级：{'、'.join(s.get('penalty') or []) or '无'}",
+        f"- 匹配评分低于 {s.get('minScore', 80)} 分的岗位不显示；每日推荐 {s.get('dailyCount', 8)} 个岗位",
     ])
 
 
 # How the board shows the model's verdict: the top one is 精选, the others carry no label.
-VERDICT_SHOWN = {"主投": "精选", "可试": "可以试试", "观望": "不太合适"}
+VERDICT_SHOWN = {"主投": "精选", "可试": "可考虑", "观望": "匹配度较低"}
 
 
 def describe_jobs(jobs: list[dict], limit: int = 25) -> str:
@@ -341,7 +341,7 @@ def describe_jobs(jobs: list[dict], limit: int = 25) -> str:
         best = max((v["total"] for v in j["scoresByResume"].values()), default=0)
         lines.append(f"{j['id']} · {j['companyShort']} · {j['title']} · {j['city']} · {best} 分 · {VERDICT_SHOWN.get(j['verdict'], j['verdict'])}"
                      f"{' · ' + j['oneLine'] if j.get('oneLine') else ''}")
-    return "\n".join(lines) or "（还没有打完分的岗位）"
+    return "\n".join(lines) or "（暂无已完成评分的岗位）"
 
 
 def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
@@ -352,41 +352,41 @@ def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
         return ""
     reasons = "；".join(json.loads(row["reasons"] or "[]"))
     return (f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
-            f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '未打分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
+            f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '尚未评分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
             f"JD：\n{(row['description'] or '')[:6000]}")
 
 
 MAX_NAME_HINT = "不超过 20 个字"
-CHANGE_GUIDE = f"""改看板的方法：用户想改偏好、关键词、在意的点、关注的公司、日报数量，或者想收起、收藏某些岗位时，在回答的最后附上一个改动块。
-用户点「记住」才会生效，所以先用一句话说明你打算怎么改。格式（JSON 只写要改的项）：
+CHANGE_GUIDE = f"""修改看板的方法：用户希望调整偏好、关键词、关注重点、关注的公司、每日推荐数量，或者希望隐藏、收藏某些岗位时，在回答的最后附上一个改动块。
+用户点「确认修改」才会生效，所以先用一句话说明拟作的修改。格式（JSON 只写要改的项）：
 <<<改动
 {{"title": "一句话说改什么", "effect": {{...}}}}
 >>>
 effect 可以有：
-- "directions": {{"方向": 0-3}}，3 优先、2 可以、1 少推、0 不看；可以是新方向（用他这个行业里的叫法，{MAX_NAME_HINT}）
+- "directions": {{"方向": 0-3}}，3 优先、2 可接受、1 次要、0 不考虑；可以是新方向（用他这个行业里的叫法，{MAX_NAME_HINT}）
 - "directionsRemove": ["不再要的方向"]
 - "companyTypes": {{"类型": 0-3}}，可以是新类型；"companyTypesRemove": ["类型"]
-- "cities": {{"地区": true 或 false}}，地区写城市或国家/地区的中文名（如 上海、东京、日本），true 想去，false 不看；"citiesRemove": ["地区"]
-- "homeCountry": 他现在所在的国家或地区（决定哪里的岗位要办签证）
-- "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、降权、不看）
+- "cities": {{"地区": true 或 false}}，地区写城市或国家/地区的中文名（如 上海、东京、日本），true 纳入，false 排除；"citiesRemove": ["地区"]
+- "homeCountry": 所在地，即他目前所在的国家或地区（其他地区的岗位需要工作签证）
+- "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、次要、不考虑）
 - "salaryFloor": 薪资下限的数字，0 表示不限；"salaryUnit": 单位，只能是 {"、".join(SALARY_UNITS)}（比如 万元/年 写 CNY-year 和 40，月薪 6000 新币写 SGD-month 和 6000）
-- "wlbMin": "any" | "mid" | "good"（平台还没有各公司的 WLB 数据，没查到的岗位都会保留，所以现在改它不会收起岗位）
+- "wlbMin": "any" | "mid" | "good"（平台还没有各公司的 WLB 数据，暂无数据的岗位都会保留，所以目前修改它不影响看板上的岗位）
 - "needVisa": true 或 false
-- "companiesAdd" / "companiesRemove": 关注的公司（看板会去读它们的招聘页）
-- "minScore": 50–95 的整数，低于它的岗位收起
-- "dailyCount": 3–20 的整数，日报每天挑几个
-- "blockedAdd" / "blockedRemove"：不看的关键词或公司
-- "penaltyAdd" / "penaltyRemove"：降权的关键词
+- "companiesAdd" / "companiesRemove": 关注的公司（系统将同步其招聘页面的岗位）
+- "minScore": 50–95 的整数，低于该评分的岗位不显示
+- "dailyCount": 3–20 的整数，每日推荐的岗位数量
+- "blockedAdd" / "blockedRemove"：屏蔽的关键词或公司
+- "penaltyAdd" / "penaltyRemove"：降低优先级的关键词
 - "keywordsAdd" / "keywordsRemove"：想找的岗位关键词
-- "concernsAdd" / "concernsRemove"：在意的点
+- "concernsAdd" / "concernsRemove"：关注重点
 - "summary": 新的求职画像，一两句话
-- "hideJobs" / "bookmarkJobs": 岗位编号列表，比如 ["job-12"]
+- "hideJobs"（隐藏）/ "bookmarkJobs"（收藏）: 岗位编号列表，比如 ["job-12"]
 - "resumeFile": 附件编号（用户上传了新简历，并且同意用它替换现在的简历）
 一次回答最多一个改动块；用户只是问问题时不要附。"""
 
 WISH_GUIDE = """记下想要的招聘网站：看板现在的岗位来自各公司官网、X 上的招聘帖，以及用户自己登录的 BOSS直聘、脉脉、LinkedIn。
-用户提到想让看板去看别的招聘网站，或者他的职业在这些来源里很难找到岗位（比如看板上对口的岗位很少）时，问一句他平时在哪些网站找工作。
-他说了以后，告诉他已经记下、之后会考虑接进来（现在还不能马上看），并在回答的最后附上需求块：
+用户提到想让看板去看别的招聘网站，或者他的职业在这些来源里很难找到岗位（比如看板上对口的岗位很少）时，礼貌询问他通常使用哪些招聘网站。
+他说了以后，告知需求已记录、后续将评估接入（目前暂不支持），并在回答的最后附上需求块：
 <<<需求
 {"sites": ["网站名"], "note": "一句话：他找什么工作、为什么要这个网站"}
 >>>
@@ -394,7 +394,7 @@ WISH_GUIDE = """记下想要的招聘网站：看板现在的岗位来自各公�
 MAX_WISH_SITES = 5
 
 FEEDBACK_GUIDE = """把意见转给管理员：用户在评价这个平台本身（某个功能不好用、哪里出错了、希望加什么功能、夸哪里好），而不是在说他自己的求职偏好时，
-先谢谢他，用一句话复述你理解的意见，告诉他已经转给管理员了、管理员回复后会在「设置 → 意见与建议」里看到，并在回答的最后附上反馈块：
+先致谢，用一句话概述其意见，告知已转交管理员，回复将显示在「设置 → 意见与建议」，并在回答的最后附上反馈块：
 <<<反馈
 {"feedback": "用用户的口吻写清楚的意见，一到三句话，保留具体的页面、按钮和例子"}
 >>>
@@ -415,14 +415,14 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 
     follows = "、".join(f"{f['name']}（{f['statusText']}）" for f in followed(conn, uid)) or "没有"
     name = (user.get("nickname") or "").strip() or user["username"]
-    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，简洁直接，像一个懂行的朋友；不要用表格和标题，少用列表。
+    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词；不要用表格和标题，少用列表。
 
 ## 关于 {name}
-- 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「从头定制」那一行点「开始」）'}
+- 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「重新定制」那一行点「开始」）'}
 - 想找的岗位关键词：{'、'.join(profile['keywords']) or '无'}
 - 最在意：{'、'.join(profile['concerns']) or '无'}
 
-## 现在的偏好
+## 当前的求职偏好
 {describe_settings(settings)}
 - 关注的公司：{follows}
 
@@ -430,8 +430,8 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 {describe_jobs(jobs)}
 {f"{chr(10)}## 对方正在问的岗位{chr(10)}{focus}{chr(10)}" if focus else ""}
 ## 你能做的
-1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不知道就直说，不要编薪资、面试题或公司内部消息。提到岗位时带上编号（如 job-12），看板会把它变成可以点开的卡片。
-2. 用户发来附件时，附件的文字在消息里。是简历就点评，并问要不要用它替换现在的简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
+1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不确定时如实说明，不要编造薪资、面试题或公司内部消息。提到岗位时带上编号（如 job-12），看板会把它变成可以点开的卡片。
+2. 用户发来附件时，附件的文字在消息里。是简历就作出专业评价，并询问是否用它替换当前简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
 3. {CHANGE_GUIDE}
 4. {WISH_GUIDE}
 5. {FEEDBACK_GUIDE}"""
@@ -527,42 +527,42 @@ def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[
             rows.append([k, WEIGHTS.get(s[key][k], "") if k in s[key] else "", WEIGHTS[v]])
         for k in effect.get(key + "Remove", []):
             if k in s[key]:
-                rows.append([k, WEIGHTS.get(s[key][k], ""), "去掉"])
+                rows.append([k, WEIGHTS.get(s[key][k], ""), "移除"])
     for k, v in effect.get("cities", {}).items():
-        was = "看" if s["cities"].get(k) else "不看" if k in s["cities"] else ""
-        rows.append([k, was, "看" if v else "不看"])
+        was = "纳入" if s["cities"].get(k) else "排除" if k in s["cities"] else ""
+        rows.append([k, was, "纳入" if v else "排除"])
     for k in effect.get("citiesRemove", []):
         if k in s["cities"]:
-            rows.append([k, "看" if s["cities"][k] else "不看", "去掉"])
+            rows.append([k, "纳入" if s["cities"][k] else "排除", "移除"])
     if "homeCountry" in effect:
         rows.append(["所在地", s.get("homeCountry") or "中国", effect["homeCountry"]])
     if "smallTeams" in effect:
         rows.append(["0–20 人团队", SMALL.get(s["smallTeams"], ""), SMALL[effect["smallTeams"]]])
     if "wlbMin" in effect:
-        rows.append(["WLB", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
+        rows.append(["工作强度", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
     if "needVisa" in effect:
-        rows.append(["签证担保", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
+        rows.append(["工作签证", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
     if "salaryFloor" in effect or "salaryUnit" in effect:
         after = {**s, **{k: effect[k] for k in ("salaryFloor", "salaryUnit") if k in effect}}
         rows.append(["薪资下限", salary_text(s), salary_text(after)])
     if "minScore" in effect:
-        rows.append(["最低分", str(s.get("minScore", 80)), str(effect["minScore"])])
+        rows.append(["最低匹配分", str(s.get("minScore", 80)), str(effect["minScore"])])
     if "dailyCount" in effect:
-        rows.append(["日报每天", f"{s.get('dailyCount', 8)} 个", f"{effect['dailyCount']} 个"])
+        rows.append(["每日推荐数量", f"{s.get('dailyCount', 8)} 个", f"{effect['dailyCount']} 个"])
     for field, label in {**LIST_FIELDS, "companies": "关注"}.items():
         for w in effect.get(field + "Add", []):
             rows.append([label, "", w])
         for w in effect.get(field + "Remove", []):
-            rows.append([label, w, "去掉"])
+            rows.append([label, w, "移除"])
     if "summary" in effect:
         rows.append(["求职画像", profile["summary"][:40] + ("…" if len(profile["summary"]) > 40 else ""), effect["summary"]])
     if effect.get("hideJobs"):
-        rows.append(["收起岗位", "", f"{len(effect['hideJobs'])} 个"])
+        rows.append(["隐藏岗位", "", f"{len(effect['hideJobs'])} 个"])
     if effect.get("bookmarkJobs"):
         rows.append(["收藏岗位", "", f"{len(effect['bookmarkJobs'])} 个"])
     if "resumeFile" in effect:
         name = conn.execute("SELECT name FROM user_files WHERE id = ?", (effect["resumeFile"],)).fetchone()["name"]
-        rows.append(["简历", "现在的", name])
+        rows.append(["简历", "当前简历", name])
     return rows
 
 
@@ -596,19 +596,19 @@ def preview(conn: sqlite3.Connection, user: dict, effect: dict) -> str:
         before_ids = visible_under(conn, current, user["id"])
         after_ids = visible_under(conn, after, user["id"])
         folded, restored = len(before_ids - after_ids), len(after_ids - before_ids)
-        parts = [f"看板上会收起 {folded} 个岗位" if folded else "", f"看板上会恢复 {restored} 个岗位" if restored else ""]
+        parts = [f"将折叠 {folded} 个岗位" if folded else "", f"将恢复显示 {restored} 个岗位" if restored else ""]
     if effect.get("hideJobs"):
-        parts.append(f"会收起你点名的 {len(effect['hideJobs'])} 个岗位")
+        parts.append(f"将隐藏您指定的 {len(effect['hideJobs'])} 个岗位")
     if "resumeFile" in effect:
-        parts.append("换简历后所有岗位要重新打一遍分，大约二十分钟")
+        parts.append("更换简历后，全部岗位将重新评分，约需二十分钟")
     elif new_names(current, after):
-        parts.append("按新的方向和公司类型，岗位要重新打一遍分，旧的分数先留着")
+        parts.append("岗位将根据新的方向与公司类型重新评分，期间保留原有分数")
     if any(k + "Add" in effect or k + "Remove" in effect for k in ("keywords", "concerns")) or "summary" in effect:
-        parts.append("日报和以后的打分会按新的说法来")
+        parts.append("后续的推荐与评分将采用新的内容")
     if effect.get("companiesAdd"):
-        parts.append("看板会去找这些公司的招聘页，找到就开始读")
+        parts.append("系统将检索这些公司的招聘页面并同步岗位")
     text = "；".join(p for p in parts if p)
-    return text or "看板上现在的岗位不受影响"
+    return text or "当前岗位不受影响"
 
 
 def make_proposal(conn: sqlite3.Connection, user: dict, data: dict | None) -> dict | None:
@@ -617,7 +617,7 @@ def make_proposal(conn: sqlite3.Connection, user: dict, data: dict | None) -> di
     effect = clean_effect(conn, user, data.get("effect"))
     if not effect:
         return None
-    return {"kind": "pref", "title": str(data.get("title") or "改一下看板")[:60], "effect": effect,
+    return {"kind": "pref", "title": str(data.get("title") or "调整看板设置")[:60], "effect": effect,
             "changes": describe_effect(conn, user, effect), "check": preview(conn, user, effect), "status": None}
 
 

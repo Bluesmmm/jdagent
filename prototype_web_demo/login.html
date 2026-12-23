@@ -101,7 +101,7 @@
   <main class="card">
     <div class="head">
       <h1 id="title">登录</h1>
-      <p id="sub">进入你的专属求职助手</p>
+      <p id="sub">欢迎使用您的专属求职助手</p>
     </div>
 
     <div class="tabs" id="tabs" role="tablist" aria-label="登录方式">
@@ -128,9 +128,9 @@
         </label>
         <div class="msg" id="msg-email" role="alert" aria-live="polite"></div>
         <button class="primary" type="submit" id="go-email">登录</button>
-        <p class="note">第一次用的邮箱会先建账号，管理员通过后就能用。</p>
+        <p class="note">首次使用的邮箱将自动创建账号，经管理员审核后即可使用。</p>
       </form>
-      <div class="soon" id="email-off" hidden>邮箱登录即将开通。<button type="button" data-goto="password">先用账号密码登录</button></div>
+      <div class="soon" id="email-off" hidden>邮箱登录即将开放。<button type="button" data-goto="password">使用账号密码登录</button></div>
     </section>
 
     <!-- GitHub: GitHub's own page confirms it is you -->
@@ -140,28 +140,28 @@
         <a class="primary" id="go-github" href="/api/auth/github/start">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21"/></svg>用 GitHub 登录
         </a>
-        <p class="note">会先跳到 GitHub，由 GitHub 确认是你本人（开了两步验证会要验证码）。第一次登录会建账号，管理员通过后就能用。</p>
+        <p class="note">您将跳转至 GitHub 完成身份验证（已开启两步验证的账号需输入验证码）。首次登录将自动创建账号，经管理员审核后即可使用。</p>
       </div>
-      <div class="soon" id="github-off" hidden>GitHub 登录即将开通。<button type="button" data-goto="password">先用账号密码登录</button></div>
+      <div class="soon" id="github-off" hidden>GitHub 登录即将开放。<button type="button" data-goto="password">使用账号密码登录</button></div>
     </section>
 
     <!-- 账号密码, and 创建账号 -->
     <section class="panel" id="p-password" role="tabpanel" aria-labelledby="tab-password" hidden>
       <form id="f-password" novalidate>
-        <label id="nick-row" hidden>昵称<input id="nickname-new" autocomplete="nickname" maxlength="20" placeholder="助手和管理员会这样称呼你" /></label>
+        <label id="nick-row" hidden>昵称<input id="nickname-new" autocomplete="nickname" maxlength="20" placeholder="用于助手与管理员对您的称呼" /></label>
         <label>账号<input id="username" name="username" autocomplete="username" maxlength="40" /></label>
         <label>密码<input id="password" name="password" type="password" autocomplete="current-password" maxlength="200" /></label>
-        <label id="again-row" hidden>再输一次密码<input id="again" type="password" autocomplete="new-password" maxlength="200" /></label>
+        <label id="again-row" hidden>确认密码<input id="again" type="password" autocomplete="new-password" maxlength="200" /></label>
         <div class="msg" id="msg-password" role="alert" aria-live="polite"></div>
         <button class="primary" id="go-password" type="submit">登录</button>
       </form>
-      <p class="switch" style="margin-top: 18px"><span id="switch-text">还没有账号？</span><button type="button" id="toggle">创建账号</button></p>
+      <p class="switch" style="margin-top: 18px"><span id="switch-text">尚无账号？</span><button type="button" id="toggle">创建账号</button></p>
     </section>
 
     <!-- the 昵称 step of a first sign-in with 邮箱 or GitHub -->
     <section class="panel" id="p-nickname" hidden>
       <form id="f-nickname" novalidate>
-        <label>昵称<input id="nickname" autocomplete="nickname" maxlength="20" placeholder="助手和管理员会这样称呼你" /></label>
+        <label>昵称<input id="nickname" autocomplete="nickname" maxlength="20" placeholder="用于助手与管理员对您的称呼" /></label>
         <div class="msg" id="msg-nickname" role="alert" aria-live="polite"></div>
         <button class="primary" type="submit" id="go-nickname">创建账号</button>
       </form>
@@ -189,7 +189,7 @@
         let data = {};
         try { data = await resp.json(); } catch (e) { data = {}; }
         if (!resp.ok) {
-          const detail = typeof data.detail === "string" ? data.detail : resp.status === 422 ? "填的格式不对" : "出了点问题，稍后再试";
+          const detail = typeof data.detail === "string" ? data.detail : resp.status === 422 ? "输入格式有误" : "系统繁忙，请稍后重试";
           throw new Error(detail);
         }
         return data;
@@ -214,22 +214,22 @@
       function setSignup(on) {
         signup = on;
         $("title").textContent = on ? "创建账号" : "登录";
-        $("sub").textContent = on ? "创建后要等管理员通过，才能登录" : "进入你的专属求职助手";
+        $("sub").textContent = on ? "创建后需经管理员审核方可登录" : "欢迎使用您的专属求职助手";
         $("nick-row").hidden = !on;
         $("again-row").hidden = !on;
         $("tabs").hidden = on;
         $("password").autocomplete = on ? "new-password" : "current-password";
         $("go-password").textContent = on ? "创建账号" : "登录";
-        $("switch-text").textContent = on ? "已经有账号？" : "还没有账号？";
-        $("toggle").textContent = on ? "去登录" : "创建账号";
+        $("switch-text").textContent = on ? "已有账号？" : "尚无账号？";
+        $("toggle").textContent = on ? "立即登录" : "创建账号";
         say("password", "");
         (on ? $("nickname-new") : $("username")).focus();
       }
       // A first sign-in with 邮箱 or GitHub: pick a 昵称, then the account waits for an admin.
       function askNickname(t, name) {
         ticket = t;
-        $("title").textContent = "起个昵称";
-        $("sub").textContent = "助手和管理员会这样称呼你，以后可以在设置里改";
+        $("title").textContent = "设置昵称";
+        $("sub").textContent = "用于助手与管理员对您的称呼，可随时在设置中修改";
         $("tabs").hidden = true;
         TABS.forEach(x => { $(`p-${x}`).hidden = true; });
         $("p-nickname").hidden = false;
@@ -239,7 +239,7 @@
       }
       function finished(text) {
         ["tabs", "p-email", "p-github", "p-password", "p-nickname"].forEach(id => { $(id).hidden = true; });
-        $("title").textContent = "账号建好了";
+        $("title").textContent = "账号创建成功";
         $("sub").textContent = "";
         $("done").hidden = false;
         $("done").textContent = text;
@@ -262,7 +262,7 @@
         const btn = $("send-code");
         const tick = () => {
           btn.disabled = left > 0;
-          btn.textContent = left > 0 ? `${left} 秒后重发` : "重发验证码";
+          btn.textContent = left > 0 ? `${left} 秒后重新发送` : "重新发送";
           if (left <= 0) clearInterval(timer);
           left -= 1;
         };
@@ -271,11 +271,11 @@
       }
       $("send-code").addEventListener("click", async () => {
         const email = $("email").value.trim();
-        if (!email) return say("email", "先填邮箱");
+        if (!email) return say("email", "请输入邮箱");
         $("send-code").disabled = true;
         try {
           const res = await post("/api/auth/email/code", { email });
-          say("email", "验证码发到邮箱了，10 分钟内有效。没收到的话看看垃圾邮件。", true);
+          say("email", "验证码已发送至您的邮箱，10 分钟内有效。如未收到，请检查垃圾邮件。", true);
           countdown(res.resendIn || 60);
           $("code").focus();
         } catch (err) {
@@ -287,7 +287,7 @@
         e.preventDefault();
         const email = $("email").value.trim();
         const code = $("code").value.trim();
-        if (!email || !code) return say("email", email ? "填上邮箱里的验证码" : "先填邮箱");
+        if (!email || !code) return say("email", email ? "请输入邮箱验证码" : "请输入邮箱");
         $("go-email").disabled = true;
         try {
           const res = await post("/api/auth/email/verify", { email, code });
@@ -304,11 +304,11 @@
       $("f-nickname").addEventListener("submit", async e => {
         e.preventDefault();
         const nickname = $("nickname").value.trim();
-        if (!nickname) return say("nickname", "起个昵称吧");
+        if (!nickname) return say("nickname", "请输入昵称");
         $("go-nickname").disabled = true;
         try {
           await post("/api/auth/finish", { ticket, nickname });
-          finished(`${nickname}，管理员通过后，用同样的方式登录就行。`);
+          finished(`${nickname}，经管理员审核后，即可使用相同方式登录。`);
         } catch (err) {
           say("nickname", err.message);
         } finally {
@@ -322,11 +322,11 @@
         const username = $("username").value.trim();
         const password = $("password").value;
         const nickname = $("nickname-new").value.trim();
-        if (signup && !nickname) return say("password", "起个昵称吧");
-        if (!username || !password) return say("password", "填上账号和密码");
+        if (signup && !nickname) return say("password", "请输入昵称");
+        if (!username || !password) return say("password", "请输入账号和密码");
         if (signup) {
-          if (password.length < 8) return say("password", "密码至少 8 位");
-          if ($("again").value !== password) return say("password", "两次输入的密码不一样");
+          if (password.length < 8) return say("password", "密码不得少于 8 位");
+          if ($("again").value !== password) return say("password", "两次输入的密码不一致");
         }
         $("go-password").disabled = true;
         try {
@@ -340,7 +340,7 @@
           $("username").value = username;
           $("password").value = "";
           $("again").value = "";
-          say("password", `账号建好了，${nickname}。管理员通过后，用它登录就行。`, true);
+          say("password", `${nickname}，账号创建成功。经管理员审核后即可登录。`, true);
         } catch (err) {
           say("password", err.message);
         } finally {
@@ -352,11 +352,11 @@
       const hash = new URLSearchParams(location.hash.slice(1));
       const query = new URLSearchParams(location.search);
       const RESULTS = {
-        off: "GitHub 登录还没开通，先用别的方式登录",
-        pending: "账号还在等管理员通过",
-        expired: "这次登录过期了，再点一次",
-        failed: "没连上 GitHub，稍后再试",
-        "signed-out": "先登录，再去设置里绑定 GitHub"
+        off: "GitHub 登录尚未开放，请使用其他方式登录",
+        pending: "账号正在等待管理员审核",
+        expired: "登录已过期，请重新操作",
+        failed: "无法连接 GitHub，请稍后重试",
+        "signed-out": "请先登录，再于设置中绑定 GitHub"
       };
       fetch("/api/auth/methods").then(r => r.json()).catch(() => ({})).then(m => {
         methods = { ...methods, ...m };
@@ -371,7 +371,7 @@
           history.replaceState(null, "", location.pathname);
           askNickname(hash.get("ticket"), hash.get("name") || "");
         } else if (query.get("result")) {
-          say("github", RESULTS[query.get("result")] || "没登录成功，再试一次");
+          say("github", RESULTS[query.get("result")] || "登录失败，请重试");
           history.replaceState(null, "", location.pathname);
         }
       });

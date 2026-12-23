@@ -33,14 +33,14 @@ def test_the_cron_file_runs_what_the_pages_say():
     assert by_command["app.agent_run"] == [*minute, times, "*", "*", "*"]
     assert "app.daily discover" in by_command
     assert all("flock -n" in l for l in lines if "python -m" in l)  # a slow run is never started twice
-    assert SCHEDULE == {"web": "每 3 小时", "x": "每天 9:30、15:30", "login": "每天 9:30、15:30"}
+    assert SCHEDULE == {"web": "每 3 小时", "x": "每日 9:30、15:30", "login": "每日 9:30、15:30"}
 
 
 def test_the_sources_page_says_when_each_source_is_read(tmp_path):
     conn = db.connect(tmp_path / "s.db")
     rows = {r["key"]: r for r in sources_overview(conn, settings_with(), x_ready=True)}
-    assert rows["web"]["schedule"] == "每 3 小时" and rows["x"]["schedule"] == "每天 9:30、15:30"
-    assert rows["boss"]["schedule"] == "每天 9:30、15:30"
+    assert rows["web"]["schedule"] == "每 3 小时" and rows["x"]["schedule"] == "每日 9:30、15:30"
+    assert rows["boss"]["schedule"] == "每日 9:30、15:30"
 
 
 def test_the_login_sites_are_looked_at_once_per_look(agent_env, monkeypatch):
@@ -56,9 +56,9 @@ def test_the_login_sites_are_looked_at_once_per_look(agent_env, monkeypatch):
 
     looked(sgt(18, 9, 30))
     assert agent_run.run_due(conn, settings, now=sgt(18, 15, 30))["boss@1"] == {"status": "ok"}  # the afternoon look
-    assert agent_run.run_due(conn, settings, now=sgt(18, 11, 0))["boss@1"] == {"skipped": "这一轮看过了"}
+    assert agent_run.run_due(conn, settings, now=sgt(18, 11, 0))["boss@1"] == {"skipped": "本轮已检索"}
     looked(sgt(18, 14, 45))  # by hand, just before 15:30: it counts as the afternoon look
-    assert agent_run.run_due(conn, settings, now=sgt(18, 15, 30))["boss@1"] == {"skipped": "这一轮看过了"}
+    assert agent_run.run_due(conn, settings, now=sgt(18, 15, 30))["boss@1"] == {"skipped": "本轮已检索"}
     looked(sgt(18, 13, 0))  # by hand, well before
     assert agent_run.run_due(conn, settings, now=sgt(18, 15, 30))["boss@1"] == {"status": "ok"}
     assert ran == [("boss", 1), ("boss", 1)]

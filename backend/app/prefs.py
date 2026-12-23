@@ -1,6 +1,6 @@
 """Preferences: the same settings shape as the board's 设置 page, plus the rules that apply them.
 
-Weights: 3 优先 / 2 可以 / 1 少推 / 0 不看. Hard rules fold a job away; weights only nudge its score.
+Weights: 3 优先 / 2 可接受 / 1 次要 / 0 不考虑. Hard rules fold a job away; weights only nudge its score.
 
 The platform isn't tied to one profession: each account has its own directions, company types and regions (set up by
 the interview, changed in 设置 or through Ask Me), its own salary unit and its home country. The defaults below are

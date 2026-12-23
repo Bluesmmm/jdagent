@@ -37,7 +37,7 @@ class SignInError(Exception):
 
 class TooSoon(SignInError):
     def __init__(self, seconds: int):
-        super().__init__(f"{seconds} 秒后可以再发")
+        super().__init__(f"请在 {seconds} 秒后重新获取")
         self.seconds = seconds
 
 
@@ -56,7 +56,7 @@ def _hash(*parts: str) -> str:
 def normalize_email(raw: str) -> str:
     email = str(raw or "").strip().lower()
     if not EMAIL.match(email):
-        raise SignInError("邮箱格式不对")
+        raise SignInError("邮箱格式有误")
     return email
 
 
@@ -141,11 +141,11 @@ def github_identity(settings: Settings, code: str, redirect_uri: str, http: http
             "client_id": settings.github_client_id, "client_secret": settings.github_client_secret,
             "code": code, "redirect_uri": redirect_uri}).json().get("access_token")
         if not token:
-            raise SignInError("GitHub 没有同意这次登录")
+            raise SignInError("GitHub 未授权本次登录")
         headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
         user = http.get(f"{GITHUB_API}/user", headers=headers).json()
         if not user.get("id"):
-            raise SignInError("没读到 GitHub 账号")
+            raise SignInError("未能获取 GitHub 账号信息")
         email = user.get("email")
         if not email:
             try:
@@ -156,7 +156,7 @@ def github_identity(settings: Settings, code: str, redirect_uri: str, http: http
         return {"id": str(user["id"]), "login": str(user.get("login") or ""), "name": str(user.get("name") or ""),
                 "email": (email or "").lower() or None}
     except (httpx.HTTPError, ValueError) as exc:
-        raise SignInError("连不上 GitHub，稍后再试") from exc
+        raise SignInError("无法连接 GitHub，请稍后重试") from exc
     finally:
         if own:
             http.close()

@@ -91,10 +91,10 @@ class Handler(socketserver.StreamRequestHandler):
                     and isinstance(prompt, str) and prompt.strip()):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
-            self.send({"type": "error", "message": "请求格式不对"})
+            self.send({"type": "error", "message": "请求格式有误"})
             return
         if not slots.acquire(timeout=WAIT_FOR_SLOT):
-            self.send({"type": "error", "message": "助手正忙，稍后再试"})
+            self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
             return
         try:
             self.run(session_id, resume, system, prompt)
@@ -109,13 +109,13 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             delete_records(session_ids)
         except OSError as exc:
-            self.send({"type": "error", "message": f"没删掉：{exc.strerror}"})
+            self.send({"type": "error", "message": f"删除失败：{exc.strerror}"})
             return
         self.send({"type": "done"})
 
     def run(self, session_id: str, resume: bool, system: str, prompt: str) -> None:
         if resume and not still_has(session_id):
-            self.send({"type": "error", "gone": True, "message": "这个对话的记录已经不在了"})
+            self.send({"type": "error", "gone": True, "message": "该对话记录已不存在"})
             return
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
             f.write(system)
@@ -158,7 +158,7 @@ class Handler(socketserver.StreamRequestHandler):
         stderr_reader.join(timeout=2)
         if final is None or failed or proc.returncode not in (0, None):
             detail = (final if isinstance(final, str) and failed else "") or " ".join(err_tail)[-300:] or f"退出码 {proc.returncode}"
-            self.send({"type": "error", "message": f"助手出错了：{detail}"})
+            self.send({"type": "error", "message": f"助手服务异常：{detail}"})
             if not resume:  # the board starts again with a new session, so nobody will come back to this one
                 delete_records([session_id])
             return

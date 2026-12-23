@@ -116,7 +116,7 @@ def test_total_score_weights_and_preference_nudges():
     s = default_settings()
     dims = {"direction": 90, "skills": 90, "seniority": 90, "companyWlb": 90, "constraints": 90}
     assert total_score(dims, ["后训练"], "模型公司", "", s) == 94  # 90 + 2 (优先方向) + 2 (优先公司类型)
-    assert total_score(dims, ["推理与平台"], "AI 应用", "", s) == 84  # 90 - 6 (少推方向)
+    assert total_score(dims, ["推理与平台"], "AI 应用", "", s) == 84  # 90 - 6 (次要的方向)
     assert total_score(dims, [], "AI 应用", "负责客服机器人和 Prompt 模板维护", s) == 74  # two penalty words, -16
 
 
