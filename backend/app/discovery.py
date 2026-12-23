@@ -438,7 +438,9 @@ class Discovery:
                                             -kinds.get(c.get("company_type"), 2)))[:2 * BATCH_SIZE]
 
     def _save(self, found: list[dict], user_id: int, batch: int, types: list[str], group: dict | None) -> None:
-        """A batch, and what is left over as the next one."""
+        """A batch, and what is left over as the next one, each company with its icon."""
+        with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:
+            icons = dict(zip((c["key"] for c in found), pool.map(lambda c: _icon(self.http, c["name"], c.get("site"), c.get("careers_url")), found)))
         for start in (0, BATCH_SIZE):
             part = found[start:start + BATCH_SIZE]
             if not part or start and len(part) < MIN_BATCH:
@@ -451,13 +453,13 @@ class Discovery:
                     [{"title": p["title"], "url": p["url"]} for p in c["pages"][:1]]
                 self.conn.execute(
                     """INSERT OR IGNORE INTO company_suggestions (name, name_key, regions, company_type, why, evidence, verified,
-                           careers_url, ats, ats_slug, source, created_at, user_id, batch, theme, alike)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                           careers_url, ats, ats_slug, source, created_at, user_id, batch, theme, alike, logo, logo_type, logo_at)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (c["name"].strip(), c["key"], json.dumps(sorted({o["region"] for o in fits}) or c["regions"], ensure_ascii=False),
                      c.get("company_type") if c.get("company_type") in types else None, (c.get("why") or "").strip()[:120],
                      json.dumps(evidence, ensure_ascii=False), int(bool(fits)), c.get("careers_url") or None,
                      *(c.get("board") or (None, None)), c["source"], now_iso(), user_id, batch, group["name"] if group else None,
-                     json.dumps(group["members"][:3], ensure_ascii=False) if group else None))
+                     json.dumps(group["members"][:3], ensure_ascii=False) if group else None, *icons[c["key"]], now_iso()))
         self.conn.commit()
 
     def new_batch(self, user_id: int) -> int:
@@ -518,6 +520,27 @@ class Discovery:
         self.conn.commit()
         return {"regions": regions, "theme": group["name"] if group else None, "candidates": len(candidates),
                 "saved": [c["name"] for c in found], "fitting": sum(bool(c["openings"]) for c in found), "batch": batch}
+
+
+def _icon(http: httpx.Client, name: str, *urls: str | None) -> tuple[bytes | None, str | None]:
+    """(picture, its type) of a suggested company, or two Nones. It only dresses the page: nothing here may break a look."""
+    from .research import icon_of
+
+    try:
+        found = icon_of(http, name, *urls)
+    except Exception:  # noqa: BLE001 - whatever a stranger's site answers
+        found = None
+    return (found.data, found.kind) if found else (None, None)
+
+
+def draw_waiting(conn: sqlite3.Connection, http: httpx.Client) -> int:
+    """Icons for companies already on someone's page without one; each is looked for once. Returns how many were found."""
+    rows = conn.execute("SELECT id, name, careers_url FROM company_suggestions WHERE status = 'new' AND logo_at IS NULL").fetchall()
+    with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:
+        for r, (data, kind) in zip(rows, pool.map(lambda r: _icon(http, r["name"], r["careers_url"]), rows)):
+            conn.execute("UPDATE company_suggestions SET logo = ?, logo_type = ?, logo_at = ? WHERE id = ?", (data, kind, now_iso(), r["id"]))
+    conn.commit()
+    return conn.execute("SELECT COUNT(*) AS n FROM company_suggestions WHERE status = 'new' AND logo IS NOT NULL").fetchone()["n"]
 
 
 def like(group: dict | None) -> str:

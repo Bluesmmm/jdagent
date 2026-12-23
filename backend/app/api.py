@@ -80,7 +80,7 @@ log = logging.getLogger("uvicorn.error")  # the container's log: pages only say 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    for step in (_tidy_following, taste.resume, research.catch_up):  # taste: 推荐新公司 looks that the last restart cut off
+    for step in (_tidy_following, taste.resume, taste.draw, research.catch_up):  # resume: 推荐新公司 looks that the last restart cut off
         try:
             await run_in_threadpool(step, load_settings())
         except Exception:  # noqa: BLE001 - the site starts either way
@@ -866,7 +866,10 @@ def job_facts(ref: str, request: Request, conn=Depends(get_conn)) -> dict:
 def company_logo(company_id: int, conn=Depends(get_conn)) -> Response:
     """A company's icon. Its address changes when the icon does, so browsers may keep it. It comes from elsewhere:
     opened by itself, it may do nothing but draw."""
-    found = research.picture(conn, company_id)
+    return _icon_response(research.picture(conn, company_id))
+
+
+def _icon_response(found: tuple[bytes, str] | None) -> Response:
     if not found:
         raise HTTPException(404, "暂无图标")
     return Response(found[0], media_type=found[1], headers={
@@ -1250,6 +1253,13 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
     else:
         taste.start(load_settings(), user["id"])
     return taste.overview(conn, user["id"])
+
+
+@app.get("/api/company-suggestions/{sid}/logo")
+def suggested_logo(sid: int, request: Request, conn=Depends(get_conn)) -> Response:
+    row = conn.execute("SELECT logo, logo_type FROM company_suggestions WHERE id = ? AND user_id = ? AND logo IS NOT NULL",
+                       (sid, request.state.user["id"])).fetchone()
+    return _icon_response(row and (row["logo"], row["logo_type"]))
 
 
 @app.post("/api/company-suggestions/{sid}/{decision}")

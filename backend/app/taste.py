@@ -192,6 +192,25 @@ def resume(settings) -> list[int]:
     return [uid for uid in cut_off if start(settings, uid)]
 
 
+def draw(settings) -> None:
+    """As the site starts: companies already waiting on a page get their icons, in the background."""
+    def work() -> None:
+        from . import db
+        from .discovery import draw_waiting
+        from .net import web_client
+
+        conn = db.connect(settings.db_path)
+        try:
+            with web_client(settings) as http:
+                draw_waiting(conn, http)
+        except Exception:  # noqa: BLE001 - they show their first letter instead
+            pass
+        finally:
+            conn.close()
+
+    threading.Thread(target=work, name="company-icons", daemon=True).start()
+
+
 def start(settings, user_id: int) -> bool:
     """Find this account's next batch in the background; it takes the place of the one on the page once it is there.
     False when that is already going on."""
