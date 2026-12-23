@@ -31,12 +31,18 @@ FAKE_CLAUDE = textwrap.dedent('''\
         f.write(prompt)
     system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").read()
     mode = "resume" if "--resume" in args else "new"
-    assert "--tools" in args and args[args.index("--tools") + 1] == ""
+    tools = args[args.index("--tools") + 1]
+    assert tools == "" and "--allowedTools" not in args or tools == args[args.index("--allowedTools") + 1] == "WebSearch"
     if "FAIL" in prompt:
         print(json.dumps({"type": "result", "is_error": True, "result": "API Error: quota"}))
         sys.exit(1)
     def out(obj): print(json.dumps(obj, ensure_ascii=False), flush=True)
     out({"type": "system", "subtype": "init", "tools": []})
+    if tools:  # two searches, as the real one reports them
+        for n in (1, 2):
+            page = {"title": f"网页 {n}", "url": f"https://site.example/{n}"}
+            out({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": f"搜到的内容 {n}"}]},
+                 "tool_use_result": {"query": "q", "results": [{"tool_use_id": "t", "content": [page, {"title": "同一页", "url": "https://site.example/0"}]}, "一段文字"]}})
     for piece in ["收到：", prompt[:6], "。"]:
         out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "text_delta", "text": piece}}})
     out({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hmm"}}})
@@ -88,6 +94,15 @@ def test_a_turn_streams_the_reply_and_passes_the_system_prompt_by_file(bridge):
     assert events[-1]["text"] == "收到：后训练是什么。|new|你是求职助手"
     again = ask(bridge, {"session_id": SID, "resume": True, "system": "s", "prompt": "继续"})
     assert again[-1]["text"].endswith("|resume|s")
+
+
+def test_a_searching_turn_says_what_it_saw_and_is_not_kept(bridge):
+    [done] = [e for e in ask(bridge, {"session_id": SID, "search": True, "resume": True, "system": "s", "prompt": "查一下"}) if e["type"] == "done"]
+    assert done["text"].endswith("|new|s")  # always a turn of its own
+    assert [p["url"] for p in done["seen"]] == ["https://site.example/1", "https://site.example/0", "https://site.example/2"]
+    assert "搜到的内容 1" in done["read"] and "搜到的内容 2" in done["read"]
+    assert list((bridge.parent / ".claude" / "projects").rglob("*.jsonl")) == []
+    assert "seen" not in ask(bridge, {"session_id": SID, "resume": False, "system": "s", "prompt": "你好"})[-1]  # a chat can't search
 
 
 def test_errors_and_bad_requests_come_back_as_errors(bridge):
