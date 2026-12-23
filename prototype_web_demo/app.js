@@ -864,9 +864,9 @@
     if (!API) return "";
     const list = state.companySuggestions, p = state.companyPick;
     const next = p.looking
-      ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在找下一批，大约两分钟</span>`
+      ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
       : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "找一批"}</button>`;
-    const hint = p.looking ? "" : p.note || (list.length ? "" : p.listed >= 3 ? "照着你名单里的公司，找更多像它们的" : "关注 3 家以上的公司，就能照着它们的共同点找");
+    const hint = p.looking ? (list.length ? "" : "一共要两三分钟，可以先去看别的") : p.note || (list.length ? "" : p.listed >= 3 ? "照着你名单里的公司，找更多像它们的" : "关注 3 家以上的公司，就能照着它们的共同点找");
     return `
       <section class="rp-sec">
         <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? ` · ${list.length}` : ""}</h2>${next}</div>
@@ -905,7 +905,7 @@
     state.companyPick = out;
   }
   function nextCompanies(fromTheEnd) {
-    state.companyPick = { ...state.companyPick, looking: true, note: "" };
+    state.companyPick = { ...state.companyPick, looking: "正在看你的名单", note: "" };
     render();
     if (fromTheEnd) document.querySelector(".pick-head")?.scrollIntoView({ block: "start" }); // where the next batch begins
     api("POST", "/api/company-suggestions/next").then(out => {
@@ -913,7 +913,7 @@
       render();
       awaitNewCompanies();
     }).catch(err => {
-      state.companyPick = { ...state.companyPick, looking: false };
+      state.companyPick = { ...state.companyPick, looking: "" };
       render();
       toast(err.message);
     });
@@ -925,8 +925,9 @@
     if (!state.companyPick.looking) return;
     pickTimer = setTimeout(() => {
       api("GET", "/api/company-suggestions").then(out => {
-        if (out.looking) return;
-        setNewCompanies(out);
+        if (out.looking && out.looking === state.companyPick.looking) return;
+        if (out.looking) state.companyPick = { ...state.companyPick, looking: out.looking }; // a step further
+        else setNewCompanies(out);
         renderWhenIdle();
       }).catch(() => {}).then(awaitNewCompanies);
     }, 4000);

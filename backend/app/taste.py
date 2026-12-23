@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from datetime import datetime, timedelta, timezone
 
 from .db import OWNER_ID, now_iso
 from .llm import GLMClient, LLMError
@@ -98,13 +99,16 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
     return known
 
 
-def take_group(conn: sqlite3.Connection, user_id: int, taste: dict) -> dict:
-    """The kind of company the next batch is about; the one after gets the next kind."""
-    turn = taste["next_group"]
-    taste["next_group"] = turn + 1
-    conn.execute("UPDATE company_tastes SET next_group = ? WHERE user_id = ?", (turn + 1, user_id))
+def group_for(taste: dict) -> dict:
+    """The kind of company the next batch is about."""
+    return taste["groups"][taste["next_group"] % len(taste["groups"])]
+
+
+def done_with_group(conn: sqlite3.Connection, user_id: int, taste: dict) -> None:
+    """The batch after gets the next kind. Only once this one's look is over: one that is cut off keeps its turn."""
+    taste["next_group"] += 1
+    conn.execute("UPDATE company_tastes SET next_group = ? WHERE user_id = ?", (taste["next_group"], user_id))
     conn.commit()
-    return taste["groups"][turn % len(taste["groups"])]
 
 
 # ---------- batches ----------
@@ -128,7 +132,7 @@ def overview(conn: sqlite3.Connection, user_id: int) -> dict:
     count = len(listed(conn, user_id))
     taste = saved(conn, user_id) if count >= MIN_LISTED else None
     out = {"items": [], "theme": "", "alike": [], "listed": count, "traits": taste["traits"] if taste else [],
-           "looking": user_id in _looking, "note": _notes.get(user_id, "")}
+           "looking": _looking.get(user_id, ""), "note": _notes.get(user_id, "")}
     batches = waiting(conn, user_id)
     if batches:
         out["items"] = company_suggestions(conn, user_id, batches[0])
@@ -144,9 +148,32 @@ def batches_today(conn: sqlite3.Connection, user_id: int) -> int:
                         (user_id, now_iso()[:10])).fetchone()["n"]
 
 
-_looking: set[int] = set()  # accounts a batch is being found for
+_looking: dict[int, str] = {}  # accounts a batch is being found for, and how far it is (as the page says it)
 _notes: dict[int, str] = {}  # what came of the last look, when it wasn't companies
 _two_at_a_time = threading.BoundedSemaphore(2)
+
+
+def step(user_id: int, text: str) -> None:
+    if user_id in _looking:
+        _looking[user_id] = text
+
+
+def resume(settings) -> list[int]:
+    """As the site starts: looks that were cut off begin again (a deploy replaces the container they run in). One that
+    is hours old, or that a later one followed, is let go."""
+    from . import db
+
+    conn = db.connect(settings.db_path)
+    try:
+        since = (datetime.now(timezone.utc) - timedelta(hours=3)).replace(microsecond=0).isoformat()
+        cut_off = [r["user_id"] for r in conn.execute(
+            """SELECT b.user_id FROM company_batches b WHERE b.finished_at IS NULL AND b.created_at >= ?
+                 AND NOT EXISTS (SELECT 1 FROM company_batches n WHERE n.user_id = b.user_id AND n.id > b.id)""", (since,))]
+        conn.execute("UPDATE company_batches SET finished_at = ? WHERE finished_at IS NULL", (now_iso(),))  # tried again once
+        conn.commit()
+    finally:
+        conn.close()
+    return [uid for uid in cut_off if start(settings, uid)]
 
 
 def start(settings, user_id: int) -> bool:
@@ -154,7 +181,7 @@ def start(settings, user_id: int) -> bool:
     False when that is already going on."""
     if user_id in _looking:
         return False
-    _looking.add(user_id)
+    _looking[user_id] = "正在看你的名单"
     _notes.pop(user_id, None)
 
     def work() -> None:
@@ -182,7 +209,7 @@ def start(settings, user_id: int) -> bool:
         except Exception:  # noqa: BLE001 - say so on the page; never take the site down
             _notes[user_id] = "没找成，稍后再试"
         finally:
-            _looking.discard(user_id)
+            _looking.pop(user_id, None)
 
     threading.Thread(target=work, name=f"companies-{user_id}", daemon=True).start()
     return True
