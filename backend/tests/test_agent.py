@@ -62,13 +62,16 @@ def test_pick_opens_only_new_relevant_results(conn):
         "boss", "https://www.zhipin.com/job_detail/known1.html", "", ""), title="后训练", url=None, location_raw="北京", description="x")])
     cards = [
         {"url": "https://www.zhipin.com/job_detail/known1.html?lid=1&securityId=a", "text": "大模型后训练工程师\n智谱"},
-        {"url": "https://www.zhipin.com/job_detail/new1.html?securityId=b", "text": "强化学习研究员\n某公司"},
-        {"url": "https://www.zhipin.com/job_detail/new1.html?securityId=c", "text": "强化学习研究员\n某公司"},  # same job again
-        {"url": "https://www.zhipin.com/job_detail/intern.html", "text": "大模型算法实习生\n某公司"},
+        {"url": "https://www.zhipin.com/job_detail/new1.html?securityId=b", "text": "强化学习研究员\n远山智能"},
+        {"url": "https://www.zhipin.com/job_detail/new1.html?securityId=c", "text": "强化学习研究员\n远山智能"},  # same job again
+        {"url": "https://www.zhipin.com/job_detail/intern.html", "text": "大模型算法实习生\n远山智能"},
+        {"url": "https://www.zhipin.com/job_detail/secret.html", "text": "后训练专家\n某大型互联网公司"},  # a recruiter's
         {"url": "javascript:void(0)", "text": "不是岗位"},
     ]
     out = pick(conn, None, "glm-5.3-flash", default_settings(), "boss", cards, 10)
-    assert out == {"open": ["https://www.zhipin.com/job_detail/new1.html?securityId=b"], "found": 3, "known": 1, "skipped": 1}
+    assert out == {"open": ["https://www.zhipin.com/job_detail/new1.html?securityId=b"], "found": 4, "known": 1, "skipped": 1}
+    out = pick(conn, None, "glm-5.3-flash", {**default_settings(), "agencyFilter": False}, "boss", cards, 10)
+    assert [u.rsplit("/", 1)[1] for u in out["open"]] == ["new1.html?securityId=b", "secret.html"]
 
 
 def test_pick_asks_the_model_only_when_there_are_too_many(conn):
@@ -276,7 +279,7 @@ def fake_site(blocked_at=None):
             return {"url": url, "blocked": None, "length": 5000, "cards": [
                 {"url": "https://www.zhipin.com/job_detail/a1.html?securityId=x", "text": "大模型后训练工程师\n智谱 · 北京"},
                 {"url": "https://www.zhipin.com/job_detail/b2.html", "text": "强化学习研究员\n月之暗面 · 北京"},
-                {"url": "https://www.zhipin.com/job_detail/c3.html", "text": "大模型算法实习生\n某公司"}]}
+                {"url": "https://www.zhipin.com/job_detail/c3.html", "text": "大模型算法实习生\n远山智能"}]}
         return {"url": url, "blocked": None, "length": 2000, "text": "岗位职责：负责大模型后训练。" * 40}
     return pages
 
@@ -351,12 +354,12 @@ def test_maimais_list_is_leafed_through_from_where_the_last_look_stopped(agent_e
     def site(url, listing):
         if not listing:
             return {"url": url, "length": 900, "text": "后训练算法工程师\n50k-80k·16薪\n北京 · 全部\n职位描述……", "about": {
-                "title": "后训练算法工程师" if "p2" in url else "强化学习研究员", "company": "某公司", "city": "北京 · 全部",
+                "title": "后训练算法工程师" if "p2" in url else "强化学习研究员", "company": "远山智能", "city": "北京 · 全部",
                 "posted": f"{db.now_iso()[:10]}T09:07:24+08:00", "description": "岗位职责：负责大模型后训练。" * 30}}
         n = int(url.rsplit("=", 1)[1])
         title, pay = jobs.get(n, ("会计", "10k-15k"))
         return {"url": url, "cards": [] if n > last else [
-            {"url": f"https://maimai.cn/n/job/geo/p{n}", "text": f"{title}\n{pay}\n北京\n5-10年\n某公司"},
+            {"url": f"https://maimai.cn/n/job/geo/p{n}", "text": f"{title}\n{pay}\n北京\n5-10年\n远山智能"},
             *({"url": f"https://maimai.cn/n/job/geo/p{n}x{i}", "text": "会计\n10k-15k"} for i in range(5))]}
 
     llm = FakeLLM(model_output(), model_output())

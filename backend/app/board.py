@@ -8,7 +8,7 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from . import bloggers, db, following, research, taste
+from . import bloggers, db, following, memory, research, taste
 from .agent import sources_overview
 from .normalize import ago, parse_time as _parse_time
 from .places import COUNTRIES, PLACES, says_where
@@ -198,6 +198,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
                                          keywords=get_profile(conn, uid)["keywords"]),
         "DEMO_SITE_WISHES": site_wishes(conn) if user.get("role") == "admin" else [],
         "DEMO_FOLLOWING": following.followed(conn, uid),
+        "DEMO_HIDES": memory.overview(conn, uid),
         "DEMO_BLOGGERS": bloggers.followed(conn, uid),
         "DEMO_BLOGGER_SUGGESTIONS": bloggers.suggestions(conn, uid),
         "DEMO_PLACES": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],

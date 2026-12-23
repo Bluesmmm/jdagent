@@ -413,6 +413,32 @@ CREATE TABLE IF NOT EXISTS company_batches (   -- each time new companies were l
   theme          TEXT                         -- the kind of company it looked for, once that is over (taste.group_for)
 );
 
+-- What an account hid, and why (memory.py): jobs on the board, recommended companies, companies named to Ask Me. Kept
+-- after the job itself is deleted.
+CREATE TABLE IF NOT EXISTS hides (
+  id             INTEGER PRIMARY KEY,
+  user_id        INTEGER NOT NULL,
+  kind           TEXT NOT NULL,               -- job / company (推荐新公司) / name (told to Ask Me)
+  ref            INTEGER NOT NULL DEFAULT 0,  -- jobs.id / company_suggestions.id / 0
+  company        TEXT NOT NULL,               -- as the page called it
+  company_id     INTEGER,                     -- companies.id, for its icon
+  title          TEXT NOT NULL DEFAULT '',    -- the job's
+  about          TEXT NOT NULL DEFAULT '',    -- what was known of it then, in a line
+  whole          INTEGER NOT NULL DEFAULT 0,  -- 1 = not this company at all: none of its jobs show
+  reasons        TEXT NOT NULL DEFAULT '[]',  -- JSON: what the person ticked,
+  words          TEXT NOT NULL DEFAULT '',    -- and wrote
+  guess          TEXT NOT NULL DEFAULT '',    -- what it most likely was, where they didn't say; '?' = no telling
+  created_at     TEXT NOT NULL,
+  UNIQUE (user_id, kind, ref, company)
+);
+CREATE TABLE IF NOT EXISTS hide_lessons (     -- per account: what the things it hid have in common
+  user_id        INTEGER PRIMARY KEY,
+  avoid          TEXT NOT NULL DEFAULT '[]',  -- JSON: a few short phrases
+  refused        TEXT NOT NULL DEFAULT '[]',  -- JSON: the ones the person took out
+  based_on       TEXT NOT NULL DEFAULT '',    -- the hides they were drawn from
+  created_at     TEXT NOT NULL
+);
+
 -- Companies outside your list that discovery thinks you should look at (日报「推荐新公司」).
 CREATE TABLE IF NOT EXISTS company_suggestions (
   id            INTEGER PRIMARY KEY,

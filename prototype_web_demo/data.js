@@ -566,6 +566,16 @@ window.DEMO_SYNC = {
 
 // 偏好的演示数据。设置页直接改它；你的很匹配、隐藏和聊天会被整理成建议，采纳后才生效。
 // 权重：3 优先 / 2 可以 / 1 少推 / 0 不看。「不看」和底线会立刻收起岗位，其余权重在下次同步时参与打分。
+// 隐藏记录: what was hidden, why, and what it has in common. The server's comes from app/memory.py.
+window.DEMO_HIDES = {
+  avoid: ["以外包交付为主的 AI 应用公司", "不注明公司名称的匿名招聘"],
+  items: [
+    { id: 1, kind: "job", ref: 901, company: "某大型互联网公司", title: "大模型算法专家", jobs: 1, reasons: [], words: "", why: "匿名发布，未注明公司名称", guessed: true, whole: false, nameless: true },
+    { id: 2, kind: "job", ref: 902, company: "云帆数智科技", title: "企业知识库工程师", jobs: 2, reasons: ["岗位方向不符"], words: "以外包交付为主", why: "岗位方向不符；以外包交付为主", guessed: false, whole: true },
+    { id: 3, kind: "company", ref: 903, company: "晴川智能", title: "", jobs: 0, suggested: true, reasons: ["工作强度较大"], words: "", why: "工作强度较大", guessed: false, whole: false }
+  ]
+};
+
 window.DEMO_PREFS = {
   settings: {
     directions: { "后训练": 3, "自进化 Harness": 3, "强化学习": 2, "大模型算法": 2, "模型评测": 2, "推理与平台": 1, "安全与对齐": 1 },

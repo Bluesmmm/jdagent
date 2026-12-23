@@ -19,10 +19,11 @@ from datetime import date
 
 import httpx
 
-from . import taste
+from . import memory, taste
 from .collectors import _MODULES, detect_ats, get_collector, listing_only
 from .db import everyone_regions, now_iso
 from .llm import GLMClient, LLMError
+from .names import by_agency, keys_of, name_key
 from .normalize import regions_wanted
 from .places import locate, place
 from .websearch import look_up, search
@@ -75,12 +76,6 @@ def relevant_title(words: list[str]) -> re.Pattern:
     return re.compile("|".join(dict.fromkeys(parts)), re.I)
 
 
-def name_key(name: str) -> str:
-    key = re.sub(r"[\s\-_.,()（）]+", "", (name or "").lower())
-    key = re.sub(r"^(株式会社|有限会社)", "", key)
-    return re.sub(r"(inc|ltd|limited|corp|corporation|株式会社|有限会社|有限公司)$", "", key)
-
-
 def todays_regions(regions: list[str], today: date | None = None) -> list[str]:
     """Rotate through the regions a few at a time so every region comes up every few days."""
     if len(regions) <= REGIONS_PER_DAY:
@@ -95,8 +90,9 @@ def ruled_out(prefs: dict) -> list[str]:
         ["0–20 人的小型团队"] if prefs.get("smallTeams") == "hide" else [])
 
 
-def without(kinds: list[str]) -> str:
-    return f"求职者明确不考虑以下类型，不要推荐：{'、'.join(kinds)}。" if kinds else ""
+def without(kinds: list[str], hidden: str = "") -> str:
+    """What not to recommend: kinds set to 不考虑, and what the companies they turned down have in common (memory.py)."""
+    return (f"求职者明确不考虑以下类型，不要推荐：{'、'.join(kinds)}。" if kinds else "") + hidden
 
 
 def latin_name(name: str) -> str:
@@ -167,7 +163,7 @@ class Discovery:
         return urls[:3]
 
     def propose(self, regions: list[str], directions: list[str], known: list[str], results: list[dict] | None,
-                types: list[str] | None = None, group: dict | None = None, avoid: list[str] = ()) -> list[dict] | None:
+                types: list[str] | None = None, group: dict | None = None, avoid: str = "") -> list[dict] | None:
         """Companies hiring there now, each with the page that says so: from these search results, or (`results` None)
         from the searches Claude Code makes itself; None when it can't."""
         schema = {"companies": [{"name": "公司名", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
@@ -177,7 +173,7 @@ class Discovery:
         head = "下面是网页搜索结果。找出正在" if results is not None else "请用 WebSearch 搜索 2–4 次（中英文关键词都试），找出近一个月正在"
         prompt = f"""{head} {"、".join(regions)} 招聘以下方向岗位的公司或研究机构：{"、".join(directions)}。
 要求：
-- 只要真实存在、确实在这些地区招人的雇主；不要猎头、外包、招聘平台、媒体。{without(avoid)}
+- 只要真实存在、确实在这些地区招人的雇主；不要猎头、外包、招聘平台、媒体。{avoid}
 - 不要已经在名单里的：{"、".join(known)}
 - 最多 8 家{like(group)}。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}
@@ -191,25 +187,24 @@ class Discovery:
         return [{**c, "pages": [{"title": found.seen[url], "url": url}]} for c in named if (url := found.page(c.get("evidence_url")))] if found else None
 
     def brainstorm(self, regions: list[str], directions: list[str], known: list[str], types: list[str] | None = None,
-                   field: str = "", avoid: list[str] = ()) -> list[dict]:
+                   field: str = "", avoid: str = "") -> list[dict]:
         schema = {"companies": [{"name": "公司名（用官方英文名或中文名）", "regions": regions[:1],
                                  "company_type": "|".join(types or ["公司类型"]), "why": "40 字以内，正式的书面语：主营业务与推荐理由",
                                  "site": "公司官网首页", "careers_url": "官方招聘页 URL（不确定就留空，不要编造）"}]}
         about = f"求职者：{field}\n" if field else ""
         return self._ask("discover-model", f"""{about}推荐在 {"、".join(regions)} 可能在招以下方向岗位的雇主：{"、".join(directions)}。
-大公司、中小公司都可以，优先近一两年活跃招人的。不要猎头、外包和招聘平台。{without(avoid)}
+大公司、中小公司都可以，优先近一两年活跃招人的。不要猎头、外包和招聘平台。{avoid}
 不要已经在名单里的：{"、".join(known)}
 最多 8 家。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")
 
     def alike(self, group: dict, traits: list[str], regions: list[str], directions: list[str], known: list[str],
-              types: list[str] | None = None, field: str = "", decided: dict | None = None, avoid: list[str] = ()) -> list[dict]:
+              types: list[str] | None = None, field: str = "", added: list[str] = (), avoid: str = "") -> list[dict]:
         """New companies like one kind of those on the account's list (taste.py)."""
         schema = {"companies": [{"name": "公司的正式名称", "regions": regions[:1], "company_type": "|".join(types or ["公司类型"]),
                                  "why": "40 字以内，正式的书面语：主营业务，与名单中哪家公司相近、相近之处",
                                  "site": "公司官网首页", "careers_url": "官方招聘页（不确定就留空，不要编造）"}]}
-        said = "".join(f"\n{label}：{'、'.join(names)}" for label, names in (
-            ("他从以前的推荐里关注了", (decided or {}).get("added")), ("他看过后说不感兴趣（少推荐这样的）", (decided or {}).get("dismissed"))) if names)
+        said = f"\n他从以前的推荐里关注了：{'、'.join(added)}" if added else ""
         return self._ask("discover-model", f"""一位求职者自己挑了一份公司名单，请照着它推荐名单以外的公司。这一批只找其中一类：「{group["name"]}」（{group["alike"]}），名单里的例子：{"、".join(group["members"])}。
 
 {f"求职者：{field}" if field else ""}
@@ -220,7 +215,7 @@ class Discovery:
 要求：
 - 推荐 {MAX_CANDIDATES - 4} 家，最像的在前。都要真实存在、还在运营，在上面这些地方有团队，会招这些方向的人。
 - 名气大的和不太有名但很合适的都要有，不要只列人人都知道的。
-- 不要猎头、外包和招聘平台。{without(avoid)}不要这些他已经看过的：{"、".join(known)}
+- 不要猎头、外包和招聘平台。{avoid}不要这些他已经看过的：{"、".join(known)}
 - regions 只能从上面「想去的地方」里选，只写确实有团队的。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")
 
@@ -401,7 +396,7 @@ class Discovery:
         return keys
 
     def _searched(self, regions: list[str], words: str, english: list[str], directions: list[str], known: list[str],
-                  types: list[str], group: dict | None, avoid: list[str]) -> list[dict]:
+                  types: list[str], group: dict | None, avoid: str) -> list[dict]:
         """Candidates from this month's web pages, each with the page that names it."""
         out = []
         for region in regions:
@@ -416,17 +411,19 @@ class Discovery:
         return out
 
     def _find(self, c_all: list[dict], known: set[str], prefs: dict, enabled: list[str], regions: list[str], words: list[str],
-              field: str, title: re.Pattern) -> list[dict]:
+              field: str, title: re.Pattern, hidden: frozenset[str] = frozenset()) -> list[dict]:
         """The candidates that hold up: with fitting openings first, then the ones whose openings can't be listed, then
         the ones with nothing fitting now; among equals, by how much the person wants that kind of company, then in the
-        order they came. Kinds set to 不考虑 and 屏蔽 names are left out, whatever the model made of the prompt."""
+        order they came. Kinds set to 不考虑, 屏蔽 names and companies they hid are left out, whatever the model made of
+        the prompt."""
         kinds, blocked = prefs.get("companyTypes") or {}, [w.lower() for w in prefs.get("blocked") or [] if w]
         todo = []
         for c in c_all:
             key = name_key(c["name"])
             if not key or key in known or len(todo) >= MAX_CANDIDATES:
                 continue
-            if kinds.get(c.get("company_type")) == 0 or any(w in c["name"].lower() for w in blocked):
+            if kinds.get(c.get("company_type")) == 0 or any(w in c["name"].lower() for w in blocked) \
+                    or hidden & keys_of(c["name"]) or by_agency(c["name"]):
                 continue
             known.add(key)
             where = [r for r in c.get("regions") or [] if r in enabled] or regions
@@ -477,12 +474,14 @@ class Discovery:
         if not enabled or not (directions or keywords):
             return {"skipped": "还没有地区或方向"}
         first = batch = self.new_batch(user_id)
-        types, avoid = list(prefs.get("companyTypes") or {}), ruled_out(prefs)
+        types = list(prefs.get("companyTypes") or {})
         words, english = directions or keywords, [k for k in keywords if k.isascii()][:2]
         title = relevant_title(directions + keywords)
         field = profile.get("summary") or ""
         mine = taste.understand(self.conn, self.llm, self.model, self.fallback_model, user_id,
                                 field or "想做" + "、".join(words))
+        memory.understand(self.conn, self.llm, self.model, self.fallback_model, user_id, memory.about(self.conn, user_id))
+        avoid, hidden = without(ruled_out(prefs), memory.for_finding(self.conn, user_id)), memory.hidden_keys(self.conn, user_id)
         known = self.known_keys(user_id)
         names = [c["name"] for c in taste.listed(self.conn, user_id)] + [r["name"] for r in self.conn.execute(
             "SELECT name FROM company_suggestions WHERE user_id = ? ORDER BY id DESC LIMIT 150", (user_id,))]
@@ -495,15 +494,14 @@ class Discovery:
             if mine:
                 group = taste.group_for(self.conn, user_id, mine)
                 taste.step(user_id, f"正在检索与{'、'.join(group['members'][:2])}同类的公司")
-                decided = {k: [r["name"] for r in self.conn.execute(
-                    "SELECT name FROM company_suggestions WHERE user_id = ? AND status = ? ORDER BY decided_at DESC LIMIT 12", (user_id, k))]
-                    for k in ("added", "dismissed")}
+                added = [r["name"] for r in self.conn.execute(
+                    "SELECT name FROM company_suggestions WHERE user_id = ? AND status = 'added' ORDER BY decided_at DESC LIMIT 12", (user_id,))]
                 regions = [enabled[batch % len(enabled)]]  # searched on the web; the model is asked about all of them
                 candidates = [{**c, "source": "model", "pages": []}
-                              for c in self.alike(group, mine["traits"], enabled, words, names, types, field, decided, avoid)]
+                              for c in self.alike(group, mine["traits"], enabled, words, names, types, field, added, avoid)]
                 candidates += self._searched(regions, f"{group['name']} {words[0]}", english, words, names, types, group, avoid)
                 taste.step(user_id, "正在核验招聘信息")
-                found = self._find(candidates, known, prefs, enabled, enabled, words, field, title)
+                found = self._find(candidates, known, prefs, enabled, enabled, words, field, title, hidden)
                 taste.looked_for(self.conn, batch, group)
             else:
                 taste.step(user_id, "正在检索相关招聘企业")
@@ -511,7 +509,7 @@ class Discovery:
                 candidates = self._searched(regions, " ".join(words[:2]), english, words, names, types, None, avoid)
                 candidates += [{**c, "source": "model", "pages": []}
                                for c in self.brainstorm(regions, words, names, types, field, avoid)]
-                found = [c for c in self._find(candidates, known, prefs, enabled, regions, words, field, title)
+                found = [c for c in self._find(candidates, known, prefs, enabled, regions, words, field, title, hidden)
                          if c["openings"] or not c["read"]]  # by field alone, one with nothing to apply for isn't worth a look
             if found:
                 break
@@ -534,13 +532,14 @@ def _icon(http: httpx.Client, name: str, *urls: str | None) -> tuple[bytes | Non
 
 
 def draw_waiting(conn: sqlite3.Connection, http: httpx.Client) -> int:
-    """Icons for companies already on someone's page without one; each is looked for once. Returns how many were found."""
-    rows = conn.execute("SELECT id, name, careers_url FROM company_suggestions WHERE status = 'new' AND logo_at IS NULL").fetchall()
+    """Icons for companies on someone's page without one: still recommended, or in 隐藏记录. Each is looked for once.
+    Returns how many have one now."""
+    rows = conn.execute("SELECT id, name, careers_url FROM company_suggestions WHERE status IN ('new', 'dismissed') AND logo_at IS NULL").fetchall()
     with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:
         for r, (data, kind) in zip(rows, pool.map(lambda r: _icon(http, r["name"], r["careers_url"]), rows)):
             conn.execute("UPDATE company_suggestions SET logo = ?, logo_type = ?, logo_at = ? WHERE id = ?", (data, kind, now_iso(), r["id"]))
     conn.commit()
-    return conn.execute("SELECT COUNT(*) AS n FROM company_suggestions WHERE status = 'new' AND logo IS NOT NULL").fetchone()["n"]
+    return conn.execute("SELECT COUNT(*) AS n FROM company_suggestions WHERE status IN ('new', 'dismissed') AND logo IS NOT NULL").fetchone()["n"]
 
 
 def like(group: dict | None) -> str:

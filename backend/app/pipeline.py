@@ -12,6 +12,7 @@ import httpx
 from .collectors import SLUGLESS, Posting, detect_ats, get_collector, known_postings
 from .db import OWNER_ID, now_iso
 from .llm import GLMClient, LLMError
+from .names import keys_of
 from .normalize import content_hash, dedupe_key, parse_time, regions_wanted, wanted_regions
 from .places import country_of, locate, place
 from .prefs import dims_of, pay_stated, post_filter, pre_filter, total_score, verdict_for
@@ -310,21 +311,27 @@ BLOGGER_KIND = "博主推荐"  # jobs.direct_kind of a job an X blogger recommen
 NOT_CAREERS = {"manual", "x", "boss", "maimai", "linkedin"}  # sources that aren't a company's careers site
 
 
-def your_lists(conn: sqlite3.Connection, user_id: int) -> tuple[set[int], set[str]]:
-    """This account's companies (their careers-site jobs count for it) and the X bloggers it follows."""
+def your_lists(conn: sqlite3.Connection, user_id: int) -> tuple[set[int], set[str], frozenset[str]]:
+    """This account's companies (their careers-site jobs count for it), the X bloggers it follows, and what the companies
+    it is done with are recognised by."""
     from .following import my_company_ids
+    from .memory import out_keys
 
     bloggers = {r["username"] for r in conn.execute("SELECT username FROM user_bloggers WHERE user_id = ?", (user_id,))}
-    return my_company_ids(conn, user_id), bloggers
+    return my_company_ids(conn, user_id), bloggers, out_keys(conn, user_id)
 
 
-def _excluded(row, user_id: int, lists: tuple[set[int], set[str]]) -> str | None:
-    """Not on this account's board whatever its preferences: someone else's job, a careers-site job of a company that
-    isn't on its list, a blogger's pick from a blogger it doesn't follow."""
+def _excluded(row, user_id: int, lists: tuple[set[int], set[str], frozenset[str]]) -> str | None:
+    """Not on this account's board whatever its preferences: someone else's job, a job at a company it hid altogether
+    (memory.py), a careers-site job of a company that isn't on its list, a blogger's pick from a blogger it doesn't follow."""
+    from .memory import OUT
+
     reason = _not_yours(row, user_id)
     if reason:
         return reason
-    companies, bloggers = lists
+    companies, bloggers, out = lists
+    if out and row["source"] != "manual" and out & keys_of(row["company_name"]):
+        return OUT
     if row["source"] == "x" and row["direct_kind"] == BLOGGER_KIND:
         return None if (row["via"] or "") in bloggers else "不是你关注的博主"
     if row["source"] in NOT_CAREERS:
@@ -516,6 +523,7 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     """Score, for one account, the open jobs that wait for it (to_score). Jobs their preferences fold away before
     scoring (place, pay, blocked words …) are skipped unless asked; a job folded away only for its last score is
     scored again. `progress(done, total)` is called as scores come in."""
+    from .memory import for_scoring
     from .research import scores as found_out
     from .userprefs import get_profile
 
@@ -528,14 +536,14 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     rows = to_score(conn, settings, user_id, ignore_filters, job_ids)
     if limit:
         rows = rows[:limit]
-    lists, found = your_lists(conn, user_id), found_out(conn)
+    lists, found, hidden = your_lists(conn, user_id), found_out(conn), for_scoring(conn, user_id)
     run_id = start_run(conn, "score")
     scored, failed = 0, []
 
     def attempt(r):
         try:
             return score_job(llm, job=dict(r), company=_company_of(r), resumes=resumes, settings=settings, model=model,
-                             profile=profile, found=found.get(r["company_id"])), None
+                             profile=profile, found=found.get(r["company_id"]), hidden=hidden), None
         except (LLMError, ValueError) as exc:
             return None, exc
 

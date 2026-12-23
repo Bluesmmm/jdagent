@@ -80,12 +80,15 @@ PENDING_ENOUGH = 6  # nor while this many are still waiting for its answer
 def run_discover(conn, settings: Settings) -> dict:
     """推荐新公司 for every account that hasn't enough batches waiting (taste.py); and X 博主 in its field while X is on and
     it hasn't enough."""
-    from . import bloggers, taste
+    from . import bloggers, memory, taste
     from .llm import for_user
     from .userprefs import get_profile
 
     board = _settings(conn)["sources"]
     out: dict = {}
+    for uid in memory.gather(conn):  # why things were hidden, where that hasn't been worked out yet
+        memory.understand(conn, for_user(GLMClient(settings, conn), uid), settings.analysis_model, settings.analysis_fallback_model, uid,
+                          memory.about(conn, uid))
     with web_client(settings) as http:
         for uid in scoring_users(conn):
             llm = for_user(GLMClient(settings, conn), uid)

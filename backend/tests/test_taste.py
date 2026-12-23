@@ -7,7 +7,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import db, following, taste
+from app import db, following, memory, taste
 from app.auth import create_user, delete_account
 from app.discovery import Discovery
 from app.prefs import default_settings
@@ -36,6 +36,8 @@ class Model:
         self.asked.append((purpose, messages[-1]["content"]))
         if purpose == "company-taste":
             return TASTE
+        if purpose == "hide-reasons":
+            return {"why": {}, "avoid": []}
         if purpose == "discover-titles":
             companies = re.findall(r"^\[(\d+)\] (.+?)：.*\n((?:\d+\. .*\n?)+)", messages[-1]["content"], re.M)
             return {"fit": {i: [int(line.split(".")[0]) for line in titles.splitlines() if "Research" in line] for i, _, titles in companies},
@@ -95,12 +97,15 @@ def test_each_batch_looks_for_one_kind_of_company_on_the_list_and_nothing_comes_
     assert taste.saved(conn, owner)["traits"] == ["有自己的模型或研究团队", "在东京或新加坡有团队"]
     assert [g["members"] for g in taste.saved(conn, owner)["groups"]] == [["Anthropic", "Sakana AI"], ["Citadel", "Jane Street"]]
 
-    conn.execute("UPDATE company_suggestions SET status = 'dismissed', decided_at = 'x' WHERE name = 'Alpha'")
+    alpha = conn.execute("SELECT id FROM company_suggestions WHERE name = 'Alpha'").fetchone()["id"]
+    conn.execute("UPDATE company_suggestions SET status = 'dismissed', decided_at = 'x' WHERE id = ?", (alpha,))
+    kept = memory.remember(conn, owner, "company", alpha)
+    memory.explain(conn, owner, kept["id"], ["工作强度较大"], "周末也要上班", False)
     second = find(conn, owner, model, http)
     assert second["saved"] == ["Beta"] and second["theme"] == "量化基金"
     asked = model.prompts("discover-model")[1]
     assert "「量化基金」（用机器学习做交易）" in asked and "例子：Citadel、Jane Street" in asked
-    assert "不感兴趣（少推荐这样的）：Alpha" in asked and "有自己的模型或研究团队" in asked
+    assert "不感兴趣的公司（括号里是原因）：Alpha（工作强度较大；周末也要上班）" in asked and "有自己的模型或研究团队" in asked
     assert find(conn, owner, model, http)["theme"] == "前沿模型公司"  # and round again
     assert len(model.prompts("company-taste")) == 1  # the list is read again only once it has changed
     following.follow(conn, owner, ["New One", "New Two", "New Three"])

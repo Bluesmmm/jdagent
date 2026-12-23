@@ -11,6 +11,7 @@ from __future__ import annotations
 import copy
 import re
 
+from .names import by_agency
 from .places import country_of, region_match, says_where
 
 DIRECTIONS = ["后训练", "自进化 Harness", "强化学习", "大模型算法", "模型评测", "推理与平台", "安全与对齐"]
@@ -342,6 +343,8 @@ def pre_filter(job: dict, company: dict, settings: dict) -> str | None:
         return None
     if CAMPUS_TITLE.search(job.get("title") or ""):
         return "实习或校招岗位"
+    if settings.get("agencyFilter") and by_agency(company.get("name") or ""):
+        return "猎头或匿名招聘"
     city = job.get("city")
     country = job.get("country") or country_of(city)
     regions = settings.get("cities") or {}
