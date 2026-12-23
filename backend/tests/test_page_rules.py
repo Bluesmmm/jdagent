@@ -78,3 +78,16 @@ def test_the_page_shows_every_job_the_server_kept(tmp_path, change):
     # The server: Paris isn't wanted; "no visa" goes only for someone who needs one. Not knowing never hides a job.
     assert titles == {"A visa-yes", "C visa-unknown", "D visa-unknown"} | (set() if change.get("needVisa") else {"B visa-no"})
     assert shown_on_page(kept, settings) == titles
+
+
+def test_what_the_server_could_not_delete_comes_back_on_the_page_and_says_so():
+    """Until 2026-12-22 a followed company the server refused to delete just reappeared, without a word."""
+    script = ("const state = {following: [{name: 'A / B'}, {name: 'C'}]}, seen = [];\n"
+              "const render = () => seen.push(state.following.map(f => f.name)), toast = m => seen.push(m);\n"
+              "const api = (method, path) => { seen.push(`${method} ${path}`); return Promise.reject(new Error('没删掉')); };\n"
+              + js_function("deleteFrom") +
+              "\ndeleteFrom('following', f => f.name === 'A / B', `/api/following/${encodeURIComponent('A / B')}`, () => {});\n"
+              "setTimeout(() => console.log(JSON.stringify(seen)), 20);")
+    out = subprocess.run([NODE, "-e", script], capture_output=True, text=True)
+    assert out.returncode == 0, out.stderr[-600:]
+    assert json.loads(out.stdout) == [["C"], "DELETE /api/following/A%20%2F%20B", ["A / B", "C"], "没删掉"]

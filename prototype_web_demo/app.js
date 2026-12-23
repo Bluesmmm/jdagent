@@ -138,7 +138,7 @@
     convs: [], // your Ask Me conversations, newest first
     conv: null, // the open one, Ask Me's or the interview: {id, kind, title, messages}
     histOpen: false, // the Ask Me panel lists past conversations
-    delConv: null, // the one 删除 was pressed on once (a second press deletes it)
+    sure: null, // the delete button pressed once, as "action key" (a second press deletes)
     reply: null, // the agent's reply while it is being written: {convId, text, status}
     sending: false,
     files: [], // attachments for the next message: {name, status: reading | ready, id, chars, masked, maskedKinds}
@@ -1081,6 +1081,40 @@
       </div>`;
   }
 
+  // A delete button that asks first: the trash can turns into 确定删除, and that deletes.
+  function delButton(action, key, name) {
+    const sure = state.sure === `${action} ${key}`;
+    return `<button class="del-btn ${sure ? "pill pill-sm is-sure" : "icon-btn"}" data-action="${action}" data-key="${esc(key)}" title="删除" aria-label="${sure ? "确定删除" : "删除"}「${esc(name)}」">${sure ? "确定删除" : icon("trash", 16)}</button>`;
+  }
+  function pressedTwice(el) {
+    const me = `${el.dataset.action} ${el.dataset.key}`;
+    if (state.sure === me) {
+      state.sure = null;
+      return true;
+    }
+    state.sure = me;
+    render();
+    document.querySelector(".del-btn.is-sure")?.focus({ preventScroll: true });
+    return false;
+  }
+  // Leaves the page's list at once; when the server couldn't delete it, it comes back and the page says so.
+  function deleteFrom(list, isIt, path, done) {
+    const before = state[list];
+    state[list] = before.filter(x => !isIt(x));
+    render();
+    api("DELETE", path).then(done).catch(err => {
+      state[list] = before;
+      render();
+      toast(err.message);
+    });
+  }
+  // A company or blogger you no longer follow: 设置 shows the same lists, and the jobs that came from it leave the board.
+  function unfollowed() {
+    state.settings.following = state.following.map(f => f.name);
+    state.settings.bloggers = state.bloggers.map(b => b.username);
+    return reloadJobs().then(relayout).catch(() => {}); // it is deleted either way; the jobs follow at the next load
+  }
+
   // 关注的公司 on the 数据源 page: whether the board found a careers page it can read, and how many jobs are open there.
   function renderFollowing() {
     const list = state.following;
@@ -1094,6 +1128,7 @@
               <i class="fdot is-${esc(f.status)}" aria-hidden="true"></i>
               <div class="follow-main"><b>${esc(f.name)}</b><span>${esc(f.statusText)}${f.note ? ` · ${esc(f.note)}` : ""}</span></div>
               ${f.openJobs ? `<span class="follow-n"><b>${f.openJobs}</b>个在招</span>` : ""}
+              ${delButton("del-company", f.name, f.name)}
             </div>`).join("")}
         </div>
       </section>`;
@@ -1113,6 +1148,7 @@
               <i class="fdot is-reading" aria-hidden="true"></i>
               <div class="follow-main"><b>@${esc(b.username)}</b><span>${esc(b.name)}${b.description ? ` · ${esc(b.description)}` : ""}</span></div>
               ${b.jobs ? `<span class="follow-n"><b>${b.jobs}</b>个岗位</span>` : ""}
+              ${delButton("del-blogger", b.username, `@${b.username}`)}
             </div>`).join("")}
           ${sugg.map(b => `
             <div class="follow-row is-sugg">
@@ -2775,14 +2811,11 @@
     if (state.histOpen) {
       body = `
         <div class="chat-hist" data-scroll="chat-hist">
-          ${state.convs.length ? state.convs.map(c => {
-            const sure = state.delConv === c.id;
-            return `
+          ${state.convs.length ? state.convs.map(c => `
             <div class="chat-hist-row ${conv && conv.id === c.id ? "is-on" : ""}">
               <button class="chat-hist-item" data-action="open-conv" data-id="${c.id}"><b>${esc(c.title)}</b><span>${esc(whenShort(c.updatedAt))}</span></button>
-              <button class="chat-hist-del ${sure ? "pill pill-sm is-sure" : "icon-btn"}" data-action="del-conv" data-id="${c.id}" title="删除" aria-label="${sure ? "确定删除" : "删除"}「${esc(c.title)}」">${sure ? "确定删除" : icon("trash", 16)}</button>
-            </div>`;
-          }).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
+              ${delButton("del-conv", c.id, c.title)}
+            </div>`).join("") : `<p class="chat-hint">聊过的对话会留在这里</p>`}
         </div>`;
     } else {
       const empty = !msgs.length && !(conv && state.reply && state.reply.convId === conv.id);
@@ -3430,6 +3463,11 @@
       bubbleJustDragged = false;
       return;
     }
+    // 确定删除 turns back into the trash can when anything else is clicked.
+    if (state.sure && !e.target.closest(".del-btn.is-sure")) {
+      state.sure = null;
+      render();
+    }
     // Clicking anywhere outside the filter popover closes it.
     if (state.filterOpen && !e.target.closest(".filter-pop, .filter-btn")) {
       state.filterOpen = false;
@@ -3822,29 +3860,26 @@
       case "toggle-history":
         if (state.sending) break;
         state.histOpen = !state.histOpen;
-        state.delConv = null;
         if (state.histOpen) loadConversations();
         render();
         break;
       case "del-conv": {
-        const cid = Number(id);
-        if (state.delConv !== cid) {
-          state.delConv = cid;
-          render();
-          document.querySelector(".chat-hist-del.is-sure")?.focus({ preventScroll: true });
-          break;
-        }
-        state.delConv = null;
-        state.convs = state.convs.filter(c => c.id !== cid);
-        render();
-        api("DELETE", `/api/chat/conversations/${cid}`).then(() => {
+        const cid = Number(el.dataset.key);
+        if (pressedTwice(el)) deleteFrom("convs", c => c.id === cid, `/api/chat/conversations/${cid}`, () => {
           if (!state.conv || state.conv.id !== cid) return;
           state.conv = null; // it was the open one
           render();
-        }).catch(err => {
-          toast(err.message);
-          loadConversations(); // still there: back on the list
         });
+        break;
+      }
+      case "del-company": {
+        const name = el.dataset.key;
+        if (pressedTwice(el)) deleteFrom("following", f => f.name === name, `/api/following/${encodeURIComponent(name)}`, unfollowed);
+        break;
+      }
+      case "del-blogger": {
+        const name = el.dataset.key;
+        if (pressedTwice(el)) deleteFrom("bloggers", b => b.username === name, `/api/bloggers/${encodeURIComponent(name)}`, unfollowed);
         break;
       }
       case "open-conv":
