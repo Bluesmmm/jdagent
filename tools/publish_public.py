@@ -7,11 +7,15 @@ tools/public_replacements.local.json, which git ignores and which is never publi
     {"replace": {"<real value>": "<placeholder>", ...}}
 
 The files copied are the ones git would track (.gitignore applies), so apikey*.md, *.env, local databases and caches
-never leave this machine; the project's own notes (EXCLUDE below) stay here too. Before anything is committed the copy is checked: none of the real values is left anywhere
-in it, in text or binary files, and none of the usual secret shapes (tokens, private keys) appears.
+never leave this machine; the project's own notes (EXCLUDE below) stay here too. Before anything is committed the
+copy is checked: none of the real values is left anywhere in it, in text or binary files, and none of the usual secret
+shapes (tokens, private keys) appears.
 
-    python3 -I tools/publish_public.py [--out DIR] [--message MSG]   copy, check, commit in DIR (no push)
-    python3 -I tools/publish_public.py --push                       ... and push DIR to its origin
+    python3 -I tools/publish_public.py --message MSG [--only FILE ...]   copy, check, commit in DIR (no push)
+    python3 -I tools/publish_public.py --message MSG --push              ... and push DIR to its origin
+
+One commit is one change, and its message a standard one (Conventional Commits): "type(scope): what it does", then a
+blank line and the details. --only commits these files and leaves the rest of what is new for the next commit.
 
 DIR defaults to ../jdagent-public next to this project, a git repository of its own.
 """
@@ -29,6 +33,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REPLACEMENTS = ROOT / "tools" / "public_replacements.local.json"
 EXCLUDE = ("docs/", "TODO.md")  # design notes and the to-do list: about running this site, not published
+TYPES = "feat fix docs style refactor perf test build ci chore revert".split()
+SUBJECT = re.compile(rf"(?:{'|'.join(TYPES)})(?:\([a-z0-9-]+\))?!?: \S.{{0,71}}")
 SECRET_SHAPES = {
     "Feishu personal token": r"\bpt-[A-Za-z0-9]{20,}",
     "sk- key": r"\bsk-[A-Za-z0-9]{20,}",
@@ -109,6 +115,16 @@ def check(out: Path, pairs: dict[str, str]) -> list[str]:
     return problems
 
 
+def not_standard(message: str) -> str | None:
+    """What keeps a commit message from being a standard one, or None."""
+    subject, *rest = message.strip().split("\n")
+    if not SUBJECT.fullmatch(subject):
+        return f"the first line must read like \"feat(web): …\" (types: {', '.join(TYPES)}; 72 characters at most after them)"
+    if rest and rest[0].strip():
+        return "leave a blank line between the first line and the details"
+    return None
+
+
 def git(out: Path, *args: str, capture: bool = False) -> str:
     result = subprocess.run(["git", "-C", str(out), *args], check=True, text=True, capture_output=capture)
     return result.stdout if capture else ""
@@ -117,9 +133,12 @@ def git(out: Path, *args: str, capture: bool = False) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="Publish a scrubbed copy of this project.")
     parser.add_argument("--out", type=Path, default=ROOT.parent / "jdagent-public")
-    parser.add_argument("--message", default="同步代码")
+    parser.add_argument("--message", required=True)
+    parser.add_argument("--only", nargs="+", default=[], metavar="FILE")
     parser.add_argument("--push", action="store_true")
     args = parser.parse_args(argv)
+    if problem := not_standard(args.message):
+        sys.exit(f"not a standard commit message: {problem}")
     out = args.out.resolve()
     if out == ROOT or ROOT in out.parents:
         sys.exit("the public copy must live outside this project")
@@ -138,8 +157,8 @@ def main(argv: list[str]) -> int:
     for key in ("user.name", "user.email"):  # who the commits say wrote them: set on purpose, not git's guess
         if not _config(out, key):
             sys.exit(f"set {key} for {out} first (git -C {out} config {key} …)")
-    git(out, "add", "-A")
-    if not git(out, "status", "--porcelain", capture=True).strip():
+    git(out, "add", "-A", *(["--", *args.only] if args.only else []))
+    if not git(out, "diff", "--cached", "--name-only", capture=True).strip():
         print("nothing changed since the last commit")
     else:
         git(out, "commit", "-q", "-m", args.message)

@@ -1,6 +1,7 @@
 """tools/publish_public.py: what may leave this machine for the public repository. Made-up values only."""
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -61,3 +62,26 @@ def test_a_new_copy_drops_files_that_are_gone_but_keeps_its_git_history(project,
     (out / "old.py").write_text("gone here")
     pub.export(out, pub.tracked_files(), pub.load_replacements())
     assert not (out / "old.py").exists() and (out / ".git/HEAD").read_text() == "ref"
+
+
+@pytest.mark.parametrize("message, ok", [
+    ("feat(web): 数据源页可以直接删除关注的公司", True), ("fix: 修好了", True), ("feat(api)!: 换掉旧接口\n\n旧的不再支持。", True),
+    ("同步代码", False), ("feat:没有空格", False), ("feature(web): 不是标准的类型", False), ("Feat(web): 大写", False),
+    ("fix(web): 正文\n紧跟着标题", False), ("fix(web): " + "长" * 73, False), ("", False)])
+def test_commit_messages_are_standard_ones(message, ok):
+    assert (pub.not_standard(message) is None) == ok
+
+
+def test_one_change_is_one_commit(project, tmp_path):
+    out = tmp_path / "public"
+    (project / "code.py").write_text("HOST = '198.51.100.7'\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", "-b", "main", str(out)], check=True)
+    for key, value in (("user.name", "t"), ("user.email", "t@example.com")):
+        subprocess.run(["git", "-C", str(out), "config", key, value], check=True)
+    log = lambda: subprocess.run(["git", "-C", str(out), "log", "--format=%s", "--name-only", "--reverse"],  # noqa: E731
+                                 capture_output=True, text=True, check=True).stdout.split("\n\n")
+    with pytest.raises(SystemExit, match="not a standard commit message"):
+        pub.main(["--out", str(out), "--message", "更新"])
+    assert pub.main(["--out", str(out), "--message", "feat(conf): 加上配置", "--only", "conf/site.yml"]) == 0
+    assert pub.main(["--out", str(out), "--message", "feat: 其余的"]) == 0
+    assert " ".join(log()).split() == ["feat(conf):", "加上配置", "conf/site.yml", "feat:", "其余的", ".gitignore", "code.py", "docsify.py"]
