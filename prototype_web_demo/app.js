@@ -860,6 +860,8 @@
   }
 
   // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
+  // Some companies' hiring pages can't be found from outside; the link then opens their home page, and says so.
+  const CAREERS_PAGE = /career|job|recruit|hire|hiring|talent|join|employ|vacanc|saiyo|zhaopin|招聘|加入|採用/i;
   function renderCompanySuggestions() {
     if (!API) return "";
     const list = state.companySuggestions, p = state.companyPick;
@@ -891,7 +893,7 @@
               <div class="rp-links">
                 <button class="pill pill-dark pill-sm" data-action="accept-company" data-id="${c.id}">${icon("plus", 14, "", 2.4)}关注</button>
                 <button class="pill pill-ghost pill-sm" data-action="dismiss-company" data-id="${c.id}">不感兴趣</button>
-                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">招聘页面${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
+                ${c.careersUrl ? `<a class="pill pill-light pill-sm" href="${esc(c.careersUrl)}" target="_blank" rel="noreferrer">${CAREERS_PAGE.test(c.careersUrl) ? "招聘页面" : "公司官网"}${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
               </div>
             </article>`).join("")}
         </div>

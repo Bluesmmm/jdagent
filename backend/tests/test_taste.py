@@ -151,6 +151,27 @@ def test_when_one_kind_brings_nothing_the_batch_turns_to_the_next(board):
     conn, owner, _ = board
     out = find(conn, owner, Model([], ["Beta"]), web({"beta": jobs("Research Scientist")}))
     assert out["saved"] == ["Beta"] and out["theme"] == "量化基金"
+    looks = [(r["theme"], bool(r["finished_at"])) for r in conn.execute("SELECT * FROM company_batches ORDER BY id")]
+    assert looks == [("前沿模型公司", True), ("量化基金", True)]  # both are over, so neither is tried again first
+
+
+def test_what_someone_ruled_out_in_settings_is_not_recommended(board):
+    conn, owner, _ = board
+    kinds = {"Alpha": "大厂", "Beta": "模型公司", "Shop": "电商", "Blocked": "模型公司"}
+
+    class Typed(Model):
+        def chat_json(self, *, purpose, **kw):
+            out = super().chat_json(purpose=purpose, **kw)
+            for c in out.get("companies", []):
+                c["company_type"] = kinds[c["name"]]
+            return out
+
+    db.save_preferences(conn, {**user_settings(conn, owner), "companyTypes": {"模型公司": 3, "大厂": 1, "电商": 0},
+                               "blocked": ["blocked"], "smallTeams": "hide"}, "test", owner)
+    model = Typed(list(kinds))
+    out = find(conn, owner, model, web({n.lower(): jobs("Research Scientist") for n in kinds}))
+    assert out["saved"] == ["Beta", "Alpha"]  # the kind they put first comes first, 次要 after it
+    assert "明确不考虑以下类型，不要推荐：电商、0–20 人的小型团队。" in model.prompts("discover-model")[0]
 
 
 def test_everyone_gets_batches_from_their_own_list(board):
@@ -249,7 +270,7 @@ def test_a_look_that_a_restart_cut_off_begins_again_with_the_same_kind(board, mo
     with pytest.raises(Cut):
         find(conn, owner, Model(["Alpha"]), http)
     assert steps == ["正在检索与Anthropic、Sakana AI同类的公司", "正在核验招聘信息"]
-    assert taste.saved(conn, owner)["next_group"] == 0  # that kind still has its turn
+    assert taste.group_for(conn, owner, taste.saved(conn, owner))["name"] == "前沿模型公司"  # that kind still has its turn
     old = "2026-01-01T00:00:00+00:00"
     conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (member, old))  # long forgotten
     conn.commit()
@@ -271,7 +292,8 @@ def test_a_look_that_had_brought_its_companies_is_not_made_again(board, monkeypa
     conn, owner, member = board
     http = web({"alpha": jobs("Research Scientist")})
     assert find(conn, owner, Model(["Alpha"]), http)["saved"] == ["Alpha"]
-    conn.execute("UPDATE company_batches SET finished_at = NULL")
+    conn.execute("UPDATE company_batches SET finished_at = NULL, theme = NULL")
+    assert taste.group_for(conn, owner, taste.saved(conn, owner))["name"] == "量化基金"  # its companies tell what it was about
     conn.execute("INSERT INTO company_batches (user_id, created_at) VALUES (?, ?)", (member, db.now_iso()))  # nothing yet
     conn.commit()
     started = []
