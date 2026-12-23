@@ -877,6 +877,7 @@
           </div>` : ""}
         ${list.length && p.theme ? `<p class="pick-theme">本批推荐：<b>${esc(p.theme)}</b>${p.alike.length ? `，参考 ${esc(p.alike.join("、"))}` : ""}</p>` : ""}
         ${hint ? `<p class="pick-theme">${esc(hint)}</p>` : ""}
+        ${p.looking && !list.length ? `<div class="rp-cos" aria-hidden="true">${[0, 1, 2].map(k => `<div class="rp-co is-coming" style="--k:${k}"><i></i><i></i><i></i></div>`).join("")}</div>` : ""}
         <div class="rp-cos">
           ${list.map(c => `
             <article class="rp-co">

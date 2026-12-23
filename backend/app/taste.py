@@ -152,6 +152,17 @@ def batches_today(conn: sqlite3.Connection, user_id: int) -> int:
                         (user_id, now_iso()[:10])).fetchone()["n"]
 
 
+def may_look(conn: sqlite3.Connection, user: dict) -> bool:
+    """Whether the account may have another batch looked for today."""
+    return batches_today(conn, user["id"]) < (ADMIN_DAILY_BATCHES if user["role"] == "admin" else MEMBER_DAILY_BATCHES)
+
+
+def keep_some(conn: sqlite3.Connection, settings, user: dict) -> None:
+    """After a decision: when none is left to look at, the next batch is looked for without being asked."""
+    if not waiting(conn, user["id"]) and len(listed(conn, user["id"])) >= MIN_LISTED and may_look(conn, user):
+        start(settings, user["id"])
+
+
 _looking: dict[int, str] = {}  # accounts a batch is being found for, and how far it is (as the page says it)
 _notes: dict[int, str] = {}  # what came of the last look, when it wasn't companies
 _two_at_a_time = threading.BoundedSemaphore(2)

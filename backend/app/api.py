@@ -1195,8 +1195,7 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
     waiting = taste.waiting(conn, user["id"])
     if len(waiting) > 1:
         taste.put_aside(conn, user["id"], before=waiting[1])
-    elif taste.batches_today(conn, user["id"]) >= (
-            taste.ADMIN_DAILY_BATCHES if user["role"] == "admin" else taste.MEMBER_DAILY_BATCHES):
+    elif not taste.may_look(conn, user):
         raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
     else:
         taste.start(load_settings(), user["id"])
@@ -1250,6 +1249,7 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
     conn.execute("UPDATE company_suggestions SET status = ?, decided_at = ? WHERE id = ?",
                  ("added" if decision == "accept" else "dismissed", db.now_iso(), sid))
     conn.commit()
+    taste.keep_some(conn, load_settings(), user)
     return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": bool(target)}
 
 
