@@ -1166,17 +1166,19 @@
   }
   function sourceSwitch(src) { return src.key === "web" ? "官网" : src.key === "x" ? "X 直招" : src.name; }
   function quoteWords(list) { return list.map(w => `「${w}」`).join(""); }
+  // What a source looks at, in a few words; what they all have in common is said once, under the table.
   function sourceSub(src) {
-    const when = src.schedule || "";
-    if (src.key === "x") return src.kind === "soon" ? "团队成员发布的招聘信息" : `团队成员与招聘专员发布的招聘信息 · ${when} 自动检索`;
-    if (src.kind === "auto") return `共 ${src.companies} 家公司，其中 ${src.auto} 家${when}自动更新`;
-    if (!src.enabled) return `使用您的个人账号，${when} 自动检索`;
+    if (src.key === "x") return "团队成员与招聘专员发布的招聘信息";
+    if (src.kind === "auto") return `共 ${src.companies} 家公司，其中 ${src.auto} 家自动更新`;
+    if (!src.enabled) return "使用您的个人账号检索";
     if (src.key === "linkedin") {
       if (!src.places.length) return "您的目标地区不含中国大陆以外的地区，暂无检索内容";
-      return `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布 · 每日最多浏览 ${src.maxOpen} 个`;
+      return `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")}（3 周内发布）`;
     }
     if (!src.searches.length) return "您的目标地区不含中国大陆，暂无检索内容";
-    return `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每日最多浏览 ${src.maxOpen} 个${src.key === "maimai" ? " · 并查阅匹配公司的员工评价" : ""}`;
+    // 脉脉's lists are named after their place already: 人工智能 · 北京
+    const where = bossWhere(src).replace(" · ", "");
+    return `${src.searches.map(x => x.label.replace(/ · (.+)$/, "（$1）")).join("、")}${where ? `（${where}）` : ""}${src.key === "maimai" ? "，并查阅员工评价" : ""}`;
   }
   // BOSS直聘 searches one of your mainland cities each time, in turn.
   function bossWhere(src) {
@@ -1189,11 +1191,12 @@
     if (src.key === "linkedin") return src.places.length ? `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布` : "";
     return src.searches.length ? `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}${src.key === "maimai" ? "，并查阅匹配公司的员工评价" : ""}` : "";
   }
-  function lastRunText(src) {
+  // The last look: when, what came of it, and whether something went wrong.
+  function lastRun(src) {
     const r = src.lastRun;
-    if (src.key === "x") return r ? (r.status === "error" ? `上次 ${r.ago} · 检索失败` : `上次 ${r.ago} · 检索 ${r.fetched} 条，其中 ${r.jobs} 条为招聘信息`) : "尚未检索";
-    if (src.kind === "auto") return r ? `上次 ${r.ago}${r.failed ? ` · ${r.failed} 家更新失败` : ""}` : "尚未更新";
-    if (!r) return "尚未检索";
+    if (!r) return [src.kind === "auto" ? "尚未更新" : "尚未检索", "", false];
+    if (src.key === "x") return [r.ago, r.status === "error" ? "检索失败" : `检索 ${r.fetched} 条，${r.jobs} 条为招聘`, r.status === "error"];
+    if (src.kind === "auto") return [r.ago, r.failed ? `${r.failed} 家更新失败` : "全部更新成功", !!r.failed];
     const said = {
       ok: r.note === "暂无新岗位" ? "暂无新岗位" : `浏览 ${r.opened || 0} 个，收录 ${r.kept || 0} 个`,
       nothing: r.note || "暂无检索内容",
@@ -1202,7 +1205,7 @@
       stopped: "已中止",
       error: "检索异常"
     }[r.status] || "";
-    return `上次 ${r.ago}${said ? ` · ${said}` : ""}${r.read ? `，查阅 ${r.read} 家公司的${src.key === "linkedin" ? "动态" : "评价"}` : ""}`;
+    return [r.ago, said, r.status === "login" || r.status === "verify" || r.status === "error"];
   }
   // What a site's row says and offers, from the server's view of it.
   function sourceState(src) {
@@ -1219,58 +1222,58 @@
     if (st.loggedIn === null) return { chip: ["登录待确认", "warn"], actions: [["login", "前往登录"]] };
     return { chip: ["已登录", "ok"], actions: [["run", "立即检索"], ["logout", "退出登录"]] };
   }
-  function renderSourceRow(src, k) {
-    const st = sourceState(src);
-    const on = !!src.enabled;
-    const max = Math.max(1, ...src.week);
-    const showStats = src.kind !== "soon" && (on || src.onBoard > 0);
-    const run = st.running ? src.state : null;
+  const SOURCE_MARKS = { boss: "B", maimai: "脉", linkedin: "in", x: "X" };
+  function renderSourceRow(src) {
+    const st = sourceState(src), on = !!src.enabled, run = st.running ? src.state : null;
+    const idle = src.kind === "soon" || (!on && !src.onBoard); // nothing to count yet
+    const max = Math.max(1, ...src.week), week = src.week.reduce((x, y) => x + y, 0);
+    const [when, said, bad] = lastRun(src);
+    const acts = on ? st.actions || [] : src.kind === "login" && src.state && src.state.loggedIn === true ? [["logout", "退出登录"]] : [];
+    const main = new Set(["run", "xrun", "login", "check", "stop"]);
     return `
-      <article class="src-row ${on ? "is-on" : ""}" style="--k:${k}">
+      <article class="src-row ${on ? "is-on" : ""}">
+        <span class="co-mark is-plain" aria-hidden="true">${src.key === "web" ? icon("building", 19, "", 1.8) : `<b>${SOURCE_MARKS[src.key] || esc(src.name[0])}</b>`}</span>
         <div class="src-main">
-          <div class="src-head">
-            <b>${esc(src.name)}</b>
-            ${st.chip ? `<span class="src-chip ${st.chip[1]}">${st.chip[1] === "accent" ? '<i class="src-pulse" aria-hidden="true"></i>' : ""}${esc(st.chip[0])}</span>` : ""}
-          </div>
-          <p class="src-sub">${esc(sourceSub(src))}</p>
-          ${run ? `
-            <div class="src-run">
-              <span class="src-bar"><i style="width:${Math.round(100 * run.done / Math.max(1, run.total))}%"></i></span>
-              <span>${esc(run.phase)} · ${run.done}/${run.total}</span>
-            </div>` : ""}
-          ${showStats ? `
-            <div class="src-stats">
-              <span class="src-num"><b>${src.onBoard}</b>个岗位</span>
-              <span class="src-spark" role="img" aria-label="近 7 天每日新增岗位：${src.week.map((n, i) => `${src.days[i]} ${n} 个`).join("，")}">${src.week.map((n, i) => `<i style="--h:${n ? Math.max(14, Math.round(n / max * 100)) : 0}%" title="${src.days[i]} · ${n} 个"></i>`).join("")}</span>
-              <span class="src-last">${esc(lastRunText(src))}</span>
-            </div>` : ""}
-          ${on && st.actions ? `<div class="src-actions">${st.actions.map(([act, label]) => `<button class="pill ${act === "run" || act === "login" || act === "check" || act === "xrun" ? "pill-light" : "pill-ghost"} pill-sm" data-action="source-${act}" data-key="${src.key}">${act === "stop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>` : ""}
-          ${src.kind === "login" && !on && src.state && src.state.loggedIn === true ? `<div class="src-actions"><button class="pill pill-ghost pill-sm" data-action="source-logout" data-key="${src.key}">退出登录</button></div>` : ""}
+          <div class="src-head"><b>${esc(src.name)}</b>${st.chip ? `<span class="src-state is-${st.chip[1]}">${esc(st.chip[0])}</span>` : ""}</div>
+          <p>${esc(sourceSub(src))}</p>
         </div>
+        <div class="src-num ${idle ? "is-idle" : ""}" data-label="看板岗位"><b>${idle ? "—" : src.onBoard}</b></div>
+        <div class="src-week ${idle ? "is-idle" : ""}" data-label="近 7 天新增">
+          ${idle ? "—" : `<span class="src-spark" role="img" aria-label="近 7 天每日新增岗位：${src.week.map((n, i) => `${src.days[i]} ${n} 个`).join("，")}">${src.week.map((n, i) => `<i style="--h:${n ? Math.max(16, Math.round(n / max * 100)) : 0}%" title="${src.days[i]} · ${n} 个"></i>`).join("")}</span><b>${week}</b>`}
+        </div>
+        <div class="src-last ${idle ? "is-idle" : ""}" data-label="最近检索">
+          ${run ? `<b>${esc(run.phase)}${run.total ? `<small>${run.done}/${run.total}</small>` : ""}</b><span class="src-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${run.total}" aria-valuenow="${run.done}"><i style="width:${Math.round(100 * run.done / Math.max(1, run.total))}%"></i></span>`
+            : idle ? "—" : `<b>${esc(when)}</b>${said ? `<span class="${bad ? "is-bad" : ""}">${esc(said)}</span>` : ""}`}
+        </div>
+        <div class="src-actions">${acts.map(([act, label]) => `<button class="${main.has(act) ? "pill pill-light pill-sm" : "link-btn"}" data-action="source-${act}" data-key="${src.key}">${act === "stop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>
         <button class="src-switch" role="switch" aria-checked="${on}" aria-label="${esc(src.name)}" data-action="source-toggle" data-key="${src.key}" ${src.kind === "soon" ? "disabled" : ""}><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>
       </article>`;
   }
   function renderSources() {
-    const list = state.sources;
-    const onBoard = list.reduce((n, x) => n + (x.onBoard || 0), 0);
-    const opened = list.filter(x => x.enabled).length;
-    const week = list.reduce((n, x) => n + x.week.reduce((a, b) => a + b, 0), 0);
+    const list = state.sources, live = list.filter(x => x.kind !== "soon"), on = live.filter(x => x.enabled);
+    const sum = f => list.reduce((n, x) => n + f(x), 0);
+    // What waits for the person: a site to log in to, or a verification to pass.
+    const stuck = on.map(x => [x, sourceState(x).chip]).filter(([, c]) => c && (c[1] === "warn" || c[1] === "bad"));
+    const looks = Math.max(0, ...list.map(x => x.maxOpen || 0));
+    const kpi = (label, n, note, cls = "") => `<div class="kpi"><span>${label}</span><b>${n}</b><em class="${cls}">${note}</em></div>`;
     return `
-      <main class="page two-col ${state.animPage ? "anim-page" : ""}">
-        <header class="hello reveal" style="--i:0">
-          <h1 class="hello-title">数据源</h1>
-          <p class="page-sub">${API ? "管理岗位来源，查看为您推荐的公司与博主" : "管理岗位来源"}</p>
-        </header>
-        <div class="two-col-main">
-          <div class="rp-stats three reveal" style="--i:1">
-            <div><b>${onBoard}</b><span>看板岗位</span></div>
-            <div><b>${opened}<small>/${list.filter(x => x.kind !== "soon").length}</small></b><span>已启用来源</span></div>
-            <div><b>${week}</b><span>近 7 天新增</span></div>
+      <main class="page src-page ${state.animPage ? "anim-page" : ""}">
+        <header class="hello reveal" style="--i:0"><h1 class="hello-title">数据源</h1></header>
+        <section class="kpis reveal" style="--i:1">
+          ${kpi("看板岗位", sum(x => x.onBoard || 0), "当前在招且符合您的偏好")}
+          ${kpi("近 7 天新增", sum(x => x.week.reduce((p, q) => p + q, 0)), `今日 ${sum(x => x.week[x.week.length - 1] || 0)} 个`)}
+          ${kpi("已启用来源", `${on.length}<small>/ ${live.length}</small>`, "按计划自动检索")}
+          ${kpi("待您处理", stuck.length, stuck.length ? stuck.map(([x, c]) => `${esc(x.name)}${esc(c[0])}`).join("、") : "各来源运行正常", stuck.length ? "is-accent" : "")}
+        </section>
+        <section class="rp-sec reveal" style="--i:2">
+          <h2 class="rp-h2">岗位来源</h2>
+          <div class="src-table">
+            <div class="src-row src-th" aria-hidden="true"><span></span><span>来源</span><span>看板岗位</span><span>近 7 天新增</span><span>最近检索</span><span></span><span>启用</span></div>
+            ${list.map(renderSourceRow).join("")}
           </div>
-          <div class="src-list reveal" style="--i:2">${list.map(renderSourceRow).join("")}</div>
-          ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。以上招聘网站使用您的个人账号，登录信息加密保存，仅用于为您检索岗位。</span></p>`}
-        </div>
-        ${API ? `<div class="two-col-side reveal" style="--i:3">${renderCompanySuggestions()}${renderBloggers()}</div>` : ""}
+          <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? "公司官网每 3 小时更新一次；" : "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于每日 9:30、15:30 自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
+        </section>
+        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}` : ""}
       </main>`;
   }
 
@@ -1311,27 +1314,22 @@
   function renderBloggers() {
     const mine = state.bloggers, sugg = state.bloggerSuggestions;
     if (!mine.length && !sugg.length) return "";
-    const followers = n => (n == null ? "" : n >= 10000 ? ` · ${+(n / 10000).toFixed(1)} 万关注者` : ` · ${n} 关注者`);
+    const fans = n => (n == null ? "" : n >= 10000 ? `${+(n / 10000).toFixed(1)} 万关注者` : `${n} 关注者`);
+    const row = (b, name, sub, note, acts) => `
+      <div class="blg-row">
+        <span class="co-mark is-plain" aria-hidden="true"><b>${esc(((name || b.username).match(/[\p{L}\p{N}]/u) || ["X"])[0].toUpperCase())}</b></span>
+        <div class="blg-main"><b>${esc(name || b.username)}<em>@${esc(b.username)}</em></b><span>${sub}</span></div>
+        <span class="blg-note">${note}</span>
+        <div class="blg-acts">${acts}</div>
+      </div>`;
     return `
-      <section class="set-sec follow-sec">
-        <div class="sec-head"><h3 class="sec-title">X 博主${mine.length ? ` · ${mine.length}` : ""}</h3><button class="link-btn" data-action="open-prefs">前往设置</button></div>
-        <div class="set-group">
-          ${mine.map(b => `
-            <div class="follow-row">
-              <i class="fdot is-reading" aria-hidden="true"></i>
-              <div class="follow-main"><b>@${esc(b.username)}</b><span>${esc(b.name)}${b.description ? ` · ${esc(b.description)}` : ""}</span></div>
-              ${b.jobs ? `<span class="follow-n"><b>${b.jobs}</b>个岗位</span>` : ""}
-              ${delButton("del-blogger", b.username, `@${b.username}`)}
-            </div>`).join("")}
-          ${sugg.map(b => `
-            <div class="follow-row is-sugg">
-              <i class="fdot is-new" aria-hidden="true"></i>
-              <div class="follow-main"><b>${esc(b.name || b.username)} <em>@${esc(b.username)}${followers(b.followers)}</em></b><span>${esc(b.why || b.description)}${b.sampleUrl ? ` · <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例</a>` : ""}</span></div>
-              <div class="sugg-actions">
-                <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
-                <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>
-              </div>
-            </div>`).join("")}
+      <section class="rp-sec reveal" style="--i:4">
+        <div class="pick-head"><h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2><button class="link-btn" data-action="open-prefs">前往设置</button></div>
+        <div class="src-table">
+          ${mine.map(b => row(b, b.name, esc(b.description || "已关注"), b.jobs ? `${b.jobs} 个岗位` : "暂无岗位", delButton("del-blogger", b.username, `@${b.username}`))).join("")}
+          ${sugg.map(b => row(b, b.name, `${esc(b.why || b.description)}${b.sampleUrl ? ` <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例</a>` : ""}`, fans(b.followers), `
+            <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
+            <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>`)).join("")}
         </div>
       </section>`;
   }
