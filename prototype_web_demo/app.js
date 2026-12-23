@@ -139,6 +139,7 @@
     convs: [], // your Ask Me conversations, newest first
     conv: null, // the open one, Ask Me's or the interview: {id, kind, title, messages}
     histOpen: false, // the Ask Me panel lists past conversations
+    ivTalk: false, // 问询: past its opening page without a résumé (没有准备简历？)
     sure: null, // the delete button pressed once, as "action key" (a second press deletes)
     reply: null, // the agent's reply while it is being written: {convId, text, status}
     sending: false,
@@ -1824,7 +1825,47 @@
       </div>`;
   }
 
+  // The opening page of 问询: one question, and two ways to start on it. It makes way for the conversation with the first
+  // answer (a résumé is one), or at 没有准备简历？.
+  function onWelcome() {
+    return state.view === "interview" && !!state.conv && !state.ivTalk && !state.sending
+      && !state.conv.messages.some(m => m.role === "user");
+  }
+  function ivExit() {
+    return PROFILE.onboarded
+      ? `<button class="link-btn" data-action="go-board">先不改了</button>`
+      : `<button class="link-btn" data-action="acct-logout">退出登录</button>`;
+  }
+  function renderWelcome() {
+    const file = state.files[0];
+    const sheet = `<span class="wel-sheet ${file ? "is-read" : ""}" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>`;
+    const jobs = [[92, [96, 88, 82, 90, 94]], [88, [82, 70, 90, 58, 76]], [85, [60, 72, 48, 66, 80]]]; // what comes of it: your matches
+    return `
+      <div class="iv wel ${state.enter === "welcome" && !reducedMotion ? "is-entering" : ""}" data-drop>
+        <div class="wel-top">${ivExit()}</div>
+        <div class="wel-main">
+          <div class="wel-text">
+            <h1>你想找<br />什么样的工作？</h1>
+            <p class="wel-lead">放份简历，再答几个问题，大约三分钟。<br />剩下的招聘页，我去翻。</p>
+            ${file
+              ? `<div class="wel-drop" role="status">${sheet}<span class="wel-drop-text"><b>正在读你的简历</b><span>${esc(file.name)}</span></span>${icon("rotate", 20, "spin", 2.2)}</div>`
+              : `<button class="wel-drop" data-action="attach">${sheet}<span class="wel-drop-text"><b>把简历放进来</b><span>PDF、Word、照片都可以</span></span><span class="pill pill-dark">选文件</span></button>
+                <button class="wel-drop is-second" data-action="iv-talk"><span class="wel-ask" aria-hidden="true">${icon("message", 22)}</span><span class="wel-drop-text"><b>没有准备简历？</b><span>用几句话说说你的经历也行</span></span>${icon("arrowRight", 20)}</button>`}
+            <p class="wel-under">${icon("shieldCheck", 15)}姓名、电话先打码，原文件不保存</p>
+          </div>
+          <div class="wel-jobs" aria-hidden="true">
+            ${jobs.map(([p, bars], i) => `
+              <div class="wel-job" style="--i:${i}">
+                <div class="wel-ring" style="--p:${p}"><b>${p}</b></div>
+                <div class="wel-lines"><i></i><i></i><span>${bars.map(h => `<u style="height:${h}%"></u>`).join("")}</span></div>
+              </div>`).join("")}
+          </div>
+        </div>
+      </div>`;
+  }
+
   function renderInterview() {
+    if (onWelcome()) return renderWelcome();
     const msgs = state.conv ? state.conv.messages : [];
     const q = [...msgs].reverse().find(m => m.step);
     const step = q ? q.step : 1;
@@ -1839,9 +1880,7 @@
               <b>定制你的求职偏好</b>
               <span>${drafted ? "最后确认一下" : `第 ${step} / ${total} 步${q && q.stepTitle ? ` · ${esc(q.stepTitle)}` : ""}`}</span>
             </div>
-            ${PROFILE.onboarded
-              ? `<button class="link-btn" data-action="go-board">先不改了</button>`
-              : `<button class="link-btn" data-action="acct-logout">退出登录</button>`}
+            ${ivExit()}
           </div>
           <div class="iv-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
         </header>
@@ -2168,6 +2207,7 @@
   }
 
   async function uploadFiles(list) {
+    const opening = onWelcome();
     for (const file of list) {
       if (state.files.length >= 3) {
         toast("一次最多带 3 个文件");
@@ -2200,6 +2240,8 @@
       }
       render();
     }
+    // On the opening page the résumé is the first answer: it goes off once it has been read.
+    if (opening && onWelcome() && state.files.length && state.files.every(f => f.status === "ready")) sendToAgent("");
   }
 
   function loadConversations() {
@@ -2224,6 +2266,8 @@
     api("POST", "/api/interview/start", { again: !!again }).then(c => {
       state.conv = c;
       state.view = "interview";
+      state.ivTalk = false;
+      state.enter = "welcome";
       state.drawerJobId = null;
       state.sheet = null;
       state.chatOpen = false;
@@ -3943,6 +3987,11 @@
         state.animPage = !reducedMotion;
         render();
         window.scrollTo(0, 0);
+        break;
+      case "iv-talk":
+        state.ivTalk = true;
+        render();
+        document.getElementById("chat-input")?.focus({ preventScroll: true });
         break;
       case "attach":
         askBeforeUpload(null);
