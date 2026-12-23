@@ -82,6 +82,8 @@ def sniff(http: httpx.Client, url: str | None) -> tuple[str, str] | None:
 
 # Where a company's site says it hires, in the languages of the sites the board reads.
 _CAREERS_LINK = re.compile(r"career|\bjobs?\b|join[-_ ]?us|/join\b|recruit|hiring|work[-_ ]with[-_ ]us|vacanc|加入|招聘|招贤|诚聘|人才|採用|求人|募集|채용|인재", re.I)
+# Pages about working there, not where it hires.
+_NOT_OPENINGS = re.compile(r"privacy|policy|cookie|terms|blog|news|press|stories|story|event|culture|benefit|diversity|alumni|podcast|/faq", re.I)
 _ANCHOR = re.compile(r"<a\b[^>]*?href\s*=\s*[\"']([^\"'#]+)[\"'][^>]*>(.*?)</a>", re.I | re.S)
 MAX_LINKS = 4
 
@@ -95,6 +97,8 @@ def careers_links(html: str, base: str) -> list[str]:
         if not url.startswith("http") or re.search(r"\.(?:pdf|docx?|zip|png|jpe?g)(?:$|\?)", url, re.I):
             continue
         path = url.split("://", 1)[1]
+        if _NOT_OPENINGS.search(path):
+            continue
         score = 2 * bool(len(text) <= 40 and _CAREERS_LINK.search(text)) + bool(_CAREERS_LINK.search(path))
         if score:
             found[url] = max(score, found.get(url, 0))
@@ -103,7 +107,8 @@ def careers_links(html: str, base: str) -> list[str]:
 
 def from_site(http: httpx.Client, url: str | None) -> tuple[tuple[str, str] | None, str | None]:
     """From a company's own site (its home or careers page) to its hiring system, by the links it puts there itself:
-    ((ats, slug) or None, its careers page as far as it was found). (None, None) when the site doesn't answer."""
+    ((ats, slug) or None, its careers page as far as it was found). (None, None) when the site doesn't answer. A page
+    that is the careers page already stays that: its links lead to subsidiaries' pages and the like."""
     page = _page(http, url)
     if not page:
         return None, None
@@ -118,7 +123,7 @@ def from_site(http: httpx.Client, url: str | None) -> tuple[tuple[str, str] | No
         found = (ats, slug) if ats in SHARED else sniff(http, link)
         if found:
             return found, link
-    return None, links[0] if links else page[1]
+    return None, page[1] if not links or _CAREERS_LINK.search(page[1].split("://", 1)[-1]) else links[0]
 
 
 def _page(http: httpx.Client, url: str | None) -> tuple[str, str] | None:

@@ -102,3 +102,13 @@ def test_a_first_look_lists_jobs_without_opening_them(monkeypatch):
             postings = module.fetch(http, slug)
             assert all(p.title for p in postings)
             assert not [u for u in seen[before:] if any(p.external_id and u.rstrip("/").endswith(p.external_id) for p in postings)], module.__name__
+
+
+def test_a_careers_page_stays_the_careers_page():
+    """On 2026-12-23 「招聘页面」 opened a privacy notice, two blogs and a subsidiary's page."""
+    pages = {"/": '<a href="/blog/careers/">Careers blog</a><a href="/jobs/privacy-notice">Job application privacy</a><a href="/careers">Careers</a>',
+             "/careers": '<a href="https://sub.example/recruit/">Our subsidiary is recruiting</a><a href="/careers/blog">Careers</a>'}
+    http = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(200, text=pages[r.url.path]) if r.url.host == "big.example" and r.url.path in pages else httpx.Response(404)))
+    assert from_site(http, "https://big.example/") == (None, "https://big.example/careers")
+    assert from_site(http, "https://big.example/careers") == (None, "https://big.example/careers")
