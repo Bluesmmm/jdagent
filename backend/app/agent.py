@@ -70,7 +70,8 @@ RUN_STATUSES = {"ok", "nothing", "login", "verify", "stopped", "error"}
 # that name it, and its own posts on LinkedIn. Read like a list of jobs, with these patterns instead.
 TALK = {
     "maimai": {"phase": "查阅公司评价", "url": "https://maimai.cn/web/search_center?type=gossip&query={name}&highlight=true",
-               "job": r"maimai\.cn/[^?#]*gossip_detail[^#]*?[?&](?:e?gid|gossip_id)=([\w-]+)", "canonical": None},
+               "job": r"maimai\.cn/[^?#]*gossip_detail[^#]*?[?&](?:e?gid|gossip_id)=([\w-]+)", "canonical": None,
+               "around": "实名动态|职言交流|违法不良信息|举报电话"},  # the page's own tabs and footer, which repeat the search word
     "linkedin": {"phase": "查阅公司动态", "url": "https://www.linkedin.com/company/{slug}/posts/?feedView=all",
                  "job": r"linkedin\.com/feed/update/urn:li:(?:activity|share|ugcPost):(\d{15,20})",
                  "canonical": "https://www.linkedin.com/feed/update/urn:li:activity:{id}/",
@@ -108,7 +109,7 @@ SCHEDULE = {"web": f"每 {WEB_EVERY_HOURS} 小时", "x": f"每日 {_TIMES}", "lo
 
 # Runs inside a page, called with the site's patterns. Reads, never clicks or types.
 READ_PAGE_JS = r"""
-function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, names) {
+function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, names, aroundSrc) {
   const address = location.origin + location.pathname;
   const text = document.body ? document.body.innerText : "";
   const out = { url: location.href, title: document.title, length: text.length, blocked: null };
@@ -171,11 +172,11 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, na
   if (names && !cards.length) {
     // Posts without links: the largest blocks of a post's length that name the company. What is around the posts (menus,
     // the account's own card) is left alone.
-    const taken = [];
+    const taken = [], around = aroundSrc ? new RegExp(aroundSrc) : null;
     for (const el of (document.querySelector("main") || document.body).querySelectorAll("div, li, article, section")) {
       if ((el.textContent || "").length > 3000 || taken.some(t => t.contains(el)) || el.closest("header, nav, aside, footer, form")) continue;
       const words = (el.innerText || "").trim();
-      if (words.length < 20 || words.length > 900 || !names.some(n => words.includes(n))) continue;
+      if (words.length < 20 || words.length > 900 || !names.some(n => words.includes(n)) || around && around.test(words)) continue;
       taken.push(el);
       cards.push({ url: location.href, text: words });
       if (cards.length >= 40) break;
@@ -198,7 +199,7 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, na
 
 def read_page_expression(site: dict, listing: bool) -> str:
     args = [site["job"], site["canonical"], site["login_page"], site["verify_page"], site["verify_text"], listing, site.get("ids"),
-            site.get("names")]
+            site.get("names"), site.get("around")]
     return f"({READ_PAGE_JS})({', '.join(json.dumps(a, ensure_ascii=False) for a in args)})"
 
 
