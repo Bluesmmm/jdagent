@@ -51,6 +51,30 @@ def test_helpers():
     assert all(len(d) == 3 for d in days) and len({r for d in days for r in d}) == 8  # all regions within 3 days
 
 
+def test_a_guessed_board_must_carry_the_companys_name():
+    """The guess for a company called Japan AI was the board "japan": another company's Japanese office."""
+    own = {"/v1/boards/japan": "Acme - Japan", "/v1/boards/binance": "Binance"}
+
+    def handle(request):
+        host, path = request.url.host, request.url.path
+        if host == "boards-api.greenhouse.io":
+            if path.endswith("/jobs"):
+                return httpx.Response(200, json={"jobs": [{"id": 1}] if path[:-5] in own else []})
+            return httpx.Response(200, json={"name": own.get(path, "")})
+        if host == "api.ashbyhq.com" and path.endswith("/liquid-ai"):
+            return httpx.Response(200, json={"jobs": [{"id": 1}]})
+        if host == "jobs.ashbyhq.com" and path == "/liquid-ai":
+            return httpx.Response(200, text="<html><head><title>Liquid AI Jobs</title></head></html>")
+        return httpx.Response(404, json={})
+
+    d = Discovery(None, httpx.Client(transport=httpx.MockTransport(handle)), None, None, "", "")
+    assert d.guess_board("Japan AI") == ("greenhouse", "japan")  # good enough where the model then reads what is open there
+    assert d.resolve_board("Japan AI", None) is None
+    assert d.resolve_board("Binance", None) == ("greenhouse", "binance")
+    assert d.resolve_board("Liquid AI", None) == ("ashby", "liquid-ai")
+    assert slug_candidates("某某（AI Lab）") == []  # nothing there names the company
+
+
 def test_discovery_keeps_only_checked_companies(tmp_path):
     conn = db.connect(tmp_path / "d.db")
     conn.execute("INSERT INTO companies (name, origin, ats, active, created_at) VALUES ('OpenAI', 'list', 'ashby', 1, 'x')")
