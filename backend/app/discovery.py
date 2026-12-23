@@ -10,6 +10,7 @@ right now. Each account gets its own (any profession, any region), a batch at a 
 """
 from __future__ import annotations
 
+import html
 import json
 import re
 import sqlite3
@@ -94,9 +95,14 @@ def without(kinds: list[str]) -> str:
     return f"求职者明确不考虑以下类型，不要推荐：{'、'.join(kinds)}。" if kinds else ""
 
 
+def latin_name(name: str) -> str:
+    """The Latin part of a name, to compare with what a board calls itself: 月之暗面 Moonshot AI → moonshotai."""
+    return name_key(" ".join(re.findall(r"[a-z0-9]+", (name or "").lower())))
+
+
 def slug_candidates(name: str) -> list[str]:
     words = re.findall(r"[a-z0-9]+", name.lower())
-    if not words:
+    if not set(words) - {"ai", "lab", "labs", "inc", "group", "research"}:  # 某某（AI Lab）: nothing there names the company
         return []
     joined, dashed = "".join(words), "-".join(words)
     out = [joined, dashed, words[0]]
@@ -229,21 +235,36 @@ class Discovery:
     def resolve_board(self, name: str, careers_url: str | None, guess: bool = True) -> tuple[str, str | None] | None:
         """The hiring system behind a company's careers page or home page: from its address, from the page itself
         (Oracle, SuccessFactors, Phenom, links to Greenhouse or Workday …), from the pages it calls 加入我们 or Careers,
-        else (with `guess`) a guess at small companies' usual boards."""
+        else (with `guess`) a guess at small companies' usual boards, taken only when the board carries its name."""
         from .collectors.sniff import from_site
 
         ats, slug = detect_ats(careers_url)
         if ats != "generic":
             return ats, slug
         found, _ = from_site(self.http, careers_url)
-        return found or (self.guess_board(name) if guess else None)
+        return found or (self.guess_board(name, same_name=True) if guess else None)
 
-    def guess_board(self, name: str) -> tuple[str, str] | None:
+    def guess_board(self, name: str, same_name: bool = False) -> tuple[str, str] | None:
+        """A board at a small company's usual address. With `same_name` it must also call itself what the company is
+        called: a guess by one word of the name led to another company's Japanese office."""
         for ats in ("greenhouse", "ashby", "lever"):
             for slug in slug_candidates(name):
-                if self._board_exists(ats, slug):
+                if self._board_exists(ats, slug) and (not same_name or latin_name(self._board_name(ats, slug)) == latin_name(name)):
                     return ats, slug
         return None
+
+    def _board_name(self, ats: str, slug: str) -> str:
+        """What a board calls itself; "" when it doesn't say."""
+        url = {"greenhouse": f"https://boards-api.greenhouse.io/v1/boards/{slug}", "ashby": f"https://jobs.ashbyhq.com/{slug}",
+               "lever": f"https://jobs.lever.co/{slug}"}[ats]
+        try:
+            resp = self.http.get(url, timeout=15)
+            if ats == "greenhouse":
+                return str(resp.json().get("name") or "")
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return ""
+        title = re.search(r"<title[^>]*>([^<]*)", resp.text) if resp.status_code == 200 else None
+        return re.sub(r"\s+Jobs$", "", html.unescape(title.group(1)).strip()) if title else ""
 
     def _board_exists(self, ats: str, slug: str) -> bool:
         url = {"greenhouse": f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs",
