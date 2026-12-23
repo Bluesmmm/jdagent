@@ -200,13 +200,23 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
                 return r["id"], "" if r["name"].lower() == name.lower() else f"对应「{r['name']}」"
             name = r["name"]  # known but not read yet: what is found is filed under it
             break
+    checked: dict[tuple, bool] = {}
+
+    def its_own(board, url) -> bool:
+        """A system the board can read, and this company's own as far as the finder can tell."""
+        if not board or board[0] not in readable:
+            return False
+        if board not in checked:
+            checked[board] = getattr(finder, "is_theirs", lambda *_: True)(name, board, url)
+        return checked[board]
+
     # First the careers site the model knows (big employers'), read to see which hiring system it runs on.
     ask = getattr(finder, "careers_urls", None)
     known_urls = [u for u in (ask(name) if ask else []) if not JOB_BOARDS.search(_host(u))]
     for url in known_urls:
         ats, slug = detect_ats(url)
         board = (ats, slug) if ats in readable else finder.resolve_board(name, url, guess=False)
-        if board and board[0] in readable:
+        if its_own(board, url):
             ats, slug = board
             return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
                                          "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
@@ -216,7 +226,7 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
         for result in finder.web_search(query):
             url = result.get("url") or ""
             ats, slug = detect_ats(url)
-            if ats in readable:
+            if its_own((ats, slug), url):
                 return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
                                              "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
             host = _host(url).lower()
@@ -226,12 +236,12 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
     # The page itself tells which hiring system it runs on (Oracle, SuccessFactors, Phenom, a Workday link …).
     for url in candidates[:3]:
         board = finder.resolve_board(name, url, guess=False)
-        if board and board[0] in readable:
+        if its_own(board, url):
             ats, slug = board
             return upsert_company(conn, {"name": name, "careers_url": url, "ats": ats, "ats_slug": slug,
                                          "origin": "followed"}, merge=True), f"招聘页面：{_host(url)}"
     board = finder.resolve_board(name, None)  # small companies' usual boards, by name
-    if board and board[0] in readable:
+    if its_own(board, None):
         ats, slug = board
         careers = candidates[0] if candidates else None
         return upsert_company(conn, {"name": name, "careers_url": careers, "ats": ats, "ats_slug": slug,
