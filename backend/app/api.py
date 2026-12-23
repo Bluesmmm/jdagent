@@ -42,7 +42,7 @@ from .x_source import start_x_in_background
 from .auth import (COOKIE, NO_PASSWORD, SESSION_DAYS, AuthError, Throttle, check_login, clean_nickname, create_user,
                    delete_account, display_name, end_session, free_username, has_password, new_session, session_user,
                    set_nickname, set_password, verify_password)
-from .db import log_event
+from .db import OWNER_ID, log_event
 from .mailer import MailError, mail_ready
 from .browser import (BrowserError, LiveSession, abrowser_call, browser_call, context_cookies, context_params,
                       devtools_url, plain_error, settable)
@@ -79,11 +79,21 @@ log = logging.getLogger("uvicorn.error")  # the container's log: pages only say 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    try:
-        await run_in_threadpool(taste.resume, load_settings())  # 推荐新公司 looks that the last restart cut off
-    except Exception:  # noqa: BLE001 - the site starts either way
-        pass
+    for step in (_tidy_following, taste.resume):  # taste: 推荐新公司 looks that the last restart cut off
+        try:
+            await run_in_threadpool(step, load_settings())
+        except Exception:  # noqa: BLE001 - the site starts either way
+            log.exception("at start")
     yield
+
+
+def _tidy_following(settings) -> None:
+    conn = db.connect(settings.db_path)
+    try:
+        if following.on_the_list(conn, settings, OWNER_ID) is not None:
+            following.drop_copies(conn)
+    finally:
+        conn.close()
 
 
 app = FastAPI(title="专属求职助手", docs_url="/api/docs", openapi_url="/api/openapi.json", lifespan=lifespan)
@@ -490,11 +500,14 @@ def _account(conn, user: dict) -> dict:
     """What 设置 → 账号 shows about you, and the dots on 设置 and 平台."""
     row = conn.execute("SELECT * FROM users WHERE id = ?", (user["id"],)).fetchone()
     admin = user["role"] == "admin"
+    listed = following.on_the_list(conn, load_settings(), user["id"])
     return {"username": user["username"], "nickname": display_name(dict(row)), "admin": admin,
             "email": row["email"] or "", "github": row["github_login"] or "", "hasPassword": row["password_hash"] != NO_PASSWORD,
             "pendingAccounts": conn.execute("SELECT COUNT(*) AS n FROM users WHERE status = 'pending'").fetchone()["n"] if admin else 0,
             "newFeedback": feedback.new_count(conn) if admin else 0,
-            "feedbackReplies": feedback.unseen_replies(conn, user["id"])}
+            "feedbackReplies": feedback.unseen_replies(conn, user["id"]),
+            # How many companies its Feishu list has; None when the companies it follows are kept here.
+            "feishuList": None if listed is None else len(listed)}
 
 
 class MeIn(BaseModel):
@@ -746,7 +759,7 @@ def chat_decide(mid: int, decision: Literal["apply", "dismiss"], request: Reques
         if result.get("rescore"):
             start_user_scoring(load_settings(), user["id"])
         if result.pop("follow", False):
-            following.start_in_background(load_settings(), user["id"])
+            following.added(conn, load_settings(), user["id"])
     proposal["status"] = "applied" if decision == "apply" else "dismissed"
     conn.execute("UPDATE messages SET extra = ? WHERE id = ?", (json.dumps(extra, ensure_ascii=False), mid))
     conn.commit()
@@ -779,7 +792,7 @@ def interview_confirm(request: Request, body: InterviewConfirm | None = None, co
     settings = load_settings()
     start_user_scoring(settings, user["id"])
     if following.names(conn, user["id"]):
-        following.start_in_background(settings, user["id"])
+        following.added(conn, settings, user["id"])
     if settings.x_bearer_token:
         bloggers.start_suggesting_in_background(settings, user["id"])
     return {"ok": True, "filters": filters}
@@ -1184,39 +1197,41 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
 
 @app.post("/api/company-suggestions/{sid}/{decision}")
 def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
-    """推荐新公司: 关注 (the company is read from then on, and followed) or 不感兴趣. Your own suggestions only; an admin's
-    关注 also adds the company to the Feishu list."""
+    """推荐新公司: 关注 (the company is read from then on) or 不感兴趣. Your own suggestions only. The first account's 关注
+    puts the company on its Feishu list, everyone else's in 关注的公司."""
     user = request.state.user
     row = conn.execute("SELECT * FROM company_suggestions WHERE id = ? AND user_id = ?", (sid, user["id"])).fetchone()
     if not row:
         raise HTTPException(404, "该推荐不存在")
     if row["status"] != "new":
         return {"ok": True, "status": row["status"]}
-    in_feishu = False
+    target = None
     if decision == "accept":
         from .collectors import _MODULES
         from .feishu_sync import INDUSTRY_BY_TYPE, add_companies
 
         settings = load_settings()
+        owner = user["id"] == OWNER_ID
+        supported = (row["ats"] or "") in _MODULES
+        company = {"name": row["name"], "careers_url": row["careers_url"], "ats": row["ats"] if supported else "unmapped",
+                   "ats_slug": row["ats_slug"], "company_type": row["company_type"] if owner else None}
         with httpx.Client() as http:
-            target = feishu_from_settings(settings, http) if user["role"] == "admin" else None
+            target = feishu_from_settings(settings, http) if owner else None
             if target:
                 try:
                     add_companies(*target, [row["name"]], industry=INDUSTRY_BY_TYPE.get(row["company_type"] or "", "互联网"), size="")
-                    in_feishu = True
                 except FeishuError as exc:
                     raise HTTPException(502, f"写入飞书失败：{exc}") from exc
-        supported = (row["ats"] or "") in _MODULES
-        company_id = upsert_company(conn, {"name": row["name"], "careers_url": row["careers_url"],
-                                           "ats": row["ats"] if supported else "unmapped", "ats_slug": row["ats_slug"],
-                                           "company_type": row["company_type"] if user["role"] == "admin" else None,
-                                           "origin": "list" if in_feishu else "followed"}, merge=True)
-        following.follow(conn, user["id"], [row["name"]])
-        conn.execute("""UPDATE user_companies SET company_id = ?, status = ?, note = ?, checked_at = ?
-                        WHERE user_id = ? AND name = ?""",
-                     (company_id, "reading" if supported else "new", "来自推荐" if supported else None, db.now_iso(),
-                      user["id"], row["name"]))
-        conn.commit()
+        if target:  # that list is where its companies are kept
+            upsert_company(conn, {**company, "origin": "list"}, merge=True)
+        else:
+            if not following.follow(conn, user["id"], [row["name"]]) and row["name"] not in following.names(conn, user["id"]):
+                raise HTTPException(409, f"关注数量已达上限（{following.MAX_FOLLOWED} 家），请先在设置中移除部分公司")
+            conn.execute("""UPDATE user_companies SET company_id = ?, status = ?, note = ?, checked_at = ?
+                            WHERE user_id = ? AND name = ?""",
+                         (upsert_company(conn, {**company, "origin": "followed"}, merge=True), "reading" if supported else "new",
+                          "来自推荐" if supported else None, db.now_iso(), user["id"], row["name"]))
+            conn.commit()
         if not supported:
             following.start_in_background(settings, user["id"])
         else:  # already read: its jobs join your board now
@@ -1227,7 +1242,7 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
     conn.execute("UPDATE company_suggestions SET status = ?, decided_at = ? WHERE id = ?",
                  ("added" if decision == "accept" else "dismissed", db.now_iso(), sid))
     conn.commit()
-    return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": in_feishu}
+    return {"ok": True, "status": "added" if decision == "accept" else "dismissed", "feishu": bool(target)}
 
 
 # ---------- 关注的公司 ----------
@@ -1242,11 +1257,12 @@ def get_following(request: Request, conn=Depends(get_conn)) -> list[dict]:
 
 @app.post("/api/following")
 def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> list[dict]:
-    """关注一家公司: its careers site is looked for in the background; the 数据源 page shows what was found."""
+    """关注一家公司: its careers site is looked for in the background. The first account's goes onto its Feishu list, and so
+    isn't among the companies that come back."""
     uid = request.state.user["id"]
     if not following.follow(conn, uid, [body.name]):
         raise HTTPException(409, "该公司已关注，或关注数量已达上限")
-    following.start_in_background(load_settings(), uid)
+    following.added(conn, load_settings(), uid)
     return following.followed(conn, uid)
 
 

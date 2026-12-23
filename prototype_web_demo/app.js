@@ -938,17 +938,20 @@
   function decideCompany(id, decision) {
     const c = state.companySuggestions.find(x => String(x.id) === String(id));
     if (!c) return;
-    const done = () => {
+    const done = out => {
+      const inFeishu = !!(out && out.feishu);
+      if (inFeishu && USER.feishuList != null) USER.feishuList += 1;
       state.companySuggestions = state.companySuggestions.filter(x => x.id !== c.id);
       if (!state.companySuggestions.length && !state.companyPick.looking) { // the batch is done: the next one, if it's waiting
         api("GET", "/api/company-suggestions").then(out => { setNewCompanies(out); render(); }).catch(() => {});
       }
       render();
-      toast(decision === "accept" ? `已关注 ${c.name}${c.supported ? "，将于下次更新时同步其岗位" : "，正在检索其招聘页面"}` : "已不再推荐该公司");
+      toast(decision !== "accept" ? "已不再推荐该公司" : inFeishu ? `已关注 ${c.name}，并同步至飞书名单`
+        : `已关注 ${c.name}${c.supported ? "，将于下次更新时同步其岗位" : "，正在检索其招聘页面"}`);
     };
     if (!API) return done();
     api("POST", `/api/company-suggestions/${c.id}/${decision}`)
-      .then(() => (decision === "accept" ? refreshFollowing() : null))
+      .then(out => (decision === "accept" ? refreshFollowing().then(() => out) : out))
       .then(done)
       .catch(err => toast(err.message || "保存失败，请稍后重试"));
   }
@@ -1126,7 +1129,6 @@
             <div><b>${week}</b><span>近 7 天新增</span></div>
           </div>
           <div class="src-list">${list.map(renderSourceRow).join("")}</div>
-          ${renderFollowing()}
           ${API ? renderCompanySuggestions() : ""}
           ${API ? renderBloggers() : ""}
           ${ADMIN ? "" : `<p class="src-foot">${icon("shieldCheck", 14)}<span>公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。以上招聘网站使用您的个人账号，登录信息加密保存，仅用于为您检索岗位。</span></p>`}
@@ -1161,30 +1163,10 @@
       toast(err.message);
     });
   }
-  // A company or blogger you no longer follow: 设置 shows the same lists, and the jobs that came from it leave the board.
+  // A blogger you no longer follow: 设置 shows the same list, and the jobs that came from it leave the board.
   function unfollowed() {
-    state.settings.following = state.following.map(f => f.name);
     state.settings.bloggers = state.bloggers.map(b => b.username);
     return reloadJobs().then(relayout).catch(() => {}); // it is deleted either way; the jobs follow at the next load
-  }
-
-  // 关注的公司 on the 数据源 page: whether the board found a careers page it can read, and how many jobs are open there.
-  function renderFollowing() {
-    const list = state.following;
-    if (!list.length) return "";
-    return `
-      <section class="set-sec follow-sec">
-        <div class="sec-head"><h3 class="sec-title">关注的公司 · ${list.length}</h3><button class="link-btn" data-action="open-prefs">前往设置</button></div>
-        <div class="set-group">
-          ${list.map(f => `
-            <div class="follow-row">
-              <i class="fdot is-${esc(f.status)}" aria-hidden="true"></i>
-              <div class="follow-main"><b>${esc(f.name)}</b><span>${esc(f.statusText)}${f.note ? ` · ${esc(f.note)}` : ""}</span></div>
-              ${f.openJobs ? `<span class="follow-n"><b>${f.openJobs}</b>个在招岗位</span>` : ""}
-              ${delButton("del-company", f.name, f.name)}
-            </div>`).join("")}
-        </div>
-      </section>`;
   }
 
   // X 博主 on the 数据源 page: the ones you follow (and what they recommended lately), then the ones suggested to you.
@@ -2372,8 +2354,10 @@
     const chips = entries.map(([k, v]) => (field === "cities" ? toggleChip(field, k, v) : weightChip(field, k, v))).join("");
     return chips + (entries.length < OWN_MAX[field] ? ownInput(field, placeholder) : "");
   }
-  // 关注的公司: the board looks for each one's careers page and reads it; the dot says how that went.
+  // 关注的公司: the board looks for each one's careers page and reads it; the dot says how that went. The first account's
+  // are kept in its Feishu list, not here.
   function followCtrl(names) {
+    const listed = USER ? USER.feishuList : null;
     const info = name => state.following.find(f => f.name.toLowerCase() === name.toLowerCase());
     return `
       <div class="tags">
@@ -2383,6 +2367,7 @@
           return `<span class="tag follow-tag" title="${esc(tip)}"><i class="fdot is-${f ? f.status : "new"}" aria-hidden="true"></i>${esc(n)}<button data-action="remove-own" data-field="following" data-key="${esc(n)}" aria-label="取消关注 ${esc(n)}">${icon("x", 12, "", 2.6)}</button></span>`;
         }).join("")}
         ${names.length < OWN_MAX.following ? ownInput("following", "添加公司") : ""}
+        ${listed == null ? "" : `<span class="set-hint">飞书名单共 ${listed} 家，可在飞书中增删</span>`}
       </div>`;
   }
   // X 博主 you follow: their new posts are read twice a day, and the openings they recommend come to your board.
@@ -3297,11 +3282,18 @@
     blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(failed)); });
     blogRemoved.forEach(h => { chain = chain.then(() => api("DELETE", `/api/bloggers/${encodeURIComponent(h)}`).catch(kept("博主"))); });
     chain.then(() => Promise.all([refreshFollowing(), refreshBloggers(), reloadJobs()])).then(() => {
+      // The first account's companies are on its Feishu list now, so they leave this one, also where it is still open.
+      const inFeishu = USER && USER.feishuList != null ? following.filter(n => !state.following.some(f => same(f.name, n))) : [];
+      if (inFeishu.length) {
+        USER.feishuList += inFeishu.length;
+        if (state.settingsDraft) state.settingsDraft.following = (state.settingsDraft.following || []).filter(n => !inFeishu.includes(n));
+      }
       relayout();
       if (problems.length) { toast(problems[0]); return; }
-      if (res && res.renamed) toast("已保存，正在根据新的偏好重新评分");
-      else if (res && res.rescore) toast("已保存，正在对新增岗位进行评分");
-      else toast(added.length ? `${saved}，正在检索 ${added.length} 家公司的招聘页面` : saved);
+      const listed = inFeishu.length ? `，${inFeishu.length} 家公司已同步至飞书名单` : "";
+      if (res && res.renamed) toast(`已保存${listed}，正在根据新的偏好重新评分`);
+      else if (res && res.rescore) toast(`已保存${listed}，正在对岗位进行评分`);
+      else toast(listed ? saved + listed : added.length ? `${saved}，正在检索 ${added.length} 家公司的招聘页面` : saved);
       if (res && res.rescore) setTimeout(pollScoring, 1500);
     }).catch(() => toast("设置保存失败，请稍后重试"));
   }
@@ -3966,11 +3958,6 @@
           state.conv = null; // it was the open one
           render();
         });
-        break;
-      }
-      case "del-company": {
-        const name = el.dataset.key;
-        if (pressedTwice(el)) deleteFrom("following", f => f.name === name, `/api/following/${encodeURIComponent(name)}`, unfollowed);
         break;
       }
       case "del-blogger": {
