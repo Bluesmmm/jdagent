@@ -14,7 +14,8 @@
     ["direction", "方向", "岗位方向与您的目标方向的一致程度"],
     ["skills", "技能", "职位要求与您简历内容的契合程度"],
     ["seniority", "职级", "您的资历与该职级的匹配程度"],
-    ["companyWlb", "公司/WLB", "公司实力、团队规模与公开评价"],
+    ["reputation", "公司风评", "公司实力、管理与团队氛围的公开评价"],
+    ["freedom", "自由度", "工作强度、作息弹性与远程办公的公开评价"],
     ["constraints", "硬性条件", "地区、工签、语言等硬性要求的满足情况"]
   ];
   const WEAK_DIM = 70;
@@ -66,6 +67,7 @@
     clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
     trash: '<polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
     plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+    building: '<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M9.5 21.5v-4h5v4"/><path d="M9 7h.01M12 7h.01M15 7h.01M9 10.5h.01M12 10.5h.01M15 10.5h.01M9 14h.01M12 14h.01M15 14h.01"/>',
     compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
     arrowUp: '<line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/>',
     plug: '<path d="M9 2v6"/><path d="M15 2v6"/><path d="M12 17v5"/><path d="M5 8h14"/><path d="M6 11V8h12v3a6 6 0 1 1-12 0z"/>',
@@ -116,6 +118,7 @@
     sheet: null, // "report" | "prefs": the other two things the drawer can show
     detailTab: "overview", // overview | resume
     openFacts: new Set(),
+    looking: null, // the job whose company and pay the server is looking into (loadFacts)
     resumeByJob: {},
     feishuIds: null,
     addOpen: false,
@@ -236,7 +239,7 @@
   /* ---------- Small charts ---------- */
   const FX_TO_CNY = { "S$": 5.3, "HK$": 0.92 }; // 演示用近似汇率，只用来把薪资放到同一把刻度上比较
   const SALARY_SCALE = 200; // 万元 / 年
-  const DIM_SHORT = { direction: "方向", skills: "技能", seniority: "职级", companyWlb: "公司", constraints: "条件" };
+  const DIM_SHORT = { direction: "方向", skills: "技能", seniority: "职级", reputation: "风评", freedom: "自由", constraints: "条件" };
 
   // Annual salary range converted to 万元人民币, or null when the source has no number. The server reads any currency
   // (payCny); the demo data's few formats are read here.
@@ -266,7 +269,7 @@
 
   function dimMeters(dims) {
     return `
-      <div class="meters" role="img" aria-label="五维匹配：${DIMS.map(([k, label]) => `${label} ${dims[k]}`).join("，")}">
+      <div class="meters" role="img" aria-label="匹配度：${DIMS.map(([k, label]) => `${label} ${dims[k]}`).join("，")}">
         ${DIMS.map(([k], m) => {
           const v = dims[k];
           return `<span class="meter ${v < WEAK_DIM ? "is-weak" : ""}" style="--m:${m}" data-tip="${DIM_SHORT[k]} ${v}"><span class="meter-track"><i style="height:${v}%"></i></span><span class="meter-label">${DIM_SHORT[k]}</span></span>`;
@@ -658,6 +661,11 @@
       </aside>`;
   }
 
+  // 公司图标: its own, as the server found it (research.py), or a building where a posting won't say whose it is.
+  function companyIcon(job) {
+    return `<span class="d-logo" aria-hidden="true">${job.logo ? `<img src="${esc(job.logo)}" alt="" />` : icon("building", 22, "", 1.8)}</span>`;
+  }
+
   function renderDetail(job, entering) {
     const rid = bestResumeId(job);
     const sc = scoreOf(job, rid);
@@ -671,7 +679,7 @@
       <article class="detail">
         <header class="d-head">
           <div class="d-top d-reveal" style="--i:0">
-            <span class="d-mono">${esc(job.companyLogo)}</span>
+            ${companyIcon(job)}
             <div class="d-co"><b>${esc(job.company)}</b><span>${esc(job.city)} · ${esc(job.postedAgo)}${job.companyDiscovery === "新发现" ? " · 新发现公司" : ""}</span></div>
             <button class="icon-btn icon-btn-lg" data-action="close-drawer" title="关闭（Esc）" aria-label="关闭">${icon("x", 18)}</button>
           </div>
@@ -703,14 +711,110 @@
       </article>`;
   }
 
+  // 深度分析: what is known beyond the posting. A part is null until it was looked up, and empty when nothing was found.
+  function dayLabel(iso) {
+    const m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+    return m ? `${m[1] === TODAY.iso.slice(0, 4) ? "" : `${m[1]} 年 `}${Number(m[2])} 月 ${Number(m[3])} 日` : "";
+  }
+  function outLink(url, text) {
+    return /^https?:\/\//.test(url || "") ? `<a href="${esc(url)}" target="_blank" rel="noreferrer">${esc(text)}</a>` : esc(text);
+  }
+  function factWait(job, none) {
+    return state.looking === job.id
+      ? `<p class="fact-wait"><i class="live-dot"></i>正在查阅公开资料，约需一分钟</p>`
+      : `<p class="fact-none">${none}</p>`;
+  }
+  function sourceLinks(from) { return from.map(f => outLink(f.url, f.name)).join("、"); }
+  // Points with their sources; said once below them when they all come from the same one.
+  function factPoints(points, note = "") {
+    const all = new Map(points.flatMap(p => p.from || []).map(f => [f.url, f]));
+    const each = all.size > 1;
+    const foot = [all.size === 1 ? `来源：${sourceLinks([...all.values()])}。` : "", note].join("");
+    return `<ul class="fact-list">${points.map(p => `
+      <li><p>${esc(p.text)}</p>${each && (p.from || []).length ? `<span class="fact-src">来源：${sourceLinks(p.from)}</span>` : ""}</li>`).join("")}</ul>${foot ? `<p class="fact-note">${foot}</p>` : ""}`;
+  }
+  function movesBody(job) {
+    const moves = job.analysis.moves;
+    if (!moves) return factWait(job, "暂未查阅该公司的近期动态。");
+    if (!moves.length) return `<p class="fact-none">公司官网与领英近期暂无可供参考的动态。</p>`;
+    return `<ul class="fact-list">${moves.map(m => `
+      <li><p>${esc(m.text)}</p><span class="fact-src">${[dayLabel(m.date), m.url ? outLink(m.url, m.source || "原文") : ""].filter(Boolean).join(" · ")}</span></li>`).join("")}</ul>`;
+  }
+  function reviewBody(job, key) {
+    const r = job.analysis[key];
+    if (!r) return factWait(job, "暂未查阅该公司的公开评价。");
+    if (!r.summary && !(r.points || []).length) return `<p class="fact-none">公开评价较少，暂不足以判断。</p>`;
+    const few = "score" in r && r.score == null;
+    const note = !API ? "" : `${few ? "公开评价较少，暂不评分。" : ""}内容整理自公开网页与员工社区，仅供参考${job.analysis.at ? `，更新于 ${dayLabel(job.analysis.at)}` : ""}。`;
+    return `
+      ${r.summary ? `<p class="fact-sum">${esc(r.summary)}</p>` : ""}
+      ${factPoints(r.points || [], note)}`;
+  }
+  function yearText(y) { return !y ? "" : y[1] == null ? `约 ${y[0]} 万/年以上` : y[0] === y[1] ? `约 ${y[0]} 万/年` : `约 ${y[0]}–${y[1]} 万/年`; }
+  function statesPay(job) { return /\d/.test(shortSalary(job)); } // 面议 and the like say nothing
+  function payBody(job) {
+    const known = salaryCny(job), pay = job.analysis.pay, met = job.analysis.interview, note = salaryNote(job);
+    const refs = (pay && pay.refs) || [];
+    const money = statesPay(job)
+      ? `<p class="fact-sum">该岗位公开薪资为 ${esc(shortSalary(job))}${known ? `，${esc(yearText(known).replace("约 ", "约合人民币 "))}` : ""}。${note ? esc(`${note}。`) : ""}</p>`
+      : !pay ? `<p class="fact-sum">该岗位未公开薪资。</p>${factWait(job, "暂未查阅同类岗位的薪资。")}`
+        : !refs.length ? `<p class="fact-sum">该岗位未公开薪资，暂未找到工作内容、公司规模与职级均相近且写明薪资的岗位。</p>`
+          : `<p class="fact-sum">该岗位未公开薪资。以下${refs.length > 1 ? ` ${refs.length} 个` : ""}岗位的工作内容、公司规模与职级相近${pay.year ? `，${refs.length > 1 ? "多数" : ""}折合人民币${esc(yearText(pay.year))}` : ""}，供您参考。</p>
+            <ul class="ref-list">${refs.map(r => `
+              <li>
+                <b class="clamp-2">${esc(r.title)}</b><b>${esc(r.pay)}</b>
+                <span>${esc([r.company || "公司未注明", r.city, r.about].filter(Boolean).join(" · "))}</span><span>${esc(yearText(r.year))}</span>
+                <p>${r.why ? `${esc(r.why.replace(/[。；;.]$/, ""))}。` : ""}来源：${outLink(r.url, r.source || "原文")}</p>
+              </li>`).join("")}</ul>`;
+    const talk = !met ? factWait(job, "暂未查阅该公司的面试信息。")
+      : !met.summary && !(met.points || []).length ? `<p class="fact-none">暂无可靠的公开面试信息。</p>`
+        : `${met.summary ? `<p class="fact-sum">${esc(met.summary)}</p>` : ""}${(met.points || []).length ? factPoints(met.points) : ""}`;
+    return `<h4>薪资</h4>${money}<h4>面试</h4>${talk}`;
+  }
+  // What a closed row already says, beside its name.
+  function factHint(job, key) {
+    const a = job.analysis;
+    const none = state.looking === job.id ? "正在查阅" : "";
+    if (key === "moves") return !a.moves ? none : a.moves[0] ? a.moves[0].text : "近期暂无动态";
+    if (key === "jd") return a.jd && a.jd[0] ? a.jd[0] : "";
+    if (key === "reputation" || key === "freedom") return !a[key] ? none : a[key].summary || (a[key].points && a[key].points[0] ? a[key].points[0].text : "公开评价较少");
+    const refs = a.pay && a.pay.refs && a.pay.refs.length;
+    return statesPay(job) ? shortSalary(job) : refs && a.pay.year ? `薪资未公开，同类岗位${yearText(a.pay.year)}` : "薪资未公开";
+  }
+
+  // The server looks into a job's company and pay when nobody has yet: asked when the job is opened, and again until
+  // it is there.
+  let factsTimer = null;
+  function loadFacts(id, times = 0) {
+    clearTimeout(factsTimer);
+    if (!API) return;
+    api("GET", `/api/jobs/${id}/facts`).then(out => {
+      const job = state.jobs.find(j => j.id === id);
+      if (!job || state.drawerJobId !== id) return;
+      const { looking, ...found } = out;
+      const said = () => JSON.stringify([state.looking, ...Object.keys(found).map(k => job[k])]);
+      const before = said();
+      Object.assign(job, found);
+      state.looking = looking && times < 45 ? id : null;
+      if (said() !== before) renderWhenIdle();
+      if (state.looking) factsTimer = setTimeout(() => loadFacts(id, times + 1), 4000);
+    }).catch(() => {
+      if (state.looking === id) {
+        state.looking = null;
+        renderWhenIdle();
+      }
+    });
+  }
+
   function renderOverview(job, sc) {
-    const note = salaryNote(job);
     const deep = [
-      ["moves", "公司动态", job.analysis.companyMoves],
-      ["jd", "职位解读", job.analysis.jdSubtext],
-      ["wlb", "工作强度与口碑", job.analysis.wlbCheck],
-      ["interview", "薪资与面试", (note ? `${note}。` : "") + job.analysis.compInterview]
+      ["moves", "公司动态", () => movesBody(job)],
+      ["jd", "职位解读", () => (job.analysis.jd || []).length ? factPoints(job.analysis.jd.map(text => ({ text }))) : `<p class="fact-none">暂无职位解读。</p>`],
+      ["reputation", "公司风评", () => reviewBody(job, "reputation")],
+      ["freedom", "自由度", () => reviewBody(job, "freedom")],
+      ["interview", "薪资与面试", () => payBody(job)]
     ];
+    const pay = job.analysis.pay;
     const { handle, role } = authorParts(job);
     return `
       <section class="callout d-reveal" style="--i:4">
@@ -722,19 +826,21 @@
         <div class="dims">
           ${DIMS.map(([key, label, hint], i) => {
             const v = sc.dims[key];
-            const weak = v < WEAK_DIM;
+            // Until its reviews were looked up, these two are the model's estimate.
+            const guess = API && (key === "reputation" || key === "freedom") && (job.analysis[key] || {}).score == null;
+            const weak = v < WEAK_DIM && !guess;
             return `
-              <div class="dim ${weak ? "is-weak" : ""}" title="${esc(hint)}">
+              <div class="dim ${weak ? "is-weak" : ""} ${guess ? "is-guess" : ""}" title="${esc(guess ? `${hint}（暂无足够的公开评价，为系统估计）` : hint)}">
                 <span class="dim-name">${label}</span>
                 <span class="dim-track" role="meter" aria-label="${label}" aria-valuenow="${v}" aria-valuemin="0" aria-valuemax="100"><i style="width:${v}%;--i:${i}"></i></span>
                 <span class="dim-val">${v}</span>
-                <span class="dim-flag">${weak ? "偏低" : ""}</span>
+                <span class="dim-flag">${weak ? "偏低" : guess ? "待核实" : ""}</span>
               </div>`;
           }).join("")}
         </div>
       </section>
       <section class="kv d-reveal" style="--i:6">
-        <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}</div>
+        <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}${pay && pay.year && !statesPay(job) ? `<small>同类岗位${esc(yearText(pay.year))}</small>` : ""}</div>
         <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>自由度</span><b>${esc(wlbValue(job))}</b></div>
         <div><span>职级</span><b>${esc(job.level)}</b></div>
         <div><span>工签</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "未注明"}</b></div>
@@ -747,13 +853,13 @@
       <section class="d-reveal" style="--i:8">
         <h3 class="sec-title">深度分析</h3>
         <div class="acc-list">
-          ${deep.map(([key, label, text]) => {
+          ${deep.map(([key, label, body]) => {
             const k = `${job.id}:${key}`;
             const open = state.openFacts.has(k);
             return `
               <div class="acc-row ${open ? "is-open" : ""}">
-                <button class="acc-head" data-action="toggle-fact" data-key="${k}" aria-expanded="${open}"><span>${label}</span>${icon("chevronDown", 16, "", 2.2)}</button>
-                ${open ? `<p class="acc-body">${esc(text)}</p>` : ""}
+                <button class="acc-head" data-action="toggle-fact" data-key="${k}" aria-expanded="${open}"><b>${label}</b><span>${open ? "" : esc(factHint(job, key))}</span>${icon("chevronDown", 16, "", 2.2)}</button>
+                ${open ? `<div class="acc-body">${body()}</div>` : ""}
               </div>`;
           }).join("")}
         </div>
@@ -1033,7 +1139,7 @@
       return `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布 · 每日最多浏览 ${src.maxOpen} 个`;
     }
     if (!src.searches.length) return "您的目标地区不含中国大陆，暂无检索内容";
-    return `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每日最多浏览 ${src.maxOpen} 个`;
+    return `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)} · 每日最多浏览 ${src.maxOpen} 个${src.key === "maimai" ? " · 并查阅匹配公司的员工评价" : ""}`;
   }
   // BOSS直聘 searches one of your mainland cities each time, in turn.
   function bossWhere(src) {
@@ -1044,7 +1150,7 @@
   // What the helper searches there, for the 登录 popup's subtitle.
   function sourceScope(src) {
     if (src.key === "linkedin") return src.places.length ? `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")} · 3 周内发布` : "";
-    return src.searches.length ? `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}` : "";
+    return src.searches.length ? `检索${quoteWords(src.searches.map(x => x.label))}${bossWhere(src)}${src.key === "maimai" ? "，并查阅匹配公司的员工评价" : ""}` : "";
   }
   function lastRunText(src) {
     const r = src.lastRun;
@@ -1059,7 +1165,7 @@
       stopped: "已中止",
       error: "检索异常"
     }[r.status] || "";
-    return `上次 ${r.ago}${said ? ` · ${said}` : ""}`;
+    return `上次 ${r.ago}${said ? ` · ${said}` : ""}${r.read ? `，查阅 ${r.read} 家公司的${src.key === "linkedin" ? "动态" : "评价"}` : ""}`;
   }
   // What a site's row says and offers, from the server's view of it.
   function sourceState(src) {
@@ -3626,6 +3732,7 @@
       state.drawerJobId = job.id;
       state.enter = "drawer";
       relayout();
+      loadFacts(job.id);
       toast(`已加入看板：${job.companyShort || job.company} · ${job.title}`);
     };
     if (API) {
@@ -3659,19 +3766,21 @@
       postedHours: 0,
       dailyCurated: false,
       verdict: "可试",
-      wlbTag: "自由度 待核查",
+      wlbTag: "自由度 待核实",
       wlbLevel: null,
       salaryHint: "暂无公开薪资数据",
       oneLine: jd ? jd.slice(0, 88) : "您手动添加的岗位，已完成初步评估。",
       scoresByResume: {
-        "cn-posttrain": { total: 84, dims: { direction: 88, skills: 84, seniority: 82, companyWlb: 78, constraints: 90 } },
-        "en-harness": { total: 81, dims: { direction: 84, skills: 80, seniority: 82, companyWlb: 78, constraints: 86 } }
+        "cn-posttrain": { total: 84, dims: { direction: 88, skills: 84, seniority: 82, reputation: 78, freedom: 78, constraints: 90 } },
+        "en-harness": { total: 81, dims: { direction: 84, skills: 80, seniority: 82, reputation: 78, freedom: 78, constraints: 86 } }
       },
       analysis: {
-        companyMoves: "已加入公司跟踪列表，下次同步时将补充近期论文、开源及融资动态。",
-        jdSubtext: jd || "补充职位描述后，将提取核心考察要点。",
-        wlbCheck: "正在检索公开口碑。",
-        compInterview: "暂无可靠的公开薪资数据。",
+        moves: [],
+        jd: [jd || "补充职位描述后，将提取核心考察要点。"],
+        reputation: {},
+        freedom: {},
+        pay: { refs: [] },
+        interview: {},
         fitSummary: "已与您的简历完成初步对照。补充完整职位描述后，将生成逐项优化建议。"
       },
       rewritesByResume: {
@@ -3689,6 +3798,9 @@
   }
 
   /* ---------- Events ---------- */
+  document.addEventListener("error", e => { // an icon that can't be loaded
+    if (e.target instanceof Element && e.target.matches(".d-logo img")) e.target.outerHTML = icon("building", 22, "", 1.8);
+  }, true);
   document.addEventListener("click", e => {
     // The click that ends a bubble drag is not a tap.
     if (bubbleJustDragged && e.target.closest(".chat-bubble")) {
@@ -3759,6 +3871,7 @@
         state.sheet = null;
         state.enter = "drawer";
         render();
+        loadFacts(id);
         break;
       case "open-report":
         state.drawerJobId = null;
