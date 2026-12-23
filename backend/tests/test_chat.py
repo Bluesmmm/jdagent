@@ -152,7 +152,7 @@ def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env)
 
     events = send(client, cid, "后训练、强化学习")
     # Regions offered are places the board knows (火星 isn't; Tokyo is 东京).
-    assert agent_messages(events)[-1]["choices"] == ["新加坡", "香港", "东京", "需要雇主提供签证"]
+    assert agent_messages(events)[-1]["choices"] == ["新加坡", "香港", "东京", "需要雇主提供工签"]
     events = send(client, cid, "亚洲吧")  # too vague: asked once more, same step
     assert [m.get("step") for m in agent_messages(events)] == [None]
     events = send(client, cid, "新加坡、香港，要办签证")
@@ -163,7 +163,7 @@ def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env)
     assert any(e["type"] == "status" for e in events)
     card = agent_messages(events)[-1]["draft"]
     assert card["cities"] == ["香港", "新加坡"] and card["directions"]["优先"] == ["后训练", "强化学习"]
-    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位须由雇主提供工作签证"
+    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位须由雇主提供工签"
     assert card["companies"] == ["Sea AI Lab"]
     assert all(r["resume"] is True for r in bridge.requests[1:])  # one Claude Code session for the whole interview
 

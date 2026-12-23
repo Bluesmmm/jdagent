@@ -15,7 +15,7 @@
     ["skills", "技能", "职位要求与您简历内容的契合程度"],
     ["seniority", "职级", "您的资历与该职级的匹配程度"],
     ["companyWlb", "公司/WLB", "公司实力、团队规模与公开评价"],
-    ["constraints", "硬性条件", "地区、签证、语言等硬性要求的满足情况"]
+    ["constraints", "硬性条件", "地区、工签、语言等硬性要求的满足情况"]
   ];
   const WEAK_DIM = 70;
   const DEFAULT_LIMIT = 6;
@@ -107,7 +107,7 @@
     seg: "all", // all | pick (精选) | bookmarked | hidden
     fCity: "", // 筛选: one city, or "" for all
     fSource: "", // web | x | boss | maimai | linkedin | manual, or ""
-    fCond: "", // new (新发现公司) | visa (支持签证), or ""
+    fCond: "", // new (新发现公司) | visa (支持工签), or ""
     search: "",
     sortBy: "match", // match | latest
     showAll: false,
@@ -205,7 +205,7 @@
     const m = j.salaryHint.match(/（(.+)）/);
     return m ? m[1] : "";
   }
-  function wlbValue(j) { return j.wlbTag.split("（")[0].trim().replace(/^WLB\s*/, ""); }
+  function wlbValue(j) { return j.wlbTag.split("（")[0].trim().replace(/^自由度\s*/, ""); }
   function sourceLabel(j) {
     if (j.directKind === "团队直招") return "X 直招";
     if (j.directKind === "招聘专员") return "X 招聘专员";
@@ -391,9 +391,9 @@
     blogA.filter(x => !blogB.includes(x)).forEach(x => out.push(`博主 −@${x}`));
     if (a.smallTeams !== b.smallTeams) out.push(`0–20 人团队：${SMALL_TEAM_OPTS.find(o => o[0] === b.smallTeams)[1]}`);
     if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `薪资下限 ${salaryLabel(b)}` : "薪资不限");
-    if (a.wlbMin !== b.wlbMin) out.push(`WLB：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
+    if (a.wlbMin !== b.wlbMin) out.push(`自由度：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
     if ((a.homeCountry || "中国") !== (b.homeCountry || "中国")) out.push(`所在地：${b.homeCountry}`);
-    if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "需提供工作签证" : "不限工作签证");
+    if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "需提供工签" : "不限工签");
     Object.keys(b.sources).forEach(k => { if (a.sources[k] !== b.sources[k]) out.push(b.sources[k] ? `启用${k}` : `停用${k}`); });
     if (a.agencyFilter !== b.agencyFilter) out.push(b.agencyFilter ? "过滤猎头" : "不过滤猎头");
     [["blocked", "屏蔽"], ["penalty", "降低优先级"], ["notes", "备注"]].forEach(([field, label]) => {
@@ -406,7 +406,7 @@
   /* ---------- Filtering ---------- */
   // 筛选 has three dropdowns (城市, 来源, 条件) and the order (按匹配度 / 按时间).
   const SOURCE_FILTERS = [["web", "公司官网"], ["x", "X 直招"], ["boss", "BOSS直聘"], ["maimai", "脉脉"], ["linkedin", "LinkedIn"], ["manual", "手动添加"]];
-  const COND_FILTERS = [["new", "新发现公司"], ["visa", "支持签证"]];
+  const COND_FILTERS = [["new", "新发现公司"], ["visa", "支持工签"]];
   const SOURCE_OF_TYPE = { "官网直采": "web", "X 团队直招": "x", "BOSS直聘": "boss", "脉脉": "maimai", "LinkedIn": "linkedin", "CUA / LinkedIn": "linkedin", "手动添加": "manual" };
   function sourceKey(j) { return j.directKind ? "x" : SOURCE_OF_TYPE[j.sourceType] || "web"; }
   function visibleJobs() { return state.jobs.filter(j => !state.hidden.has(j.id) && prefVisible(j)); }
@@ -461,7 +461,7 @@
     return `
       <main class="page ${anim ? "anim-page" : ""}">
         <header class="hello reveal" style="--i:0">
-          <h1 class="hello-title">今日有 <em>${main.length}</em> 个高匹配岗位</h1>
+          <h1 class="hello-title">今日有 <em>${main.length}</em> 个高度匹配岗位</h1>
         </header>
         <section class="hero-row">
           ${spot ? renderSpotlight(spot, anim) : ""}
@@ -509,7 +509,6 @@
 
   function renderSummary(visible, anim) {
     const curated = curatedJobs().length;
-    const direct = visible.filter(j => j.directKind).length;
     const fresh = visible.filter(j => j.companyDiscovery === "新发现").length;
     // On the server, what waits for your answer is the companies and X 博主 recommended to you (数据源 page).
     const pending = API ? state.companySuggestions.length + state.bloggerSuggestions.length : state.prefSuggestions.length;
@@ -519,9 +518,8 @@
         <div class="summary-head"><span>今日概况</span><span class="summary-sync"><i class="live-dot"></i>${esc(SYNC.syncedAgo)}同步</span></div>
         <div class="summary-list">
           <button class="sum-row" data-action="open-report" title="查看求职日报"><span>今日推荐</span>${num(curated, 0)}</button>
-          <button class="sum-row ${state.fSource === "x" ? "is-on" : ""}" data-action="toggle-direct" aria-pressed="${state.fSource === "x"}" title="仅显示 X 直招"><span>X 直招</span>${num(direct, 1)}</button>
-          <button class="sum-row ${state.fCond === "new" ? "is-on" : ""}" data-action="toggle-new" aria-pressed="${state.fCond === "new"}" title="仅显示新发现公司"><span>新发现公司</span>${num(fresh, 2)}</button>
-          <button class="sum-row ${pending ? "is-attn" : ""}" data-action="${API ? "open-sources" : "open-prefs"}" title="${API ? "为您推荐的公司与博主" : "前往设置查看待确认建议"}"><span>待确认建议</span>${num(pending, 3)}</button>
+          <button class="sum-row ${state.fCond === "new" ? "is-on" : ""}" data-action="toggle-new" aria-pressed="${state.fCond === "new"}" title="仅显示新发现公司"><span>新发现公司</span>${num(fresh, 1)}</button>
+          <button class="sum-row ${pending ? "is-attn" : ""}" data-action="${API ? "open-sources" : "open-prefs"}" title="${API ? "为您推荐的公司与博主" : "前往设置查看待确认建议"}"><span>待确认建议</span>${num(pending, 2)}</button>
         </div>
       </aside>`;
   }
@@ -709,7 +707,7 @@
     const note = salaryNote(job);
     const deep = [
       ["moves", "公司动态", job.analysis.companyMoves],
-      ["jd", "职位要求解读", job.analysis.jdSubtext],
+      ["jd", "职位解读", job.analysis.jdSubtext],
       ["wlb", "工作强度与口碑", job.analysis.wlbCheck],
       ["interview", "薪资与面试", (note ? `${note}。` : "") + job.analysis.compInterview]
     ];
@@ -737,9 +735,9 @@
       </section>
       <section class="kv d-reveal" style="--i:6">
         <div class="kv-salary"><span>薪资</span><b>${esc(shortSalary(job))}</b>${salaryBar(job)}</div>
-        <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>WLB</span><b>${esc(wlbValue(job))}</b></div>
-        <div><span>级别</span><b>${esc(job.level)}</b></div>
-        <div><span>签证</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "未注明"}</b></div>
+        <div class="${job.wlbLevel === "warn" ? "is-warn" : ""}"><span>自由度</span><b>${esc(wlbValue(job))}</b></div>
+        <div><span>职级</span><b>${esc(job.level)}</b></div>
+        <div><span>工签</span><b>${job.visa ? "支持" : visaNo(job) ? "不提供" : "未注明"}</b></div>
       </section>
       ${job.directQuote ? `
         <section class="quote d-reveal" style="--i:7">
@@ -972,7 +970,7 @@
         </div>
         <div class="rp-facts">
           <span class="chip">${esc(shortSalary(j))}</span>
-          <span class="chip">WLB ${esc(wlbValue(j))}</span>
+          <span class="chip">自由度 ${esc(wlbValue(j))}</span>
           <span class="chip">建议使用${esc(resumeShort(resumeById(rid)))}</span>
         </div>
         <p class="rp-verdict">${esc(j.analysis.fitSummary)}</p>
@@ -1980,7 +1978,7 @@
         <div class="draft-rows">
           ${row("方向", weights(d.directions))}
           ${row("地区", esc((d.cities || []).join("、") || "不限"))}
-          ${row("签证", d.needVisa ? esc(d.visaText || "需提供工作签证") : "")}
+          ${row("工签", d.needVisa ? esc(d.visaText || "需提供工签") : "")}
           ${row("公司类型", weights(d.companyTypes))}
           ${row("关注", (d.companies || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
           ${row("推荐公司", (d.recommended || []).map(k => {
@@ -1989,7 +1987,7 @@
               ? `<button class="tchip pick-chip ${on ? "is-on" : ""}" data-action="toggle-draft-pick" data-val="${esc(k)}" aria-pressed="${on}">${on ? icon("check", 12, "", 2.8) : ""}${esc(k)}</button>`
               : `<span class="chip">${esc(k)}</span>`;
           }).join("") + (isLast && !applied && (d.recommended || []).length ? `<span class="draft-note">点击可取消不感兴趣的公司，其余公司将一并关注</span>` : ""))}
-          ${row("基本要求", `${floor} · 工作强度：${esc(d.wlbMin)} · 0–20 人团队：${esc(d.smallTeams)}`)}
+          ${row("基本要求", `${floor} · 自由度：${esc(d.wlbMin)} · 0–20 人团队：${esc(d.smallTeams)}`)}
           ${row("屏蔽", (d.blocked || []).map(esc).join("、"))}
           ${row("降低优先级", (d.penalty || []).map(esc).join("、"))}
           ${row("关键词", (d.keywords || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
@@ -2492,9 +2490,9 @@
       ], legend),
       must: setGroup("基本要求", [
         setRow("薪资下限", salaryCtrl(s)),
-        setRow("工作强度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
+        setRow("自由度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
         COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
-        switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工作签证`)
+        switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工签`)
       ]),
       out: setGroup("排除条件", [
         setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
@@ -2794,12 +2792,12 @@
       changes = regions.filter(c => cur.cities[c] !== next[c]).map(c => [c, cur.cities[c] ? "纳入" : "排除", next[c] ? "纳入" : "排除"]);
     } else if (/签证|visa|(^|[^a-z])ep([^a-z]|$)/.test(t)) {
       effect.needVisa = !/不需要|不用/.test(t);
-      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位须提供工作签证` : "不限工作签证";
-      changes = [["工作签证", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
+      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位须提供工签` : "不限工签";
+      changes = [["工签", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
     } else if (/wlb|加班|996|卷|work.?life/.test(t)) {
       effect.wlbMin = /只看好|很好|必须好/.test(t) ? "good" : "mid";
-      title = effect.wlbMin === "good" ? "仅限工作强度良好的公司" : "工作强度须为中等及以上";
-      changes = [["工作强度", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
+      title = effect.wlbMin === "good" ? "仅限自由度良好的公司" : "自由度须为中等及以上";
+      changes = [["自由度", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
     } else if (dirs.length) {
       const v = neg ? (soft ? 1 : 0) : 3;
       effect.directions = Object.fromEntries(dirs.map(d => [d, v]));
@@ -3536,7 +3534,7 @@
       postedHours: 0,
       dailyCurated: false,
       verdict: "可试",
-      wlbTag: "WLB 待核查",
+      wlbTag: "自由度 待核查",
       wlbLevel: null,
       salaryHint: "暂无公开薪资数据",
       oneLine: jd ? jd.slice(0, 88) : "您手动添加的岗位，已完成初步评估。",
@@ -3607,10 +3605,6 @@
         break;
       case "set-sort":
         state.sortBy = el.dataset.val;
-        relayout();
-        break;
-      case "toggle-direct":
-        state.fSource = state.fSource === "x" ? "" : "x";
         relayout();
         break;
       case "toggle-new":
