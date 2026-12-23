@@ -94,6 +94,18 @@ def _state(client):
     return json.loads(line[len("window.DEMO_STATE = "):-1])
 
 
+def test_each_page_has_an_address_of_its_own(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    client, api = make_app(tmp_path, monkeypatch)
+    home = client.get("/").text
+    assert '<script src="app.js">' in home  # found from any of them
+    for path in ("/sources", "/settings", "/platform"):
+        assert client.get(path).text == home, path
+        away = TestClient(api.app).get(path, follow_redirects=False)
+        assert away.status_code == 303 and away.headers["location"] == "/login"
+
+
 def test_add_reads_company_title_and_city_from_a_pasted_page(tmp_path, monkeypatch):
     from tests.test_importer import EXTRACTED, PAGE, URL
 
