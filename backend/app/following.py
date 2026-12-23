@@ -243,13 +243,14 @@ def _find(conn, finder, name: str, key: str, readable: set, upsert_company) -> t
     board = finder.resolve_board(name, None)  # small companies' usual boards, by name
     if its_own(board, None):
         ats, slug = board
-        careers = candidates[0] if candidates else None
+        careers = (known_urls or [BOARD_PAGES.get(ats, "").format(slug)])[0] or None  # not whatever page the search came up with
         return upsert_company(conn, {"name": name, "careers_url": careers, "ats": ats, "ats_slug": slug,
                                      "origin": "followed"}, merge=True), f"招聘系统：{ats}"
     careers = (known_urls or candidates or [None])[0]
     return None, f"招聘页面 {_host(careers)}，将于下周重试" if careers else "未找到招聘页面，将于下周重试"
 
 
+BOARD_PAGES = {"greenhouse": "https://job-boards.greenhouse.io/{}", "ashby": "https://jobs.ashbyhq.com/{}", "lever": "https://jobs.lever.co/{}"}
 # Job boards and other sites that list a company's jobs but aren't its careers site.
 _BOARD_NAMES = ("linkedin indeed glassdoor jobstreet jobsdb mycareersfuture seek zhipin liepin 51job zhaopin lagou maimai "
                 "kanzhun wikipedia baike zhihu facebook instagram twitter x youtube monster careerbuilder ziprecruiter "
