@@ -125,3 +125,23 @@ def test_verdict_thresholds():
     assert verdict_for(87) == "可试"
     assert verdict_for(78) == "可试"
     assert verdict_for(77) == "观望"
+
+
+def test_pay_is_read_however_it_is_written():
+    from app.prefs import pay_cny_year
+
+    assert pay_cny_year("500万〜1,000万円") == pay_cny_year("年収 500万円～1,000万円") == (24, 48)
+    assert pay_cny_year("€170.000—€190.000 EUR") == (133, 148) and pay_cny_year("£195,000—£280,000 GBP") == (177, 255)
+    assert pay_cny_year("15-25K·14薪") == (21, 35) and pay_cny_year("1.5–2.5 万元/月") == (18, 30)
+
+
+def test_pay_stated_only_in_a_postings_text_is_found():
+    from app.prefs import pay_stated
+
+    assert pay_stated("About us … The annual compensation range for this role is listed below. Annual Salary: $320,000—$485,000 USD Logistics") == "$320,000–485,000/年"
+    assert pay_stated("想定年収は500万〜1,000万円程度（応相談）で、勤務地は東京") == "500–1,000 万日元/年"
+    bands = ("our base salary bands are: - San Francisco (and other major US cities): $130,000 - $225,000 - Singapore: USD $100,000 - $170,000 "
+             "- Rest of world: USD $90,000 - $160,000")
+    assert pay_stated(bands, ("新加坡", "Singapore")) == "$100,000–170,000/年" and pay_stated(bands) == "$130,000–225,000/年"
+    for no in ("Competitive remuneration and $80 monthly credit, 25% off products", "We raised a $100M - $200M round last year", "薪资面议", "", None):
+        assert pay_stated(no) is None

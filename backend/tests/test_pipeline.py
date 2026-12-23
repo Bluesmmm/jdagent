@@ -231,3 +231,17 @@ def test_a_company_can_have_several_boards(tmp_path, monkeypatch):
     summary = collect(conn, httpx.Client())
     assert asked == ["sonyglobal|wd1|SonyGlobalCareers", "sonyglobal|wd1|SonyJapanCareers"]
     assert summary["Sony"]["new"] == 2
+
+
+def test_pay_stated_in_the_text_is_kept_with_the_job_and_scores_nothing_again(setup):
+    from app.pipeline import pay_again
+
+    conn, company = setup
+    jobs = [posting("1", desc="RL research. Annual Salary: $320,000 — $485,000 USD"), posting("2", title="Other", desc="RL research")]
+    kept = lambda: [tuple(r) for r in conn.execute("SELECT salary_raw, content_hash FROM jobs ORDER BY external_id")]  # noqa: E731
+    store_postings(conn, company, jobs)
+    first = kept()
+    assert [pay for pay, _ in first] == ["$320,000–485,000/年", None]
+    conn.execute("UPDATE jobs SET salary_raw = NULL")  # stored before the text was read
+    assert pay_again(conn) == 1 and pay_again(conn) == 0 and kept() == first
+    assert store_postings(conn, company, jobs)[0]["unchanged"] == 2

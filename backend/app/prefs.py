@@ -211,6 +211,9 @@ def pay_range(text: str | None) -> dict | None:
     if not text:
         return None
     s = text.split("（")[0].strip()
+    s = re.sub(r"[〜～—―‒−–]", "-", s)
+    s = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", s)  # 1,000万 → 1000万
+    s = re.sub(r"(?<![\d.])\d{1,3}(?:\.\d{3})+(?![\d.])", lambda m: m.group(0).replace(".", ""), s)  # €170.000 → €170000
     low = s.lower()
     currency = next((cur for pattern, cur in _CURRENCY_MARKS if re.search(pattern, low)), None)
     boss = re.search(r"(\d+(?:\.\d+)?)\s*[-–~至到]\s*(\d+(?:\.\d+)?)\s*[kK](?:\s*[·•]\s*(\d{2})\s*薪)?", s)
@@ -254,6 +257,43 @@ def pay_cny_year(text: str | None) -> tuple[int, int] | None:
 
 
 salary_cny_range = pay_cny_year  # older name
+
+# Where a posting says what it pays, in its own text. A number alone isn't pay ("$80 monthly credit"): it takes one of
+# these words, and a range right after it.
+_PAY_WORDS = re.compile(r"(?:salary|compensation|pay)\s+(?:range|band)s?|(?:annual|base|starting)\s+(?:salary|pay|compensation)|"
+                        r"年収|月給|基本給|年俸|薪资范围|薪酬范围|薪资|薪酬|月薪|年薪|연봉", re.I)
+_MONEY = r"(?:US\$|HK\$|S\$|A\$|NZ\$|C\$|NT\$|[$€£¥￥₩]|(?:USD|SGD|HKD|AUD|NZD|CAD|GBP|EUR|JPY|CHF|MYR|RM)\s?\$?)?\s?\d[\d,.]*\s?(?:万|[kK]\b)?"
+_PAY_SPAN = re.compile(rf"({_MONEY})\s?(?:万?円|元)?\s*(?:[-–—―〜～~]|to|至|到)\s*({_MONEY})\s?(万?円|元|만원|(?:USD|SGD|HKD|AUD|NZD|CAD|GBP|EUR|JPY|CHF|MYR)\b)?")
+_MARKS = {"CNY": "¥", "USD": "$", "GBP": "£", "EUR": "€", "SGD": "S$", "HKD": "HK$", "AUD": "A$", "NZD": "NZ$", "CAD": "C$"}
+
+
+def pay_words(pay: dict) -> str:
+    """A pay range the way the board writes it: $300,000–485,000/年, 500–1,000 万日元/年."""
+    lo, hi, unit = pay["lo"], pay["hi"], "/月" if pay["period"] == "month" else "/年"
+    if pay["currency"] in ("JPY", "KRW"):
+        lo, hi, mark, unit = lo / 1e4, hi / 1e4, "", f" 万{'日元' if pay['currency'] == 'JPY' else '韩元'}{unit}"
+    else:
+        mark = _MARKS.get(pay["currency"], pay["currency"] + " ")
+    return f"{mark}{lo:,.0f}{unit}" if lo == hi else f"{mark}{lo:,.0f}–{hi:,.0f}{unit}"
+
+
+def pay_stated(text: str | None, places: tuple = ()) -> str | None:
+    """The pay a posting states in its text, when it does. With several (one per city), the one said for one of
+    `places` (names in any language), else the first."""
+    names = [p.strip().lower() for p in places if p and len(p.strip()) >= 2]
+    found: list[tuple[bool, dict]] = []
+    for m in _PAY_WORDS.finditer(text or ""):
+        near = text[m.end():m.end() + (420 if names else 160)]
+        end = 0
+        for span in _PAY_SPAN.finditer(near):
+            said, end = near[end:span.start()][-80:].lower(), span.end()
+            pay = pay_range(f"{m.group(0)} {span.group(0)}")
+            if pay and 2 <= pay["hi"] * (12 if pay["period"] == "month" else 1) * FX.get(pay["currency"], 1) / 1e4 <= 2000:
+                found.append((any(n in said for n in names), pay))
+        if found:
+            break
+    best = next((pay for here, pay in found if here), None) or (found[0][1] if found else None)
+    return pay_words(best) if best else None
 
 
 def floor_cny_year(settings: dict) -> float:
