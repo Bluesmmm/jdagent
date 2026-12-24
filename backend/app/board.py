@@ -201,6 +201,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
         "DEMO_HIDES": memory.overview(conn, uid),
         "DEMO_BLOGGERS": bloggers.followed(conn, uid),
         "DEMO_BLOGGER_SUGGESTIONS": bloggers.suggestions(conn, uid),
+        "DEMO_BLOGGER_PICK": bloggers.overview(conn, uid, x_ready=x_ready),
         "DEMO_PLACES": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],
         "DEMO_COUNTRIES": list(COUNTRIES),
         "DEMO_UNITS": salary_units(),

@@ -216,3 +216,67 @@ def test_blogger_endpoints(tmp_path, monkeypatch):
     assert client.get("/api/bloggers").json()["followed"][0]["name"] == "新加坡厨师招聘"
     assert client.delete("/api/bloggers/SGChefJobs").json() == []
     assert client.post("/api/blogger-suggestions/99/accept").status_code == 404
+
+
+def test_blogger_batches_limits_timeout_and_next_endpoint(tmp_path, monkeypatch):
+    import time
+    from app import api
+    from app.auth import Throttle
+
+    monkeypatch.setenv("APP_DB", str(tmp_path / "b.db"))
+    monkeypatch.setenv("X_BEARER_TOKEN", "test-x")
+    monkeypatch.setenv("GLM_API_KEY", "test-key")
+    monkeypatch.setattr(api, "throttle", Throttle())
+    conn = db.connect(tmp_path / "b.db")
+    chef = create_user(conn, "chef", "chef-password")
+    db.save_preferences(conn, {**default_settings(), "directions": {"中餐主厨": 3}, "cities": {"新加坡": True}}, "厨师", chef)
+    # Two pre-seeded waiting batches: next switches to batch 2 and marks batch 1 as passed.
+    for batch_id, username in ((1, "first_b"), (2, "second_b")):
+        conn.execute("INSERT INTO blogger_batches (id, user_id, created_at, finished_at) VALUES (?, ?, ?, ?)",
+                     (batch_id, chef, db.now_iso(), db.now_iso()))
+        conn.execute("""INSERT INTO blogger_suggestions (user_id, username, x_user_id, name, description, followers, why,
+                        sample_url, batch, created_at) VALUES (?, ?, ?, ?, 'desc', 1200, 'why', 'https://x.com/a/status/1', ?, ?)""",
+                     (chef, username, f"u{batch_id}", username, batch_id, db.now_iso()))
+    conn.commit()
+    client = TestClient(api.app)
+    assert client.post("/api/auth/login", json={"username": "chef", "password": "chef-password"}).status_code == 200
+    data = client.get("/api/bloggers").json()
+    assert [b["username"] for b in data["suggestions"]] == ["first_b"]
+    assert [b["username"] for b in data["pick"]["items"]] == ["first_b"]
+    assert data["pick"]["xReady"] is True
+
+    nxt = client.post("/api/blogger-suggestions/next").json()
+    assert [b["username"] for b in nxt["items"]] == ["second_b"]
+    status1 = conn.execute("SELECT status FROM blogger_suggestions WHERE username = 'first_b'").fetchone()["status"]
+    assert status1 == "passed"
+
+    # Daily limit blocks starting a new look when no waiting batch remains.
+    conn.execute("UPDATE blogger_suggestions SET status = 'dismissed' WHERE username = 'second_b'")
+    for _ in range(bloggers.MEMBER_DAILY_BATCHES):
+        conn.execute("INSERT INTO blogger_batches (user_id, created_at, finished_at) VALUES (?, ?, ?)",
+                     (chef, db.now_iso(), db.now_iso()))
+    conn.commit()
+    assert client.post("/api/blogger-suggestions/next").status_code == 429
+
+    # Timeout clears stale looking state and exposes retry note.
+    with bloggers._lock:
+        bloggers._looking[chef] = "正在检索 X 帖子"
+        bloggers._started[chef] = time.monotonic() - bloggers.LOOK_TIMEOUT_SECONDS - 1
+    ov = bloggers.overview(conn, chef)
+    assert ov["looking"] == "" and "超时" in ov["note"]
+
+    # Emptying the last suggestion triggers keep_some when allowed.
+    conn.execute("DELETE FROM blogger_batches WHERE user_id = ?", (chef,))
+    conn.execute("INSERT INTO blogger_suggestions (user_id, username, x_user_id, name, status, batch, created_at) VALUES (?, 'last_b', 'ulast', 'Last', 'new', 10, ?)",
+                 (chef, db.now_iso()))
+    conn.commit()
+    sid = conn.execute("SELECT id FROM blogger_suggestions WHERE username = 'last_b'").fetchone()["id"]
+    started = []
+    monkeypatch.setattr(bloggers, "start", lambda settings, uid: started.append(uid) or True)
+    assert client.post(f"/api/blogger-suggestions/{sid}/dismiss").status_code == 200
+    assert started == [chef]
+
+    # Unconfigured X returns 503 on next.
+    monkeypatch.delenv("X_BEARER_TOKEN", raising=False)
+    assert client.post("/api/blogger-suggestions/next").status_code == 503
+    conn.close()
