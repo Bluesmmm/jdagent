@@ -76,7 +76,9 @@ def names(conn: sqlite3.Connection, user_id: int) -> list[str]:
 # ---------- the first account's Feishu list ----------
 def on_the_list(conn: sqlite3.Connection, settings, user_id: int) -> list[str] | None:
     """The companies on the account's Feishu list; None when its companies are kept here instead."""
-    if user_id != OWNER_ID or not (settings.feishu_token and settings.feishu_app and settings.feishu_table):
+    from .source_config import effective_feishu
+
+    if user_id != OWNER_ID or not effective_feishu(conn, settings):
         return None
     return [r["name"] for r in conn.execute("SELECT name FROM companies WHERE origin = 'list' AND active = 1 ORDER BY id")]
 
@@ -112,7 +114,7 @@ def added(conn: sqlite3.Connection, settings, user_id: int) -> None:
     here for the next round), and their careers sites are looked for in the background."""
     if user_id == OWNER_ID:
         with httpx.Client() as http:
-            target = feishu_from_settings(settings, http)
+            target = feishu_from_settings(settings, http, conn)
             if target:
                 try:
                     move_to_feishu(conn, *target)

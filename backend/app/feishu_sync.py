@@ -148,8 +148,12 @@ def push_jobs(conn: sqlite3.Connection, base: FeishuBase, table_id: str, job_ids
     return {"created": len(fresh), "skipped": len(rows) - len(fresh)}
 
 
-def feishu_from_settings(settings, http) -> tuple[FeishuBase, str] | None:
-    """The configured base and table, or None when Feishu isn't set up."""
-    if not (settings.feishu_token and settings.feishu_app and settings.feishu_table):
+def feishu_from_settings(settings, http, conn: sqlite3.Connection | None = None) -> tuple[FeishuBase, str] | None:
+    """The configured base and table, preferring platform_config overrides when `conn` is given."""
+    from .source_config import effective_feishu
+
+    target = effective_feishu(conn, settings)
+    if not target:
         return None
-    return FeishuBase(http, settings.feishu_app, settings.feishu_token), settings.feishu_table
+    app, token, table = target
+    return FeishuBase(http, app, token), table

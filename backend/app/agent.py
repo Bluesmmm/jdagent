@@ -341,28 +341,55 @@ def linkedin_places(settings: dict, today: date, look: int = 0) -> list[str]:
     return _rotate([label for label in _wanted(settings) if place(label).country != "中国"], today, look, LINKEDIN_PER_LOOK)
 
 
-def searches(site: str, settings: dict, today: date, look: int = 0, keywords=()) -> list[dict]:
+def _override_settings(settings: dict, override: dict | None) -> dict:
+    cities = (override or {}).get("cities")
+    if not cities:
+        return settings
+    valid = {c: True for c in cities if place(c)}
+    return {**settings, "cities": valid} if valid else settings
+
+
+def _override_words(override: dict | None, *, ascii_only: bool) -> list[str]:
+    kws = (override or {}).get("keywords") or []
+    if not kws:
+        return []
+    if ascii_only:
+        return [f'"{k}"' if " " in k and not k.startswith('"') else k for k in kws[:6]]
+    return [str(k) for k in kws[:6]]
+
+
+def searches(site: str, settings: dict, today: date, look: int = 0, keywords=(), override: dict | None = None) -> list[dict]:
     """The search pages the helper opens for a site in one look, from the account's own directions, keywords and
-    regions."""
+    regions (with optional per-source overrides)."""
+    ov = override or {}
+    eff = _override_settings(settings, ov)
     if site == "boss":
-        cities = _rotate(china_places(settings), today, look, 1)  # one city a look; every city in turn
+        cities = _rotate(china_places(eff), today, look, 1)  # one city a look; every city in turn
+        words = _override_words(ov, ascii_only=False) or words_cn(eff, keywords)
         return [{"label": w, "url": f"https://www.zhipin.com/web/geek/job?query={quote(w)}&city={cities[0].boss}"}
-                for w in words_cn(settings, keywords)] if cities else []
+                for w in words] if cities else []
     if site == "maimai":
-        cities = [p.label for p in china_places(settings)]
+        cities = [p.label for p in china_places(eff)]
         if not cities:
             return []
         cities = cities if all(c in MAIMAI_CITIES for c in cities) else [""]  # a city its list doesn't offer: all of them
-        lists = [(kind, name, city) for kind, name in maimai_kinds(settings, keywords) for city in cities][:MAIMAI_PAGES // 2]
-        return [{"label": " · ".join(filter(None, (name, city))), "pages": MAIMAI_PAGES // len(lists),
+        mm_pages = max(1, min(20, int(ov["maimaiPages"]))) if ov.get("maimaiPages") else MAIMAI_PAGES
+        if ov.get("keywords"):
+            kinds = maimai_kinds({**eff, "directions": {}}, ov["keywords"])
+        else:
+            kinds = maimai_kinds(eff, keywords)
+        lists = [(kind, name, city) for kind, name in kinds for city in cities][:max(1, mm_pages // 2)]
+        return [{"label": " · ".join(filter(None, (name, city))), "pages": max(1, mm_pages // len(lists)),
                  "url": f"https://maimai.cn/n/platform/job-list?direction={kind}&city={quote(city)}"} for kind, name, city in lists]
     if site == "linkedin":
-        words = " OR ".join(words_en(settings, keywords))
+        words = " OR ".join(_override_words(ov, ascii_only=True) or words_en(eff, keywords))
         if not words:
             return []
+        per_look = max(1, min(10, int(ov["linkedinPerLook"]))) if ov.get("linkedinPerLook") else LINKEDIN_PER_LOOK
+        places = _rotate([label for label in _wanted(eff) if place(label).country != "中国"], today, look, per_look)
         return [{"label": c, "url": f"https://www.linkedin.com/jobs/search/?keywords={quote(words)}"
                                     f"&location={quote(place(c).linkedin)}&f_TPR=r1814400"}
-                for c in linkedin_places(settings, today, look)]
+                for c in places]
     return []
 
 
@@ -382,18 +409,26 @@ def look_start(now: datetime | None = None) -> tuple[datetime, int]:
     return (local - timedelta(days=1)).replace(hour=h, minute=m, second=0, microsecond=0), len(LOOKS) - 1
 
 
-def plan(settings: dict, today: date | None = None, look: int | None = None, keywords=()) -> dict:
+def plan(settings: dict, today: date | None = None, look: int | None = None, keywords=(),
+         overrides: dict | None = None, default_max_open: int | None = None) -> dict:
     """What the helper should do: which sites are on, their searches, how many results to open, how long to pause."""
     if today is None:
         start, current = look_start()
         today = start.date()
         look = current if look is None else look
     look = look or 0
-    return {"sites": {
-        key: {"name": s["name"], "enabled": settings["sources"].get(s["name"]) is True,
-              "searches": searches(key, settings, today, look, keywords), "maxOpen": s["max_open"], "pauseSeconds": s["pause"]}
-        for key, s in SITES.items()
-    }}
+    out = {}
+    for key, s in SITES.items():
+        ov = (overrides or {}).get(key) or {}
+        base_open = int(default_max_open) if default_max_open else s["max_open"]
+        max_open = max(1, min(30, int(ov["maxOpen"]))) if ov.get("maxOpen") else max(1, min(30, base_open))
+        pause = max(10, min(180, int(ov["pauseSeconds"]))) if ov.get("pauseSeconds") else s["pause"]
+        out[key] = {
+            "name": s["name"], "enabled": settings["sources"].get(s["name"]) is True,
+            "searches": searches(key, settings, today, look, keywords, override=ov),
+            "maxOpen": max_open, "pauseSeconds": pause,
+        }
+    return {"sites": out}
 
 
 # ---------- picking which results to open ----------
@@ -502,8 +537,8 @@ def record_run(conn: sqlite3.Connection, source: str, report: dict, user_id: int
 
 # ---------- the 数据源 page ----------
 def family(source: str) -> str | None:
-    """Which row of the 数据源 page a job's source belongs to. Jobs you added yourself belong to none."""
-    if source == "manual":
+    """Which row of the 数据源 page a job's source belongs to. Jobs you added yourself or from custom sources belong to none."""
+    if source == "manual" or source.startswith("custom:"):
         return None
     return source if source in SITES or source == "x" else "web"
 
@@ -521,6 +556,7 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
     """The sources for the 数据源 page, as one account sees them: the login sites with its own login, and for an admin
     also the board's own (官网, X 直招). `x_ready` says whether the X key is set up."""
     from .collectors import _MODULES
+    from .source_config import agent_default_max_open, agent_times_label, effective_web_config, effective_x_config, login_override
 
     now = now or datetime.now(timezone.utc)
     today = sgt_today(now)
@@ -546,6 +582,10 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
     last = _last_runs(conn)
     companies = conn.execute("SELECT ats FROM companies WHERE active = 1 AND ats != 'manual'").fetchall()
     day_labels = [f"{d.month}/{d.day}" for d in days]
+    web_cfg = effective_web_config(conn)
+    x_cfg = effective_x_config(conn)
+    times_label = agent_times_label(conn)
+    default_open = agent_default_max_open(conn)
 
     collect = last.get("collect")
     web_last = None
@@ -555,7 +595,8 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
                     "failed": sum(1 for v in summary.values() if isinstance(v, dict) and "error" in v)}
     rows = [{
         "key": "web", "name": "公司官网", "kind": "auto", "enabled": settings["sources"].get("官网") is not False,
-        "companies": len(companies), "auto": sum(1 for c in companies if c["ats"] in _MODULES), "schedule": SCHEDULE["web"],
+        "companies": len(companies), "auto": sum(1 for c in companies if c["ats"] in _MODULES),
+        "schedule": f"每 {web_cfg['intervalHours']} 小时",
         "onBoard": on_board["web"], "week": week["web"], "days": day_labels, "lastRun": web_last,
     }] if admin else []
     for key, site in SITES.items():
@@ -565,14 +606,18 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
             summary = json.loads(run["summary"] or "{}")
             run_info = {"ago": ago(run["finished_at"], now)[0], **{k: v for k, v in summary.items() if k != "debug"}}
         state = get_state(conn, key, user_id)
+        ov = login_override(conn, user_id, key)
+        eff = _override_settings(settings, ov)
+        max_open = max(1, min(30, int(ov["maxOpen"]))) if ov.get("maxOpen") else default_open
+        pause = max(10, min(180, int(ov["pauseSeconds"]))) if ov.get("pauseSeconds") else site["pause"]
         rows.append({
             "key": key, "name": site["name"], "kind": "login", "enabled": settings["sources"].get(site["name"]) is True,
             "state": {"loggedIn": logged_in(key, logins.cookies(conn, user_id, key), state), "risk": state["risk"],
                       "running": bool(state["running"]), "phase": state["phase"], "done": state["done"], "total": state["total"]},
-            "searches": searches(key, settings, look_day.date(), look, keywords), "maxOpen": site["max_open"],
-            "pauseSeconds": site["pause"], "schedule": SCHEDULE["login"],
-            "places": [c for c in _wanted(settings) if place(c).country != "中国"] if key == "linkedin" else [],
-            "where": "、".join(p.label for p in china_places(settings)) if key == "boss" else "",
+            "searches": searches(key, settings, look_day.date(), look, keywords, override=ov), "maxOpen": max_open,
+            "pauseSeconds": pause, "schedule": f"每日 {times_label}", "configured": bool(ov),
+            "places": [c for c in _wanted(eff) if place(c).country != "中国"] if key == "linkedin" else [],
+            "where": "、".join(p.label for p in china_places(eff)) if key == "boss" else "",
             "login": site["login"], "home": site["home"], "loginByCookie": site["cookies_certain"],
             "onBoard": on_board[key], "week": week[key], "days": day_labels, "lastRun": run_info,
         })
@@ -588,6 +633,7 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
     x_state = get_state(conn, "x")
     rows.append({"key": "x", "name": "X 直招", "kind": "auto" if x_ready else "soon",
                  "enabled": bool(x_ready) and settings["sources"].get("X 直招") is True,
-                 "onBoard": on_board["x"], "week": week["x"], "days": day_labels, "lastRun": x_last, "schedule": SCHEDULE["x"],
+                 "onBoard": on_board["x"], "week": week["x"], "days": day_labels, "lastRun": x_last,
+                 "schedule": f"每日 {times_label}", "intervalHours": x_cfg["intervalHours"],
                  "state": {"running": bool(x_state["running"]), "phase": x_state["phase"]}})
     return rows

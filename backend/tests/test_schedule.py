@@ -78,9 +78,9 @@ def test_each_job_of_the_schedule_does_its_own_part(tmp_path, monkeypatch):
     save_resume(conn, 1, "后训练")  # the first account: its suggestions are looked for every day
     conn.close()
     called = []
-    monkeypatch.setattr(daily, "feishu_from_settings", lambda settings, http: called.append("feishu") and None)
+    monkeypatch.setattr(daily, "feishu_from_settings", lambda settings, http, conn=None: called.append("feishu") and None)
     monkeypatch.setattr(daily, "collect", lambda conn, http: called.append("collect") or {})
-    monkeypatch.setattr(daily, "prune_old_jobs", lambda conn: called.append("prune") or {})
+    monkeypatch.setattr(daily, "prune_old_jobs", lambda conn, **kw: called.append("prune") or {})
     monkeypatch.setattr(daily, "score_everyone", lambda conn, settings, llm: called.append("score") or {})
     monkeypatch.setattr(daily, "run_x", lambda conn, settings, prefs, http, llm: called.append("x") or {"new": 1})
     monkeypatch.setattr(daily, "Discovery", lambda *a, **k: type("D", (), {"run": lambda self, p, **k: called.append("discover") or {}})())

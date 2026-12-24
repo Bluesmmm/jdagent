@@ -44,8 +44,11 @@ def logo_for(name: str) -> str:
 _settings = user_settings  # older name, still used around the code
 
 
-def _job(row: sqlite3.Row, scores: dict, curated: set[int], facts: dict) -> dict:
-    source_type, source_detail = SOURCE_LABELS.get(row["source"], ("官网直采", row["source"].title()))
+def _job(row: sqlite3.Row, scores: dict, curated: set[int], facts: dict, custom_names: dict[str, str] | None = None) -> dict:
+    if row["source"].startswith("custom:"):
+        source_type, source_detail = "自定义数据源", (custom_names or {}).get(row["source"]) or "自定义数据源"
+    else:
+        source_type, source_detail = SOURCE_LABELS.get(row["source"], ("官网直采", row["source"].title()))
     posted_label, posted_hours = ago(row["posted_at"] or row["first_seen_at"])
     reasons = json.loads(row["reasons"] or "[]")
     nowhere = not row["city"] and not says_where(row["location_raw"])  # a post on X may not say where the job is
@@ -99,6 +102,9 @@ def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: li
                daily_count: int | None = None, folded: bool = False) -> list[dict]:
     """One account's board: scored open jobs their preferences keep, plus jobs they hid (for the 已隐藏 tab) and
     jobs they added. `folded`: also those folded away for their 自由度 alone, which the page folds itself and counts."""
+    memory.expire_hidden_jobs(conn)
+    custom_names = {f"custom:{r['id']}": r["name"]
+                    for r in conn.execute("SELECT id, name FROM custom_sources WHERE user_id = ?", (user_id,))}
     where = """j.status = 'open'
                AND (u.filter_reason IS NULL OR u.filter_reason = :low OR (j.source = 'manual' AND COALESCE(j.owner_id, 1) = :uid)
                     OR EXISTS (SELECT 1 FROM user_actions a WHERE a.user_id = :uid AND a.job_id = j.id AND a.kind = 'hide'))"""
@@ -134,7 +140,7 @@ def board_jobs(conn: sqlite3.Connection, user_id: int = db.OWNER_ID, job_ids: li
         scores = {s["resume_id"]: {"total": s["total"], "dims": dims_of(json.loads(s["dims"]), found.get(cid))}
                   for s in conn.execute("""SELECT s.resume_id, s.total, s.dims FROM scores s JOIN resumes r ON r.id = s.resume_id
                                            WHERE s.job_id = ? AND r.user_id = ?""", (r["id"], user_id))}
-        jobs.append(_job(r, scores, curated, research.on_page(conn, r, companies[cid])))
+        jobs.append(_job(r, scores, curated, research.on_page(conn, r, companies[cid]), custom_names))
     return jobs
 
 
@@ -169,6 +175,7 @@ def site_wishes(conn: sqlite3.Connection) -> list[dict]:
 def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool = False) -> dict:
     user = user or {"id": db.OWNER_ID, "role": "admin"}
     uid = user["id"]
+    memory.expire_hidden_jobs(conn)
     settings = _settings(conn, uid)
     resumes = [
         {"id": r["id"], "name": r["name"], "lang": r["lang"], "focus": "临时简历" if r["placeholder"] else "",

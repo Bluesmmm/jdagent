@@ -482,6 +482,35 @@ CREATE TABLE IF NOT EXISTS job_translations (
   model          TEXT,
   translated_at  TEXT NOT NULL
 );
+
+-- Per-source configuration: user_id = 0 for shared sources (web / x), user_id = account id for login sites.
+CREATE TABLE IF NOT EXISTS source_configs (
+  user_id        INTEGER NOT NULL,
+  source_key     TEXT NOT NULL,
+  config_json    TEXT NOT NULL,
+  updated_at     TEXT NOT NULL,
+  PRIMARY KEY (user_id, source_key)
+);
+
+-- User-defined custom job sources (careers page URL, RSS/Atom feed, or JSON API), isolated per account.
+CREATE TABLE IF NOT EXISTS custom_sources (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id        INTEGER NOT NULL,
+  name           TEXT NOT NULL,
+  kind           TEXT NOT NULL,                -- url / rss / api
+  url            TEXT NOT NULL,
+  company_name   TEXT NOT NULL DEFAULT '',
+  city           TEXT NOT NULL DEFAULT '',
+  config_json    TEXT NOT NULL DEFAULT '{}',
+  interval_hours INTEGER NOT NULL DEFAULT 6,
+  enabled        INTEGER NOT NULL DEFAULT 1,
+  last_run_at    TEXT,
+  last_status    TEXT,
+  last_error     TEXT,
+  last_count     INTEGER NOT NULL DEFAULT 0,
+  created_at     TEXT NOT NULL,
+  updated_at     TEXT NOT NULL
+);
 """
 
 
@@ -504,6 +533,7 @@ def connect(path: Path) -> sqlite3.Connection:
     _move_personal_data(conn)
     _move_site_switches(conn)
     _drop_unscored_insights(conn)
+    _recompute_verdicts_v2(conn)
     _place_jobs(conn)
     _suggestions_per_account(conn)
     return conn
@@ -546,6 +576,8 @@ _LATER_COLUMNS = [
     ("company_suggestions", "logo_at", "TEXT"),
     ("hide_lessons", "version", "INTEGER NOT NULL DEFAULT 1"),
     ("users", "tour_seen", "INTEGER NOT NULL DEFAULT 0"),
+    ("blogger_suggestions", "kind", "TEXT NOT NULL DEFAULT 'curator'"),
+    ("user_bloggers", "kind", "TEXT NOT NULL DEFAULT 'curator'"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.
@@ -622,6 +654,24 @@ def _drop_unscored_insights(conn: sqlite3.Connection) -> None:
                         SELECT 1 FROM scores s JOIN resumes r ON r.id = s.resume_id
                         WHERE s.job_id = insights.job_id AND r.user_id = insights.user_id)""")
     conn.execute("INSERT INTO meta (key, value) VALUES ('insights_scored_v1', ?)", (now_iso(),))
+    conn.commit()
+
+
+def _recompute_verdicts_v2(conn: sqlite3.Connection) -> None:
+    """Once: recompute stored insights.verdict for the >= 85 主投 threshold."""
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'verdict_ge85_v1'").fetchone():
+        return
+    from .prefs import verdict_for
+
+    for row in conn.execute("""SELECT i.job_id, i.user_id, MAX(s.total) AS best
+                               FROM insights i
+                               JOIN scores s ON s.job_id = i.job_id
+                               JOIN resumes r ON r.id = s.resume_id AND r.user_id = i.user_id
+                               GROUP BY i.job_id, i.user_id""").fetchall():
+        if row["best"] is not None:
+            conn.execute("UPDATE insights SET verdict = ? WHERE job_id = ? AND user_id = ?",
+                         (verdict_for(row["best"]), row["job_id"], row["user_id"]))
+    conn.execute("INSERT INTO meta (key, value) VALUES ('verdict_ge85_v1', ?)", (now_iso(),))
     conn.commit()
 
 

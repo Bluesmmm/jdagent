@@ -19,11 +19,14 @@ import re
 import sqlite3
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 
 from .db import now_iso
 from .llm import GLMClient, LLMError
 from .names import keys_of, nameless
+from .normalize import parse_time
 
+HIDE_JOB_DAYS = 3
 OUT = "已隐藏该公司"  # why a job of such a company is folded away
 REASONS = {
     "job": ["公司信息不明", "公司口碑或稳定性", "工作强度较大", "岗位方向不符", "级别或要求不符", "薪资不符合预期", "工作地点不合适", "已投递或已了解"],
@@ -41,6 +44,46 @@ log = logging.getLogger("uvicorn.error")  # the container's log
 
 
 # ---------- keeping ----------
+def _retention_days(conn: sqlite3.Connection) -> int:
+    row = conn.execute("SELECT value FROM meta WHERE key = 'platform_config'").fetchone()
+    if not row:
+        return HIDE_JOB_DAYS
+    try:
+        val = int((json.loads(row["value"]) or {}).get("hideRetentionDays", HIDE_JOB_DAYS))
+        return max(1, min(90, val))
+    except (TypeError, ValueError):
+        return HIDE_JOB_DAYS
+
+
+def expire_hidden_jobs(conn: sqlite3.Connection, days: int | None = None, now: datetime | None = None) -> int:
+    """Drop single-job hides older than `days` (default: platform_config.hideRetentionDays or 3 days).
+    Whole-company hides (whole = 1 and kind IN ('company', 'name')) stay until restored. Returns deleted hides count."""
+    keep_days = _retention_days(conn) if days is None else max(1, int(days))
+    cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=keep_days)
+    expired_hides = [
+        r["id"] for r in conn.execute("SELECT id, created_at FROM hides WHERE kind = 'job' AND whole = 0").fetchall()
+        if (ts := parse_time(r["created_at"])) is not None and ts < cutoff
+    ]
+    if expired_hides:
+        marks = ",".join("?" * len(expired_hides))
+        conn.execute(f"DELETE FROM hides WHERE id IN ({marks})", expired_hides)
+    whole_jobs = {
+        (r["user_id"], r["ref"])
+        for r in conn.execute("SELECT user_id, ref FROM hides WHERE kind = 'job' AND whole = 1").fetchall()
+    }
+    expired_actions = [
+        (r["user_id"], r["job_id"])
+        for r in conn.execute("SELECT user_id, job_id, created_at FROM user_actions WHERE kind = 'hide'").fetchall()
+        if (r["user_id"], r["job_id"]) not in whole_jobs
+        and (ts := parse_time(r["created_at"])) is not None and ts < cutoff
+    ]
+    for uid, jid in expired_actions:
+        conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = 'hide'", (uid, jid))
+    if expired_hides or expired_actions:
+        conn.commit()
+    return len(expired_hides)
+
+
 def remember(conn: sqlite3.Connection, user_id: int, kind: str, ref: int, at: str | None = None) -> dict | None:
     """Keeps something just hidden. Returns it as the page shows it; None when there is no such job or suggestion."""
     what = (_job if kind == "job" else _suggested)(conn, user_id, ref)
@@ -208,6 +251,8 @@ def lessons(conn: sqlite3.Connection, user_id: int) -> dict:
 
 def overview(conn: sqlite3.Connection, user_id: int) -> dict:
     """设置 → 隐藏记录: a line per company, the latest first, and what they have in common."""
+    days = _retention_days(conn)
+    expire_hidden_jobs(conn, days=days)
     items = []
     icons = {r["company_id"]: re.sub(r"\D", "", r["logo_at"]) for r in conn.execute("SELECT company_id, logo_at FROM company_facts WHERE logo IS NOT NULL")}
     drawn = {r["id"]: re.sub(r"\D", "", r["logo_at"]) for r in conn.execute(
@@ -224,7 +269,8 @@ def overview(conn: sqlite3.Connection, user_id: int) -> dict:
         items.append({**first, "reasons": reasons, "words": words, "why": why, "guessed": guessed, "whole": any(r["whole"] for r in group),
                       "title": jobs[0]["title"] if jobs else "", "jobs": len(jobs), "suggested": any(r["kind"] == "company" for r in group), "logo": logo,
                       "at": group[0]["created_at"]})
-    return {"items": items, "avoid": lessons(conn, user_id)["avoid"], "reasons": REASONS, "thinking": user_id in _due}
+    return {"items": items, "avoid": lessons(conn, user_id)["avoid"], "reasons": REASONS, "thinking": user_id in _due,
+            "retentionDays": days}
 
 
 # ---------- what goes by it ----------
@@ -418,6 +464,7 @@ def start(settings, user_id: int, wait: float = WAIT) -> None:
 
 def gather(conn: sqlite3.Connection) -> list[int]:
     """Takes in what was hidden before there was a memory, oldest first. Returns the accounts with something to work out."""
+    expire_hidden_jobs(conn)
     for r in conn.execute("""SELECT a.user_id, a.job_id, a.created_at FROM user_actions a WHERE a.kind = 'hide' AND NOT EXISTS (
                                  SELECT 1 FROM hides h WHERE h.user_id = a.user_id AND h.kind = 'job' AND h.ref = a.job_id) ORDER BY a.created_at""").fetchall():
         remember(conn, r["user_id"], "job", r["job_id"], r["created_at"])

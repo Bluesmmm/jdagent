@@ -121,8 +121,8 @@ def test_total_score_weights_and_preference_nudges():
 
 
 def test_verdict_thresholds():
-    assert verdict_for(88) == "主投"
-    assert verdict_for(87) == "可试"
+    assert verdict_for(85) == "主投"
+    assert verdict_for(84) == "可试"
     assert verdict_for(78) == "可试"
     assert verdict_for(77) == "观望"
 

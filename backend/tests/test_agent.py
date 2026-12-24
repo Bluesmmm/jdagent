@@ -135,7 +135,7 @@ def test_daily_skips_careers_sites_when_switched_off(tmp_path, monkeypatch):
     db.save_preferences(conn, settings_with(**{"官网": False}), "test")
     conn.close()
     called = []
-    monkeypatch.setattr(daily, "feishu_from_settings", lambda settings, http: None)
+    monkeypatch.setattr(daily, "feishu_from_settings", lambda settings, http, conn=None: None)
     monkeypatch.setattr(daily, "collect", lambda conn, http: called.append("collect") or {})
     monkeypatch.setattr(daily, "score_pending", lambda *a, **k: {"scored": 0})
     monkeypatch.setattr(daily, "Discovery", lambda *a, **k: called.append("discover"))

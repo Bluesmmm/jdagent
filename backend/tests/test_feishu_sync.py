@@ -127,7 +127,7 @@ def people(tmp_path, monkeypatch):
     base = FakeBase([{"公司名称": "OpenAI"}])
     sync_companies(conn, base, "tbl", MAPPINGS)
     for module in (api, following):
-        monkeypatch.setattr(module, "feishu_from_settings", lambda settings, http: (base, "tbl"))
+        monkeypatch.setattr(module, "feishu_from_settings", lambda settings, http, conn=None: (base, "tbl"))
     monkeypatch.setattr(following, "start_in_background", lambda settings, uid: True)
 
     def as_(name):

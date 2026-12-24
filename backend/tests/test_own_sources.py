@@ -177,7 +177,7 @@ def test_followed_bloggers_are_read_and_their_picks_reach_only_their_followers(b
 def test_bloggers_are_suggested_from_the_accounts_own_field(board):
     conn, owner, chef = board
     db.save_preferences(conn, {**default_settings(), "directions": {"中餐主厨": 3}, "cities": {"新加坡": True}}, "厨师", chef)
-    llm = FakeLLM({"pick": [{"username": "@SGChefJobs", "why": "天天发新加坡餐饮岗位"}, {"username": "made_up", "why": "?"}]})
+    llm = FakeLLM({"pick": [{"username": "@SGChefJobs", "why": "天天发新加坡餐饮岗位"}, {"username": "made_up", "why": "?"}]}, {"pick": []})
     seen = []
     out = bloggers.suggest(conn, load_settings(), x_api(seen), llm, chef)
     assert out["suggested"] == ["sgchefjobs"]
@@ -189,7 +189,7 @@ def test_bloggers_are_suggested_from_the_accounts_own_field(board):
     assert [(s["username"], s["why"]) for s in sug] == [("sgchefjobs", "天天发新加坡餐饮岗位")]
     assert sug[0]["sampleUrl"] == "https://x.com/SGChefJobs/status/601"
     # Suggested once: not again, and 关注 makes it followed.
-    assert bloggers.suggest(conn, load_settings(), x_api([]), FakeLLM({"pick": []}), chef)["suggested"] == []
+    assert bloggers.suggest(conn, load_settings(), x_api([]), FakeLLM({"pick": []}, {"pick": []}), chef)["suggested"] == []
     assert bloggers.decide(conn, chef, sug[0]["id"], True) == {"status": "followed"}
     assert [b["username"] for b in bloggers.followed(conn, chef)] == ["sgchefjobs"] and bloggers.suggestions(conn, chef) == []
     assert bloggers.decide(conn, owner, sug[0]["id"], True) is None  # someone else's suggestion

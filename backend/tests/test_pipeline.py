@@ -164,9 +164,9 @@ def test_preference_weights_rerank_without_rescoring(setup):
     settings["directions"]["强化学习"] = 1
     settings["companyTypes"]["模型公司"] = 2
     refresh_filters(conn, settings)
-    # 90.75 base, -6 because every direction is now 次要, no company-type bonus → 85
+    # 90.75 base, -6 because every direction is now 次要, no company-type bonus → 85 (still 主投 under >= 85)
     assert conn.execute("SELECT total FROM scores WHERE job_id=? AND resume_id='cn'", (job_id,)).fetchone()["total"] == 85
-    assert conn.execute("SELECT verdict FROM insights WHERE job_id=? AND user_id = 1", (job_id,)).fetchone()["verdict"] == "可试"
+    assert conn.execute("SELECT verdict FROM insights WHERE job_id=? AND user_id = 1", (job_id,)).fetchone()["verdict"] == "主投"
 
 
 def test_manual_jobs_are_kept_whatever_the_preferences(setup):
