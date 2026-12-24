@@ -121,6 +121,7 @@
     detailTab: "overview", // overview | resume
     openFacts: new Set(),
     looking: null, // the job whose company and pay the server is looking into (loadFacts)
+    jdByJob: {}, // {lang, langLabel, needsTranslation, original, translated, looking, error, loading, showOriginal}
     resumeByJob: {},
     feishuIds: null,
     addOpen: false,
@@ -809,9 +810,93 @@
     const none = state.looking === job.id ? "正在查阅" : "";
     if (key === "moves") return !a.moves ? none : a.moves[0] ? a.moves[0].text : "近期暂无动态";
     if (key === "jd") return a.jd && a.jd[0] ? a.jd[0] : "";
+    if (key === "jdText") {
+      if (!API) return job.description ? "查看全文" : "暂无全文";
+      const jd = state.jdByJob[job.id];
+      if (!jd || jd.loading) return "正在加载";
+      if (jd.looking) return "正在翻译为中文";
+      if (jd.error && !jd.translated) return "翻译失败";
+      if (!jd.original) return "暂无全文";
+      if (jd.needsTranslation && jd.translated) return jd.showOriginal ? "当前显示原文" : "已译为中文";
+      return "中文原文";
+    }
     if (key === "reputation" || key === "freedom") return !a[key] ? none : a[key].summary || (a[key].points && a[key].points[0] ? a[key].points[0].text : "公开评价较少");
     const refs = a.pay && a.pay.refs && a.pay.refs.length;
     return statesPay(job) ? shortSalary(job) : refs && a.pay.year ? `薪资未公开，同类岗位${yearText(a.pay.year)}` : "薪资未公开";
+  }
+
+  // Original JD and on-demand Chinese translation for non-Chinese postings.
+  function formatJdText(text) {
+    const blocks = String(text || "").replace(/\r\n?/g, "\n").trim().split(/\n{2,}/);
+    return blocks.map(raw => {
+      const lines = raw.split("\n").map(l => l.trim()).filter(Boolean);
+      if (!lines.length) return "";
+      if (lines.every(l => /^(?:[-*•]|\d+[.)、])\s+/.test(l))) {
+        return `<ul class="jd-list">${lines.map(l => `<li>${esc(l.replace(/^(?:[-*•]|\d+[.)、])\s+/, ""))}</li>`).join("")}</ul>`;
+      }
+      if (lines.length === 1 && /^#{1,4}\s+/.test(lines[0])) {
+        return `<h4>${esc(lines[0].replace(/^#{1,4}\s+/, ""))}</h4>`;
+      }
+      if (lines.length === 1 && lines[0].length <= 42 && /[:：]$/.test(lines[0])) {
+        return `<h4>${esc(lines[0].replace(/[:：]$/, ""))}</h4>`;
+      }
+      return `<p>${lines.map(l => esc(l)).join("<br>")}</p>`;
+    }).join("");
+  }
+  function jdBody(job) {
+    if (!API) return job.description ? `<div class="jd-text">${formatJdText(job.description)}</div>` : `<p class="fact-none">暂无原始职位描述。</p>`;
+    const jd = state.jdByJob[job.id];
+    if (!jd || jd.loading) return `<p class="fact-wait"><i class="live-dot"></i>正在读取职位描述</p>`;
+    if (!jd.original && !jd.error) return `<p class="fact-none">暂无原始职位描述。</p>`;
+    if (jd.needsTranslation && jd.looking) {
+      return `<p class="fact-wait"><i class="live-dot"></i>检测到${esc(jd.langLabel || "外文")}职位描述，正在使用平台模型翻译为中文</p><div class="jd-text is-muted">${formatJdText(jd.original)}</div>`;
+    }
+    if (jd.error && !jd.translated) {
+      return `<div class="jd-bar"><span class="jd-err">${esc(jd.error)}</span><button class="pill pill-light pill-sm" data-action="retry-jd" data-id="${job.id}">重试</button></div>${jd.original ? `<div class="jd-text">${formatJdText(jd.original)}</div>` : ""}`;
+    }
+    if (jd.needsTranslation && jd.translated) {
+      return `
+        <div class="jd-bar">
+          <span class="jd-meta">已由${esc(jd.langLabel || "外文")}译为中文</span>
+          <div class="jd-seg" role="group" aria-label="语言切换">
+            <button class="jd-tab ${!jd.showOriginal ? "is-on" : ""}" data-action="set-jd-lang" data-id="${job.id}" data-val="zh" aria-pressed="${!jd.showOriginal}">中文译文</button>
+            <button class="jd-tab ${jd.showOriginal ? "is-on" : ""}" data-action="set-jd-lang" data-id="${job.id}" data-val="orig" aria-pressed="${!!jd.showOriginal}">原文</button>
+          </div>
+        </div>
+        <div class="jd-text">${formatJdText(jd.showOriginal ? jd.original : jd.translated)}</div>`;
+    }
+    return `<div class="jd-text">${formatJdText(jd.original)}</div>`;
+  }
+  let jdTimer = null;
+  function loadJd(id, opts = {}) {
+    const { retry = false, times = 0 } = opts;
+    clearTimeout(jdTimer);
+    if (!API) return;
+    const prev = state.jdByJob[id] || {};
+    if (retry || !prev.original && !prev.error) {
+      state.jdByJob[id] = { ...prev, loading: !prev.original || retry, error: retry ? "" : prev.error || "", looking: retry ? true : prev.looking };
+    }
+    api("GET", `/api/jobs/${id}/jd${retry ? "?retry=1" : ""}`).then(out => {
+      if (state.drawerJobId !== id) return;
+      const cur = state.jdByJob[id] || {};
+      const next = { ...out, loading: false, showOriginal: !!cur.showOriginal };
+      const changed = JSON.stringify({ ...cur, showOriginal: undefined }) !== JSON.stringify({ ...next, showOriginal: undefined });
+      state.jdByJob[id] = next;
+      if (changed) renderWhenIdle();
+      if (out.looking) {
+        if (times >= 120) {
+          state.jdByJob[id] = { ...next, looking: false, error: "翻译超时，请点击重试" };
+          renderWhenIdle();
+          return;
+        }
+        jdTimer = setTimeout(() => loadJd(id, { times: times + 1 }), 2500);
+      }
+    }).catch(err => {
+      if (state.drawerJobId !== id) return;
+      const cur = state.jdByJob[id] || {};
+      state.jdByJob[id] = { ...cur, loading: false, looking: false, error: err.message || "加载职位描述失败，请重试" };
+      renderWhenIdle();
+    });
   }
 
   // The server looks into a job's company and pay when nobody has yet: asked when the job is opened, and again until
@@ -842,6 +927,7 @@
     const deep = [
       ["moves", "公司动态", () => movesBody(job)],
       ["jd", "职位解读", () => (job.analysis.jd || []).length ? factPoints(job.analysis.jd.map(text => ({ text }))) : `<p class="fact-none">暂无职位解读。</p>`],
+      ["jdText", "职位描述", () => jdBody(job)],
       ["reputation", "公司风评", () => reviewBody(job, "reputation")],
       ["freedom", "自由度", () => reviewBody(job, "freedom")],
       ["interview", "薪资与面试", () => payBody(job)]
@@ -3881,6 +3967,8 @@
 
   // Closing the 设置 sheet drops unsaved edits; say so instead of losing them silently.
   function closeDrawer() {
+    clearTimeout(factsTimer);
+    clearTimeout(jdTimer);
     state.drawerJobId = null;
     state.sheet = null;
     render();
@@ -4189,6 +4277,7 @@
       state.enter = "drawer";
       relayout();
       loadFacts(job.id);
+      loadJd(job.id);
       toast(`已加入看板：${job.companyShort || job.company} · ${job.title}`);
     };
     if (API) {
@@ -4332,6 +4421,7 @@
         state.enter = "drawer";
         render();
         loadFacts(id);
+        loadJd(id);
         break;
       case "open-report":
         state.drawerJobId = null;
@@ -4529,8 +4619,24 @@
         state.detailTab = el.dataset.tab;
         render();
         break;
-      case "toggle-fact":
-        toggleSet(state.openFacts, el.dataset.key);
+      case "toggle-fact": {
+        const key = el.dataset.key;
+        toggleSet(state.openFacts, key);
+        if (state.openFacts.has(key) && key.endsWith(":jdText")) {
+          const jid = key.slice(0, -":jdText".length);
+          if (API && !state.jdByJob[jid]) loadJd(jid);
+        }
+        render();
+        break;
+      }
+      case "set-jd-lang":
+        if (state.jdByJob[id]) {
+          state.jdByJob[id] = { ...state.jdByJob[id], showOriginal: el.dataset.val === "orig" };
+          render();
+        }
+        break;
+      case "retry-jd":
+        loadJd(id, { retry: true });
         render();
         break;
       case "select-resume":

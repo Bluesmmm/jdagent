@@ -154,7 +154,7 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-JOB_TABLES = ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs")  # rows that point at a job
+JOB_TABLES = ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs", "job_translations")  # rows that point at a job
 
 
 def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:

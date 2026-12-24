@@ -38,6 +38,7 @@ from . import memory
 from . import research
 from . import signin
 from . import taste
+from . import translate
 from .agent import SITES, get_state, set_state, sources_overview
 from .agent_run import start_in_background, why_not_now
 from .x_source import start_x_in_background
@@ -861,6 +862,23 @@ def job_facts(ref: str, request: Request, conn=Depends(get_conn)) -> dict:
         raise HTTPException(404, "该岗位不存在")
     looking = research.start(conn, load_settings(), job_id)
     return {"looking": looking, **{k: mine[0][k] for k in ("logo", "wlbTag", "wlbLevel", "scoresByResume", "analysis")}}
+
+
+@app.get("/api/jobs/{ref}/jd")
+def job_jd(ref: str, request: Request, retry: bool = False, conn=Depends(get_conn)) -> dict:
+    """The posting's original JD and, for non-Chinese postings, its cached Chinese translation (translated on demand)."""
+    job_id = _job_id(ref)
+    uid = request.state.user["id"]
+    mine = board_jobs(conn, uid, job_ids=[job_id])
+    if not mine:
+        raise HTTPException(404, "该岗位不存在")
+    row = conn.execute("SELECT description FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    text = (row["description"] if row else "") or ""
+    st = translate.status(conn, job_id, text)
+    if st["needsTranslation"] and not st["translated"] and (retry or not st["error"]):
+        translate.start(load_settings(), job_id, text, user_id=uid, retry=retry)
+        st = translate.status(conn, job_id, text)
+    return st
 
 
 @app.get("/api/logos/{company_id}")

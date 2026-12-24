@@ -472,6 +472,16 @@ CREATE TABLE IF NOT EXISTS company_suggestions (
   logo_type      TEXT,                        -- image/png or image/svg+xml
   logo_at        TEXT                         -- when it was looked for
 );
+
+-- Chinese translations of non-Chinese JDs, shared across accounts and invalidated when description changes.
+CREATE TABLE IF NOT EXISTS job_translations (
+  job_id         INTEGER PRIMARY KEY,
+  content_hash   TEXT NOT NULL,
+  src_lang       TEXT NOT NULL,
+  text_zh        TEXT NOT NULL,
+  model          TEXT,
+  translated_at  TEXT NOT NULL
+);
 """
 
 
