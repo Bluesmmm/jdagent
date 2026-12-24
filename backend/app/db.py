@@ -436,6 +436,7 @@ CREATE TABLE IF NOT EXISTS hide_lessons (     -- per account: what the things it
   avoid          TEXT NOT NULL DEFAULT '[]',  -- JSON: a few short phrases
   refused        TEXT NOT NULL DEFAULT '[]',  -- JSON: the ones the person took out
   based_on       TEXT NOT NULL DEFAULT '',    -- the hides they were drawn from
+  version        INTEGER NOT NULL DEFAULT 1,  -- memory.GUESS_VERSION they were drawn by
   created_at     TEXT NOT NULL
 );
 
@@ -525,6 +526,7 @@ _LATER_COLUMNS = [
     ("company_suggestions", "logo", "BLOB"),
     ("company_suggestions", "logo_type", "TEXT"),
     ("company_suggestions", "logo_at", "TEXT"),
+    ("hide_lessons", "version", "INTEGER NOT NULL DEFAULT 1"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.

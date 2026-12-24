@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import sqlite3
 import threading
@@ -32,9 +33,11 @@ REASONS["name"] = REASONS["company"]
 _ABOUT_THE_JOB = {"岗位方向不符", "级别或要求不符", "薪资不符合预期", "工作地点不合适"}
 _NO_DISLIKE = {"已投递或已了解", "已了解，无需推荐"}  # hidden, but nothing against it
 UNKNOWN = "?"
+GUESS_VERSION = 2  # raise when PROMPT changes what a guess says: the guesses are made again once
 MAX_WORDS = 200
 MAX_TOLD = 40  # hidden things the model is told of at once
 WAIT = 20  # seconds after the last one, before the reasons are worked out: people hide several in a row
+log = logging.getLogger("uvicorn.error")  # the container's log
 
 
 # ---------- keeping ----------
@@ -199,8 +202,8 @@ def _by_company(rows: list[sqlite3.Row]) -> list[list[sqlite3.Row]]:
 
 def lessons(conn: sqlite3.Connection, user_id: int) -> dict:
     row = conn.execute("SELECT * FROM hide_lessons WHERE user_id = ?", (user_id,)).fetchone()
-    return {"avoid": json.loads(row["avoid"]), "refused": json.loads(row["refused"]), "based_on": row["based_on"]} if row \
-        else {"avoid": [], "refused": [], "based_on": ""}
+    return {"avoid": json.loads(row["avoid"]), "refused": json.loads(row["refused"]), "based_on": row["based_on"], "version": row["version"]} if row \
+        else {"avoid": [], "refused": [], "based_on": "", "version": GUESS_VERSION}
 
 
 def overview(conn: sqlite3.Connection, user_id: int) -> dict:
@@ -289,7 +292,8 @@ PROMPT = """下面是一位求职者隐藏过、或者看过后表示不感兴�
 只输出 JSON：
 {{"why": {{"编号": "原因"}}, "avoid": ["共同特征"]}}
 要求：
-- why：只写标了【请判断】的那几条，编号照抄。每条 6–20 个字，写最可能的那一个原因。先对比他关注的公司，看隐藏的这家多了什么、少了什么；可以依据您确定知道的公开事实（主营业务、规模、发展阶段、工作强度、是否匿名发布）。看不出原因就写「{unknown}」，不要编造。
+- why：只写标了【请判断】的那几条，编号照抄。每条 6–20 个字，写最可能的那一个原因。先对比他关注的公司，看隐藏的这家多了什么、少了什么；可以依据您确定知道的公开事实（主营业务、规模、发展阶段、工作强度）。只有标明「未注明公司名称」的才是匿名发布，写了公司名的不要说它匿名。看不出原因就写「{unknown}」，不要编造。
+- 原因写成关于公司或岗位的事实，比如「工作强度较高」「公开资料较少」「已在设置中屏蔽」；不写求职者的心理（「担心」「顾虑」），不用「其」「他」指代求职者。
 - avoid：这些被隐藏的公司或岗位的共同特征，0–4 条，最突出的在前，每条 6–18 个字。每条至少要有两家支持，而且不能同样适用于他关注的公司。要具体，能用来判断一家没见过的公司像不像，比如「加班强度较高的国内互联网企业」「不注明公司名称的匿名招聘」「公开资料较少的小型公司」；没有规律就给空列表。{kept}{refused}
 - 用正式的书面语陈述事实，不评价求职者，不贬低公司。"""
 
@@ -310,6 +314,9 @@ def _liked(conn: sqlite3.Connection, user_id: int) -> list[str]:
 def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_model: str, user_id: int, about: str = "") -> bool:
     """Works out why things were hidden where the person didn't say, and what they have in common. True when that changed."""
     rows, known = _rows(conn, user_id), lessons(conn, user_id)
+    if known["version"] < GUESS_VERSION:  # guessed by an older prompt: guessed again
+        conn.execute("UPDATE hides SET guess = '' WHERE user_id = ? AND reasons = '[]' AND words = ''", (user_id,))
+        rows, known = _rows(conn, user_id), {**known, "based_on": ""}
     stamp = _stamp(rows)
     if not rows or stamp == known["based_on"] and not any(not r["guess"] and _why(r)[1] for r in rows[:MAX_TOLD]):
         if known["avoid"] and not rows:
@@ -323,7 +330,7 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
     for n, r in enumerate(told, 1):
         why, guessed = _why(r)
         what = f"岗位「{r['title']}」" if r["title"] else "推荐给他的公司" if r["kind"] == "company" else "他点名不看"
-        lines.append(f"[{n}] {r['company']}，{what}" + (f"：{r['about']}" if r["about"] else "") +
+        lines.append(f"[{n}] {r['company']}{'（未注明公司名称）' if nameless(r['company']) else ''}，{what}" + (f"：{r['about']}" if r["about"] else "") +
                      (f"。他说明的原因：{why}" if why and not guessed else f"。以前的判断：{why}" if why else "" if r["guess"] else "【请判断】"))
     prompt = PROMPT.format(about=f"求职者：{about}\n" if about else "", liked="、".join(_liked(conn, user_id)) or "（还没有）", lines="\n".join(lines), unknown=UNKNOWN,
                            kept=f"以前归纳的是：{'；'.join(known['avoid'])}。仍然成立的保留原文。" if known["avoid"] else "",
@@ -348,10 +355,11 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
 
 
 def _learn(conn: sqlite3.Connection, user_id: int, now: dict) -> None:
-    conn.execute("""INSERT INTO hide_lessons (user_id, avoid, refused, based_on, created_at) VALUES (?, ?, ?, ?, ?)
+    conn.execute("""INSERT INTO hide_lessons (user_id, avoid, refused, based_on, version, created_at) VALUES (?, ?, ?, ?, ?, ?)
                     ON CONFLICT (user_id) DO UPDATE SET avoid = excluded.avoid, refused = excluded.refused, based_on = excluded.based_on,
-                      created_at = excluded.created_at""",
-                 (user_id, json.dumps(now["avoid"], ensure_ascii=False), json.dumps(now["refused"], ensure_ascii=False), now["based_on"], now_iso()))
+                      version = excluded.version, created_at = excluded.created_at""",
+                 (user_id, json.dumps(now["avoid"], ensure_ascii=False), json.dumps(now["refused"], ensure_ascii=False), now["based_on"],
+                  GUESS_VERSION if now["based_on"] else now.get("version", GUESS_VERSION), now_iso()))
     conn.commit()
 
 
@@ -401,7 +409,7 @@ def start(settings, user_id: int, wait: float = WAIT) -> None:
             finally:
                 conn.close()
         except Exception:  # noqa: BLE001 - tried again with the next one hidden, and at the daily run
-            pass
+            log.exception("hide reasons")
         finally:
             _due.pop(user_id, None)
 
@@ -418,24 +426,33 @@ def gather(conn: sqlite3.Connection) -> list[int]:
         remember(conn, r["user_id"], "company", r["id"], r["decided_at"])
     out = []
     for r in conn.execute("SELECT DISTINCT user_id FROM hides").fetchall():
-        rows = _rows(conn, r["user_id"])
-        if _stamp(rows) != lessons(conn, r["user_id"])["based_on"]:
+        known = lessons(conn, r["user_id"])
+        if _stamp(_rows(conn, r["user_id"])) != known["based_on"] or known["version"] < GUESS_VERSION:
             out.append(r["user_id"])
     return out
 
 
-def catch_up(settings) -> None:
-    """As the site starts: what was hidden before there was a memory, and what a restart cut off."""
+def catch_up(settings, wait: bool = False) -> None:
+    """As the site starts, in the background: what was hidden before there was a memory, and what a restart cut off."""
     from . import db
     from .pipeline import refresh_filters
     from .userprefs import user_settings
 
-    conn = db.connect(settings.db_path)
-    try:
-        waiting = gather(conn)
-        for user_id in waiting:  # a company hidden twice is out from now on
-            refresh_filters(conn, user_settings(conn, user_id), user_id)
-    finally:
-        conn.close()
-    for user_id in waiting:
-        start(settings, user_id, wait=1)
+    def work() -> None:
+        conn = db.connect(settings.db_path)
+        try:
+            waiting = gather(conn)
+            for user_id in waiting:  # a company hidden twice is out from now on
+                refresh_filters(conn, user_settings(conn, user_id), user_id)
+        except Exception:  # noqa: BLE001 - the next start, or the daily run, does it
+            log.exception("hides at start")
+            return
+        finally:
+            conn.close()
+        for user_id in waiting:
+            start(settings, user_id, wait=1)
+
+    if wait:
+        work()
+    else:
+        threading.Thread(target=work, name="hides-at-start", daemon=True).start()

@@ -9,6 +9,7 @@ aside, and nothing is recommended twice.
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 import threading
 from collections import Counter
@@ -204,7 +205,7 @@ def draw(settings) -> None:
             with web_client(settings) as http:
                 draw_waiting(conn, http)
         except Exception:  # noqa: BLE001 - they show their first letter instead
-            pass
+            logging.getLogger("uvicorn.error").exception("company icons")
         finally:
             conn.close()
 
