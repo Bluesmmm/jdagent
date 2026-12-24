@@ -93,8 +93,14 @@ def test_jd_endpoint_translates_caches_invalidates_and_retries(tmp_path, monkeyp
     assert zh["lang"] == "zh" and zh["needsTranslation"] is False and zh["translated"] == ""
     assert calls == []
 
-    # Non-Chinese JD starts background translation and caches the result.
-    first = client.get(f"/api/jobs/{en_id}/jd").json()
+    # Non-Chinese JD does NOT auto-translate on plain GET; requires explicit start=1.
+    idle = client.get(f"/api/jobs/{en_id}/jd").json()
+    assert idle["needsTranslation"] is True and idle["lang"] == "en"
+    assert idle["translated"] == "" and idle["looking"] is False and idle["error"] == ""
+    assert calls == []
+
+    # Clicking 翻译 triggers start=1 background translation and caches the result.
+    first = client.get(f"/api/jobs/{en_id}/jd?start=1").json()
     assert first["needsTranslation"] is True and first["lang"] == "en"
     for _ in range(50):
         st = client.get(f"/api/jobs/{en_id}/jd").json()
@@ -108,10 +114,13 @@ def test_jd_endpoint_translates_caches_invalidates_and_retries(tmp_path, monkeyp
     again = client.get(f"/api/jobs/job-{en_id}/jd").json()
     assert again["translated"] == st["translated"] and len(calls) == 1
 
-    # Changing description invalidates cache via content hash.
+    # Changing description invalidates cache via content hash; plain GET stays untranslated until start=1.
     new_desc = en_desc + "\nRequirements: 5+ years experience with Python and distributed systems."
     conn.execute("UPDATE jobs SET description = ? WHERE id = ?", (new_desc, en_id))
     conn.commit()
+    stale = client.get(f"/api/jobs/{en_id}/jd").json()
+    assert stale["translated"] == "" and stale["looking"] is False and len(calls) == 1
+    client.get(f"/api/jobs/{en_id}/jd?start=1")
     for _ in range(50):
         st2 = client.get(f"/api/jobs/{en_id}/jd").json()
         if st2["looking"] is False and len(calls) == 2:
@@ -126,7 +135,7 @@ def test_jd_endpoint_translates_caches_invalidates_and_retries(tmp_path, monkeyp
         raise LLMError("boom")
 
     monkeypatch.setattr(translate, "translate_text", fail_translate)
-    client.get(f"/api/jobs/{ja_id}/jd")
+    client.get(f"/api/jobs/{ja_id}/jd?start=1")
     for _ in range(50):
         st_err = client.get(f"/api/jobs/{ja_id}/jd").json()
         if st_err["error"]:
@@ -144,11 +153,11 @@ def test_jd_endpoint_translates_caches_invalidates_and_retries(tmp_path, monkeyp
         time.sleep(0.05)
     assert st_ok["translated"].startswith("职位简介") and st_ok["lang"] == "ja"
 
-    # Unconfigured platform key returns a clear error instead of hanging.
+    # Unconfigured platform key returns a clear error instead of hanging when start=1.
     ko_id = _seed_job(conn, "ML Engineer", "주요 업무: Python과 PyTorch를 활용한 모델 학습 및 최적화", alice, key="ko-1")
     monkeypatch.delenv("GLM_API_KEY", raising=False)
     monkeypatch.delenv("GLM_API_KEY_FILE", raising=False)
-    st_nokey = client.get(f"/api/jobs/{ko_id}/jd").json()
+    st_nokey = client.get(f"/api/jobs/{ko_id}/jd?start=1").json()
     assert st_nokey["looking"] is False and "未配置" in st_nokey["error"]
 
     # Deleting owning account removes its job_translations rows.

@@ -545,6 +545,7 @@ _LATER_COLUMNS = [
     ("company_suggestions", "logo_type", "TEXT"),
     ("company_suggestions", "logo_at", "TEXT"),
     ("hide_lessons", "version", "INTEGER NOT NULL DEFAULT 1"),
+    ("users", "tour_seen", "INTEGER NOT NULL DEFAULT 0"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.
