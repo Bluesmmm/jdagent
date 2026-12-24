@@ -5,8 +5,11 @@ import re
 from functools import lru_cache
 
 HAN = re.compile(r"[一-鿿]")
-# "某知名上市公司": a posting that won't say whose it is.
-_NAMELESS = re.compile(r"^(?:某|一家|知名|头部|大型)|匿名|保密|未公开|^猎头")
+_CITIES = "北京|上海|深圳|广州|杭州|南京|苏州|成都|武汉|西安|天津|重庆|合肥|厦门|青岛|香港|国内|中国"
+# "某知名上市公司", "北京某中型人工智能公司": a posting that won't say whose it is.
+_NAMELESS = re.compile(rf"^(?:(?:{_CITIES})市?)?(?:某|一家|知名|头部|大型)|匿名|保密|未公开|^猎头")
+# A line of a job site's result card that is such a name, and nothing else: a title is never one.
+ANON_LINE = re.compile(rf"(?:(?:{_CITIES})市?)?某\S{{2,30}}")
 # Recruiters who post for others.
 _AGENCY = re.compile(
     r"猎头|人力资源(?:服务|顾问|咨询|管理|开发|外包|集团|股份|有限)|人才(?:服务|顾问|咨询)|劳务|外企德科|科锐国际|锐仕方达|任仕达|万宝盛华|"
