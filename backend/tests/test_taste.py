@@ -375,3 +375,44 @@ def test_the_next_batch_is_looked_for_once_all_are_decided(board, monkeypatch):
     monkeypatch.setattr(taste, "ADMIN_DAILY_BATCHES", 1)
     taste.keep_some(conn, None, {"id": owner, "role": "admin"})
     assert started == [owner]  # not past the day's limit
+
+
+def test_a_stuck_look_expires_without_clobbering_a_newer_run(board, monkeypatch):
+    from app import llm, net
+    from app.config import load_settings
+
+    conn, owner, _ = board
+    now = [100.0]
+    monkeypatch.setattr(taste.time, "monotonic", lambda: now[0])
+    release = threading.Event()
+    entered = threading.Event()
+    calls = [0]
+
+    def fake_client(settings):
+        calls[0] += 1
+        if calls[0] == 1:
+            entered.set()
+            release.wait(10)
+            raise RuntimeError("late failure")
+        return web({"beta": jobs("Research Scientist")})
+
+    monkeypatch.setattr(net, "web_client", fake_client)
+    monkeypatch.setattr(llm, "for_user", lambda made, uid: Model(["Beta"]))
+
+    assert taste.start(load_settings(), owner)
+    old_worker = next(t for t in threading.enumerate() if t.name == f"companies-{owner}")
+    assert entered.wait(5)
+    now[0] += taste.LOOK_TIMEOUT_SECONDS + 1
+    page = taste.overview(conn, owner)
+    assert page["looking"] == ""
+    assert page["note"] == "获取超时，暂未获取到推荐结果，请稍后重试"
+
+    # A new look starts cleanly while the timed-out worker is still exiting.
+    assert taste.start(load_settings(), owner)
+    new_worker = [t for t in threading.enumerate() if t.name == f"companies-{owner}" and t is not old_worker][0]
+    release.set()
+    old_worker.join(5)
+    new_worker.join(5)
+    page = taste.overview(conn, owner)
+    assert [c["name"] for c in page["items"]] == ["Beta"]
+    assert page["looking"] == "" and page["note"] == ""

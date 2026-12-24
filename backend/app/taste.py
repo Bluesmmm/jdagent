@@ -12,6 +12,7 @@ import json
 import logging
 import sqlite3
 import threading
+import time
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 
@@ -23,6 +24,7 @@ MAX_LISTED = 120  # names sent to the model
 MEMBER_DAILY_BATCHES = 6
 ADMIN_DAILY_BATCHES = 30
 READY_BATCHES = 2  # the daily run keeps this many waiting, so 换一批 shows the next one at once
+LOOK_TIMEOUT_SECONDS = 300  # expire a stuck background look so the page stops showing a skeleton forever
 
 PROMPT = """下面是一位求职者自己挑的公司名单，共 {n} 家。先想清楚这些公司为什么会出现在同一个人的名单上，再总结。
 
@@ -134,10 +136,14 @@ def overview(conn: sqlite3.Connection, user_id: int) -> dict:
     """推荐新公司 on the page: what the list has in common, the batch to look at, and whether another is being found."""
     from .board import company_suggestions
 
+    _expire_stale(user_id)
     count = len(listed(conn, user_id))
     taste = saved(conn, user_id) if count >= MIN_LISTED else None
+    with _lock:
+        looking = _looking.get(user_id, "")
+        note = _notes.get(user_id, "")
     out = {"items": [], "theme": "", "alike": [], "listed": count, "traits": taste["traits"] if taste else [],
-           "looking": _looking.get(user_id, ""), "note": _notes.get(user_id, "")}
+           "looking": looking, "note": note}
     batches = waiting(conn, user_id)
     if batches:
         out["items"] = company_suggestions(conn, user_id, batches[0])
@@ -164,14 +170,35 @@ def keep_some(conn: sqlite3.Connection, settings, user: dict) -> None:
         start(settings, user["id"])
 
 
+_lock = threading.Lock()
 _looking: dict[int, str] = {}  # accounts a batch is being found for, and how far it is (as the page says it)
+_started: dict[int, float] = {}  # monotonic start time for each look started via start()
+_runs: dict[int, object] = {}  # run token per account so a timed-out thread cannot clobber a newer run
+_threads: dict[int, threading.Thread] = {}  # active worker thread per account for step()
+_running = 0  # workers currently holding _two_at_a_time
 _notes: dict[int, str] = {}  # what came of the last look, when it wasn't companies
 _two_at_a_time = threading.BoundedSemaphore(2)
 
 
+def _expire_stale(user_id: int) -> None:
+    """Clear a look that ran past LOOK_TIMEOUT_SECONDS so overview() never spins indefinitely."""
+    with _lock:
+        started = _started.get(user_id)
+        if user_id in _looking and started is not None and time.monotonic() - started >= LOOK_TIMEOUT_SECONDS:
+            _looking.pop(user_id, None)
+            _started.pop(user_id, None)
+            _runs.pop(user_id, None)
+            _threads.pop(user_id, None)
+            _notes[user_id] = "获取超时，暂未获取到推荐结果，请稍后重试"
+
+
 def step(user_id: int, text: str) -> None:
-    if user_id in _looking:
-        _looking[user_id] = text
+    with _lock:
+        if user_id not in _looking:
+            return
+        owner_thread = _threads.get(user_id)
+        if owner_thread is None or owner_thread is threading.current_thread():
+            _looking[user_id] = text
 
 
 def resume(settings) -> list[int]:
@@ -215,12 +242,18 @@ def draw(settings) -> None:
 def start(settings, user_id: int) -> bool:
     """Find this account's next batch in the background; it takes the place of the one on the page once it is there.
     False when that is already going on."""
-    if user_id in _looking:
-        return False
-    _looking[user_id] = "正在分析公司名单"
-    _notes.pop(user_id, None)
+    _expire_stale(user_id)
+    token = object()
+    with _lock:
+        if user_id in _looking:
+            return False
+        _looking[user_id] = "正在分析公司名单" if _running < 2 else "排队等待中"
+        _started[user_id] = time.monotonic()
+        _runs[user_id] = token
+        _notes.pop(user_id, None)
 
     def work() -> None:
+        global _running
         from . import db
         from .discovery import Discovery
         from .llm import for_user
@@ -228,24 +261,49 @@ def start(settings, user_id: int) -> bool:
         from .userprefs import get_profile, user_settings
 
         try:
-            with _two_at_a_time, web_client(settings) as http:
-                conn = db.connect(settings.db_path)
+            with _two_at_a_time:
+                with _lock:
+                    if _runs.get(user_id) is not token:
+                        return
+                    _running += 1
+                    _looking[user_id] = "正在分析公司名单"
                 try:
-                    out = Discovery(conn, http, for_user(GLMClient(settings, conn), user_id), settings.glm_api_key,
-                                    settings.analysis_model, settings.analysis_fallback_model).run(
-                        user_settings(conn, user_id), user_id=user_id, profile=get_profile(conn, user_id))
-                    if out.get("saved"):
-                        put_aside(conn, user_id, out["batch"])
+                    with web_client(settings) as http:
+                        conn = db.connect(settings.db_path)
+                        try:
+                            out = Discovery(conn, http, for_user(GLMClient(settings, conn), user_id), settings.glm_api_key,
+                                            settings.analysis_model, settings.analysis_fallback_model).run(
+                                user_settings(conn, user_id), user_id=user_id, profile=get_profile(conn, user_id))
+                            with _lock:
+                                still_current = _runs.get(user_id) is token
+                            if still_current and out.get("saved"):
+                                put_aside(conn, user_id, out["batch"])
+                        finally:
+                            conn.close()
                 finally:
-                    conn.close()
-            if out.get("skipped"):
-                _notes[user_id] = "请先在设置中选择求职方向与地区"
-            elif not out["saved"]:
-                _notes[user_id] = "暂未找到匹配的公司，请稍后重试"
+                    with _lock:
+                        _running -= 1
+            with _lock:
+                if _runs.get(user_id) is token:
+                    if out.get("skipped"):
+                        _notes[user_id] = "请先在设置中选择求职方向与地区"
+                    elif not out["saved"]:
+                        _notes[user_id] = "暂未找到匹配的公司，请稍后重试"
         except Exception:  # noqa: BLE001 - say so on the page; never take the site down
-            _notes[user_id] = "获取失败，请稍后重试"
+            with _lock:
+                if _runs.get(user_id) is token:
+                    _notes[user_id] = "获取失败，请稍后重试"
         finally:
-            _looking.pop(user_id, None)
+            with _lock:
+                if _runs.get(user_id) is token:
+                    _looking.pop(user_id, None)
+                    _started.pop(user_id, None)
+                    _runs.pop(user_id, None)
+                    _threads.pop(user_id, None)
 
-    threading.Thread(target=work, name=f"companies-{user_id}", daemon=True).start()
+    worker = threading.Thread(target=work, name=f"companies-{user_id}", daemon=True)
+    with _lock:
+        if _runs.get(user_id) is token:
+            _threads[user_id] = worker
+    worker.start()
     return True
