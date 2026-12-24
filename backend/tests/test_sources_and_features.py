@@ -8,7 +8,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from app import agent, bloggers, custom_sources, db, memory, source_config, x_source
+from app import agent, bloggers, board, custom_sources, db, memory, places, source_config, x_source
 from app.auth import create_user
 from app.config import load_settings
 from app.prefs import default_settings
@@ -481,3 +481,35 @@ def test_custom_sources_crud_owner_isolation_and_run(tmp_path, monkeypatch):
     job = conn.execute("SELECT source, owner_id, title FROM jobs WHERE source = ?", (f"custom:{cid}",)).fetchone()
     assert job is not None and job["owner_id"] == admin and job["title"] == "Research Scientist"
     conn.close()
+
+
+# ---------- 5. Places interleaving & DEMO_PLACES payload ----------
+def test_places_all_labels_and_board_demo_places_interleaved(tmp_path):
+    labels = places.all_labels()
+    assert len(labels) == len(places.COUNTRIES) + len(places.CITIES)
+    assert all({"label", "country", "en", "isCountry"} <= set(item) for item in labels)
+
+    # Every country with cities must be followed immediately by its cities (not grouped after all countries).
+    cn_idx = next(i for i, item in enumerate(labels) if item["label"] == "中国")
+    assert labels[cn_idx]["isCountry"] is True
+    assert labels[cn_idx + 1]["isCountry"] is False
+    assert labels[cn_idx + 1]["country"] == "中国"
+
+    # Each city appears right under its own country block.
+    current_country = None
+    seen_countries = set()
+    for item in labels:
+        if item["isCountry"]:
+            assert item["label"] not in seen_countries
+            current_country = item["label"]
+            seen_countries.add(current_country)
+        else:
+            assert item["country"] == current_country
+
+    conn = db.connect(tmp_path / "places.db")
+    try:
+        user = create_user(conn, "u1", "a-long-password", admin=True)
+        payload = board.board_data(conn, user={"id": user, "role": "admin"})
+        assert payload["DEMO_PLACES"] == labels
+    finally:
+        conn.close()

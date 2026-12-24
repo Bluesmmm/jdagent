@@ -320,8 +320,9 @@ def all_labels() -> list[dict]:
     """Every place, countries first and each country's cities after it, for the board's region picker."""
     out = []
     for country in COUNTRIES.values():
-        out.append({"label": country.label, "country": country.label})
-        out += [{"label": c.label, "country": c.country} for c in CITIES.values() if c.country == country.label]
+        out.append({"label": country.label, "country": country.label, "en": country.en, "isCountry": True})
+        out += [{"label": c.label, "country": c.country, "en": c.en, "isCountry": False}
+                for c in CITIES.values() if c.country == country.label]
     return out
 
 

@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from . import bloggers, db, following, memory, research, taste
 from .agent import sources_overview
 from .normalize import ago, parse_time as _parse_time
-from .places import COUNTRIES, PLACES, says_where
+from .places import COUNTRIES, all_labels, says_where
 from .prefs import DEFAULT_SETTINGS, LOW_FREEDOM, dims_of, freedom_level, pay_cny_year, salary_units
 from .userprefs import get_profile, get_sources, onboarded, set_sources, user_settings  # noqa: F401
 
@@ -209,7 +209,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
         "DEMO_BLOGGERS": bloggers.followed(conn, uid),
         "DEMO_BLOGGER_SUGGESTIONS": bloggers.suggestions(conn, uid),
         "DEMO_BLOGGER_PICK": bloggers.overview(conn, uid, x_ready=x_ready),
-        "DEMO_PLACES": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],
+        "DEMO_PLACES": all_labels(),
         "DEMO_COUNTRIES": list(COUNTRIES),
         "DEMO_UNITS": salary_units(),
     }
