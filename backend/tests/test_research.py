@@ -478,6 +478,12 @@ def test_posts_and_addresses_that_only_lead_on_are_no_source(board):
     assert f["freedom"] is None
 
 
+def test_posts_on_maimai_are_read_without_their_posters_names(board):
+    research.heard(board.conn, board.cid, "maimai", said=["发布者:产品经理·10年+.张小明 今年又裁了一轮", "发布者:远山（中国）员工 组内氛围好，不卷",
+                                                          "发布者:山间的小鹿_Ab12 值得加入吗"], url="https://maimai.cn/x")
+    assert research.facts(board.conn, board.cid)["heard"]["maimai"]["said"] == ["（产品经理·10年+）今年又裁了一轮", "（远山（中国）员工）组内氛围好，不卷", "值得加入吗"]
+
+
 def test_an_address_that_leads_nowhere_is_no_site(board):
     """2026-12-23: a guessed address with the company's name in it was taken though no such site exists."""
     look(board, Web(**{"https://www.yuanshan.example": None}), Model()).company(board.cid)
