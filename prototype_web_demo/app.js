@@ -1946,7 +1946,7 @@
               const [word, tone] = RUN_STATUS[r.status] || RUN_STATUS.ok;
               return `
                 <div class="log-row">
-                  <div class="log-main"><b>${esc(r.label)}</b><span>${esc(r.detail)}</span></div>
+                  <div class="log-main"><b title="${esc(r.label)}">${esc(r.label)}</b><span title="${esc(r.detail)}">${esc(r.detail)}</span></div>
                   <div class="log-side"><span class="src-chip ${tone}">${word}</span><em>${esc(r.ago)}${r.minutes ? ` · ${r.minutes} 分钟` : ""}</em></div>
                 </div>`;
             }).join("")}</div>` : `<p class="plat-empty">暂无采集记录</p>`}
@@ -1957,7 +1957,7 @@
               const what = `${e.what}${e.detail ? `：${e.detail}` : ""}`; // the operation, and what it was done to
               return `
               <div class="log-row">
-                <div class="log-main is-event"><b title="${esc(what)}">${esc(e.what)}${e.detail ? `<em>：${esc(e.detail)}</em>` : ""}${e.times ? ` <small>× ${e.times}</small>` : ""}</b><span>${esc(e.who)}</span></div>
+                <div class="log-main is-event"><b title="${esc(what)}">${esc(e.what)}${e.detail ? `<em>：${esc(e.detail)}</em>` : ""}${e.times ? ` <small>× ${e.times}</small>` : ""}</b><span title="${esc(e.who)}">${esc(e.who)}</span></div>
                 <div class="log-side"><em>${esc(e.ago)}</em></div>
               </div>`;
             }).join("")}</div>` : `<p class="plat-empty">暂无记录</p>`}
@@ -1976,7 +1976,7 @@
     return `
       <section class="plat-sec" id="plat-feedback">
         <div class="sec-head"><h3 class="sec-title">意见与建议 · ${list.length}</h3>${newFb ? `<span class="plat-note is-accent">${newFb} 条待处理</span>` : `<span class="plat-note">来自设置页面与 Ask Me 的用户反馈</span>`}</div>
-        ${list.length ? `<div class="set-group">${list.map(f => `
+        ${list.length ? `<div class="set-group fbx-list">${list.map(f => `
           <div class="fbx ${f.status === "new" ? "is-new" : ""} ${f.status === "done" ? "is-done" : ""}">
             <div class="fbx-top"><b>${esc(f.user)}</b><span>${esc(f.ago)} · ${f.source === "askme" ? "来自 Ask Me" : "来自设置页面"}</span>${f.status === "done" ? `<span class="src-chip ok">已处理</span>` : f.status === "new" ? `<span class="src-chip accent">待处理</span>` : ""}</div>
             <p class="fbx-text">${esc(f.text)}</p>
