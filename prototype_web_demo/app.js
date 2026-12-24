@@ -133,6 +133,8 @@
     hides: window.DEMO_HIDES || { items: [], avoid: [] }, // 隐藏记录: what was hidden, why, and what it has in common
     asking: null, // the one the panel at the foot of the page asks about: a hides item, with `undo` or `everywhere`
     weightMenu: null, // {field, key} while a 求职意向 weight menu is open
+    placeOpen: false, // whether the region picker dropdown is open
+    placeQuery: "",
     tour: null, // {step} while the first-time feature tutorial is open
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerPick: window.DEMO_BLOGGER_PICK || { items: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })), looking: "", note: "" },
@@ -145,6 +147,7 @@
     companies: null, // admin company careers URLs list inside the web source modal
     companyEdit: null, // id being edited, or null when adding
     customSources: [],
+    customOpen: false,
     customForm: null, // {id: null|number, kind: "url"|"rss"|"api", saving}
     customRunning: new Set(),
     platformCfg: null,
@@ -280,10 +283,21 @@
   function salaryBar(j) {
     const r = salaryCny(j);
     if (!r) return `<span class="salary-track is-empty" data-tip="薪资未公开"></span>`;
-    const lo = Math.min(r[0], SALARY_SCALE);
-    const hi = Math.min(r[1], SALARY_SCALE);
+    const floor = Math.max(0, floorCny(state.settings) || 0);
+    const scaleMin = floor > 0 ? floor : 0;
+    const scaleMax = floor > 0 ? Math.max(SALARY_SCALE, Math.ceil((floor + 50) / 50) * 50) : SALARY_SCALE;
+    const span = Math.max(1, scaleMax - scaleMin);
+    const minLbl = +scaleMin.toFixed(1);
     const tip = r[0] === r[1] ? `约合人民币 ${r[0]} 万/年` : `约合人民币 ${r[0]}–${r[1]} 万/年`;
-    return `<span class="salary-track" data-tip="${tip}" aria-label="${tip}，刻度 0 到 ${SALARY_SCALE} 万"><i style="left:${(lo / SALARY_SCALE) * 100}%;width:${Math.max(2, ((hi - lo) / SALARY_SCALE) * 100)}%"></i></span>`;
+    const scaleTip = floor > 0 ? `刻度 ${minLbl}–${scaleMax} 万` : `刻度 0–${scaleMax} 万`;
+    if (r[1] < scaleMin) {
+      return `<span class="salary-track is-below" data-tip="${tip}（低于薪资下限 ${minLbl} 万）" aria-label="${tip}，低于薪资下限 ${minLbl} 万，${scaleTip}"></span>`;
+    }
+    const lo = Math.max(scaleMin, Math.min(r[0], scaleMax));
+    const hi = Math.max(lo, Math.min(r[1], scaleMax));
+    const width = Math.min(100, Math.max(2, ((hi - lo) / span) * 100));
+    const left = Math.min(100 - width, ((lo - scaleMin) / span) * 100);
+    return `<span class="salary-track" data-tip="${tip}（${scaleTip}）" aria-label="${tip}，${scaleTip}"><i style="left:${left}%;width:${width}%"></i></span>`;
   }
 
   function dimMeters(dims) {
@@ -1987,6 +2001,7 @@
   }
   function openCustomForm(item) {
     clearDraftPrefix("cs-");
+    state.customOpen = true;
     state.customForm = { id: item ? item.id : null, kind: item ? item.kind : "url", saving: false };
     state.drafts["cs-name"] = item ? item.name || "" : "";
     state.drafts["cs-url"] = item ? item.url || "" : "";
@@ -2056,13 +2071,20 @@
   function renderCustomSources() {
     const list = state.customSources || [];
     const F = state.customForm;
+    const open = state.customOpen;
+    const enabledCount = list.filter(s => s.enabled).length;
+    const summary = list.length ? `已启用 ${enabledCount} / ${list.length}` : "点击展开添加";
     return `
       <section class="rp-sec reveal" style="--i:6">
-        <div class="pick-head">
-          <h2 class="rp-h2">自定义数据源${list.length ? `<small>${list.length}</small>` : ""}</h2>
+        <div class="pick-head cs-head">
+          <button type="button" class="cs-toggle ${open ? "is-open" : ""}" data-action="cs-fold" aria-expanded="${open}" aria-controls="cs-panel">
+            ${icon("chevronDown", 15, "cs-chev", 2.4)}
+            <h2 class="rp-h2">自定义数据源${list.length ? `<small>${list.length}</small>` : ""}</h2>
+            ${open ? "" : `<span class="cs-summary">${esc(summary)}</span>`}
+          </button>
           ${F ? "" : `<button class="pill pill-dark pill-sm" data-action="cs-new">${icon("plus", 14, "", 2.4)}新增数据源</button>`}
         </div>
-        <div class="src-table">
+        ${open ? `<div class="src-table" id="cs-panel">
           ${F ? `
             <div class="cs-form form">
               <div class="form-3">
@@ -2113,7 +2135,7 @@
               </div>`;
           }).join("")}
           ${!list.length && !F ? `<p class="blg-empty">暂未添加自定义数据源。支持接入公开招聘网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口，系统将定期抓取并归入您的看板。</p>` : ""}
-        </div>
+        </div>` : ""}
       </section>`;
   }
   function savePlatformConfig() {
@@ -3422,9 +3444,83 @@
   function removeX(field, key) {
     return `<button class="chip-x" data-action="remove-own" data-field="${field}" data-key="${esc(key)}" title="移除" aria-label="移除 ${esc(key)}">${icon("x", 10, "", 3)}</button>`;
   }
+  // Interleave countries with their cities even if given a country-first list.
+  const PLACE_ITEMS = (() => {
+    const isC = p => p.isCountry ?? (p.label === p.country);
+    const countries = PLACES.filter(isC);
+    const cities = PLACES.filter(p => !isC(p));
+    if (!countries.length) return PLACES;
+    const byCountry = new Map();
+    cities.forEach(c => {
+      if (!byCountry.has(c.country)) byCountry.set(c.country, []);
+      byCountry.get(c.country).push(c);
+    });
+    const out = [];
+    const seen = new Set();
+    countries.forEach(co => {
+      out.push({ ...co, isCountry: true });
+      seen.add(co.label);
+      (byCountry.get(co.label) || []).forEach(c => {
+        out.push({ ...c, isCountry: false });
+        seen.add(c.label);
+      });
+    });
+    PLACES.forEach(p => { if (!seen.has(p.label)) out.push({ ...p, isCountry: isC(p) }); });
+    return out;
+  })();
+  function filteredPlaces(query) {
+    const q = String(query || "").trim().toLowerCase();
+    if (!q) return PLACE_ITEMS;
+    return PLACE_ITEMS.filter(p =>
+      p.label.toLowerCase().includes(q)
+      || (p.en || "").toLowerCase().includes(q)
+      || (p.country || "").toLowerCase().includes(q)
+    );
+  }
+  function placeMenuHtml(query, s) {
+    const selected = (s && s.cities) || {};
+    const list = filteredPlaces(query);
+    if (!list.length) return `<div class="place-empty">未找到匹配的城市或国家</div>`;
+    const searching = !!String(query || "").trim();
+    return list.map(p => {
+      const added = p.label in selected;
+      const meta = p.isCountry ? "国家/地区" : p.country;
+      return `<button type="button" class="place-opt ${p.isCountry ? "is-country" : "is-city"} ${searching ? "is-flat" : ""} ${added ? "is-added" : ""}" data-action="pick-place" data-val="${esc(p.label)}" role="option" aria-selected="${added}"><span class="place-name">${esc(p.label)}</span><span class="place-meta">${added ? "已添加 · " : ""}${esc(meta)}</span></button>`;
+    }).join("");
+  }
+  function syncPlaceMenu() {
+    const wrap = document.querySelector(".place-wrap");
+    if (!wrap) return;
+    const input = document.getElementById("own-cities");
+    const caret = wrap.querySelector(".place-caret .ic");
+    if (input) input.setAttribute("aria-expanded", String(!!state.placeOpen));
+    if (caret) caret.classList.toggle("is-open", !!state.placeOpen);
+    let menu = document.getElementById("place-menu");
+    if (!state.placeOpen) {
+      if (menu) menu.remove();
+      return;
+    }
+    if (!menu) {
+      menu = document.createElement("div");
+      menu.className = "place-menu";
+      menu.id = "place-menu";
+      menu.setAttribute("role", "listbox");
+      wrap.appendChild(menu);
+    }
+    menu.innerHTML = placeMenuHtml(state.placeQuery, state.settingsDraft || state.settings);
+  }
   function ownInput(field, placeholder) {
-    const list = field === "cities" && PLACES.length ? 'list="place-list"' : "";
-    return `<input class="tag-input" id="own-${field}" data-own-field="${field}" ${list} placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />`;
+    if (field === "cities" && PLACE_ITEMS.length) {
+      const open = state.placeOpen;
+      const q = state.placeQuery || "";
+      return `
+        <span class="place-wrap">
+          <input class="tag-input place-input" id="own-cities" data-own-field="cities" value="${esc(q)}" placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" role="combobox" aria-autocomplete="list" aria-expanded="${open}" aria-controls="place-menu" />
+          <button type="button" class="place-caret" data-action="toggle-place" tabindex="-1" aria-label="展开城市和国家列表">${icon("chevronDown", 13, open ? "is-open" : "", 2.4)}</button>
+          ${open ? `<div class="place-menu" id="place-menu" role="listbox">${placeMenuHtml(q, state.settingsDraft || state.settings)}</div>` : ""}
+        </span>`;
+    }
+    return `<input class="tag-input" id="own-${field}" data-own-field="${field}" placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />`;
   }
   function ownRow(field, s, placeholder) {
     const entries = Object.entries(s[field] || {});
@@ -3447,9 +3543,6 @@
         ${names.length < OWN_MAX.following ? ownInput("following", "添加公司") : ""}
         ${listed == null ? "" : `<span class="set-hint">飞书名单共 ${listed} 家，可在飞书中增删</span>`}
       </div>`;
-  }
-  function placeList() {
-    return PLACES.length ? `<datalist id="place-list">${PLACES.map(p => `<option value="${esc(p.label)}"></option>`).join("")}</datalist>` : "";
   }
   function choiceCtrl(key, field, opts, value) {
     return `
@@ -3567,7 +3660,6 @@
         <div class="set-main reveal" style="--i:2">
           ${pending.length ? setGroup(`建议 · ${pending.length}`, pending.map(renderSuggestion)) : ""}
           ${SET_GROUPS.map(([id]) => part(id, parts[id])).join("")}
-          ${placeList()}
           <div class="set-foot ${dirty ? "is-on" : ""} ${footEnter ? "is-entering" : ""}" id="set-foot">${dirty ? setFootInner(s) : ""}</div>
         </div>
       </main>`;
@@ -4408,6 +4500,8 @@
       const label = placeLabel(v);
       if (!label) { toast(`未找到「${v}」，请使用城市或国家的中文名称`); return; }
       d.cities = { ...d.cities, [label]: true };
+      state.placeQuery = "";
+      state.placeOpen = false;
     } else if (field === "following") {
       if (v.length < 2 || v.length > 60) { toast("公司名称须为 2–60 个字符"); return; }
       d.following = d.following || [];
@@ -5075,6 +5169,10 @@
       state.weightMenu = null;
       render();
     }
+    if (state.placeOpen && !e.target.closest(".place-wrap")) {
+      state.placeOpen = false;
+      syncPlaceMenu();
+    }
 
     const el = e.target.closest("[data-action]");
     if (!el) return;
@@ -5241,6 +5339,10 @@
         }).catch(err => toast(err.message || "删除失败"));
         break;
       }
+      case "cs-fold":
+        state.customOpen = !state.customOpen;
+        render();
+        break;
       case "cs-new":
         openCustomForm(null);
         break;
@@ -5535,6 +5637,14 @@
         toast(`已写入飞书 ${fresh.length} 条（演示）`);
         break;
       }
+      case "toggle-place":
+        state.placeOpen = !state.placeOpen;
+        syncPlaceMenu();
+        if (state.placeOpen) document.getElementById("own-cities")?.focus({ preventScroll: true });
+        break;
+      case "pick-place":
+        addOwn("cities", el.dataset.val);
+        break;
       case "set-weight": {
         const cur = state.weightMenu;
         const field = el.dataset.field, key = el.dataset.key;
@@ -5804,6 +5914,13 @@
     }
   }
 
+  document.addEventListener("focusin", e => {
+    if (e.target && e.target.id === "own-cities" && PLACE_ITEMS.length && !state.placeOpen) {
+      state.placeOpen = true;
+      syncPlaceMenu();
+    }
+  });
+
   document.addEventListener("input", e => {
     const t = e.target;
     if (t.id === "job-search") {
@@ -5839,10 +5956,10 @@
       paintSetFoot();
       return;
     }
-    // A region picked from the suggestions is added right away; a typed one waits for Enter.
-    if (t.dataset && t.dataset.ownField === "cities" && (!(e instanceof InputEvent) || e.inputType === "insertReplacementText")
-        && PLACES.some(x => x.label === t.value.trim())) {
-      addOwn("cities", t.value);
+    if (t.dataset && t.dataset.ownField === "cities" && PLACE_ITEMS.length) {
+      state.placeQuery = t.value;
+      state.placeOpen = true;
+      syncPlaceMenu();
       return;
     }
     if (t.id === "manual-url") {
@@ -5946,6 +6063,10 @@
       }
       if (active?.dataset?.ownField) {
         e.preventDefault();
+        if (active.dataset.ownField === "cities" && PLACE_ITEMS.length && !placeLabel(active.value)) {
+          const hits = filteredPlaces(active.value);
+          if (hits.length === 1) { addOwn("cities", hits[0].label); return; }
+        }
         addOwn(active.dataset.ownField, active.value);
         return;
       }
@@ -5973,6 +6094,9 @@
       } else if (state.weightMenu) {
         state.weightMenu = null;
         render();
+      } else if (state.placeOpen) {
+        state.placeOpen = false;
+        syncPlaceMenu();
       } else if (state.filterOpen) {
         state.filterOpen = false;
         render();

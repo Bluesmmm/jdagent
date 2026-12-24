@@ -472,6 +472,7 @@ button.sum-row:hover { background: var(--hover); color: var(--ink); }
 .salary-track { position: relative; display: block; height: 7px; border-radius: 999px; background: var(--chart-track); }
 .salary-track i { position: absolute; top: 0; bottom: 0; border-radius: 999px; background: var(--chart-2); transform-origin: left center; }
 .salary-track.is-empty { background: repeating-linear-gradient(90deg, var(--chart-track) 0 6px, transparent 6px 10px); }
+.salary-track.is-below { background: var(--chart-track); opacity: 0.45; }
 .kv .salary-track { margin-top: 4px; }
 
 .v-dot { display: inline-flex; align-items: center; gap: 7px; color: var(--ink-2); font-weight: 700; }
@@ -943,6 +944,24 @@ button.rp-note:hover { transform: translateX(2px); }
 .tag-input[data-tag-field="blocked"] { width: 140px; } /* longer hints */
 .tag-input[list] { width: 158px; } /* and room for the arrow of its list */
 .tag-input:focus { width: 180px; border-style: solid; border-color: var(--accent); }
+.place-wrap { position: relative; display: inline-flex; align-items: center; }
+.place-input { width: 168px; padding-right: 26px; }
+.place-input:focus { width: 196px; }
+.place-caret { position: absolute; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); transition: color 0.15s, background-color 0.15s; }
+.place-caret:hover { color: var(--ink); background: var(--hover); }
+.place-caret .ic { transition: transform 0.18s var(--ease-out); }
+.place-caret .ic.is-open { transform: rotate(180deg); }
+.place-menu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 32; width: min(280px, calc(100vw - 32px)); max-height: 280px; overflow-y: auto; padding: 5px; display: grid; gap: 1px; border-radius: 12px; background: var(--tile); box-shadow: var(--shadow-pop); transform-origin: top left; animation: pop-in 0.16s var(--ease-out) backwards; }
+.place-opt { width: 100%; min-height: 32px; padding: 5px 10px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-radius: 8px; color: var(--ink); font-size: 13px; text-align: left; transition: background-color 0.12s; }
+.place-opt:hover, .place-opt:focus-visible { background: var(--hover); outline: none; }
+.place-opt.is-country { margin-top: 4px; font-weight: 600; background: color-mix(in srgb, var(--tile-2) 65%, transparent); }
+.place-opt.is-country:first-child { margin-top: 0; }
+.place-opt.is-country:hover { background: var(--hover); }
+.place-opt.is-city { padding-left: 20px; }
+.place-opt.is-city.is-flat { padding-left: 10px; }
+.place-opt.is-added .place-name { color: var(--muted); }
+.place-meta { flex: none; color: var(--faint); font-size: 11.5px; font-weight: 500; }
+.place-empty { padding: 12px 10px; color: var(--muted); font-size: 12.5px; text-align: center; }
 .set-foot { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 14px 28px; display: none; align-items: center; gap: 8px; border-top: 1px solid var(--line); background: color-mix(in srgb, var(--tile) 94%, transparent); -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); }
 .set-foot.is-on { display: flex; }
 .set-foot.is-entering { animation: foot-in 0.35s var(--ease-out) backwards; }
@@ -1674,6 +1693,12 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .co-admin-main > span { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .co-admin-acts { flex: none; display: flex; align-items: center; gap: 8px; }
 
+.cs-head { gap: 8px 12px; }
+.cs-toggle { min-height: 32px; padding: 4px 8px 4px 4px; margin-left: -4px; display: inline-flex; align-items: center; gap: 7px; border-radius: 8px; color: var(--ink); text-align: left; transition: background-color 0.15s; }
+.cs-toggle:hover { background: var(--hover); }
+.cs-chev { flex: none; color: var(--muted); transform: rotate(-90deg); transition: transform 0.2s var(--ease-out); }
+.cs-toggle.is-open .cs-chev { transform: rotate(0deg); }
+.cs-summary { margin-left: 4px; color: var(--muted); font-size: 12.5px; font-weight: 500; }
 .cs-form { padding: 16px 0; border-bottom: 1px solid var(--line); }
 .cs-api-fields { padding: 12px; display: grid; gap: 10px; border-radius: var(--r-md); background: var(--tile); box-shadow: inset 0 0 0 1px var(--line); }
 .cs-form-acts { display: flex; align-items: center; gap: 8px; }
