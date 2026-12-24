@@ -917,7 +917,7 @@ button.rp-note:hover { transform: translateX(2px); }
 .range-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12.5px; }
 .range-top b { color: var(--ink); font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .range-val { display: inline-flex; align-items: center; gap: 6px; }
-.salary-num { width: 84px; padding: 2px 6px; border: 0; border-bottom: 1px dashed var(--line-strong); border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; outline: none; -moz-appearance: textfield; appearance: textfield; transition: border-color 0.15s; }
+.salary-num { width: 84px; padding: 2px 6px; border: 0; border-bottom: 1px dashed var(--line-strong); border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: center; outline: none; -moz-appearance: textfield; appearance: textfield; transition: border-color 0.15s; }
 .salary-num::-webkit-outer-spin-button, .salary-num::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .salary-num::placeholder { color: var(--ink); font-weight: 700; opacity: 1; }
 .salary-num:hover, .salary-num:focus-visible { border-bottom-style: solid; border-bottom-color: var(--accent); }
