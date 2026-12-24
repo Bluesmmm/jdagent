@@ -1057,7 +1057,11 @@ html[data-theme="dark"] .tour-spot { box-shadow: 0 0 0 2px var(--accent), 0 0 0 
 
 /* 设置 → 隐藏记录 */
 .hid-note { color: var(--muted); font-size: 12.5px; }
-.hid-list { max-height: 260px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; border-top: 1px solid var(--line); overscroll-behavior: contain; }
+.hid-list { max-height: 260px; overflow-y: auto; margin: 0 -14px; padding: 0 14px; border-top: 1px solid var(--line); overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.hid-list::-webkit-scrollbar { width: 6px; }
+.hid-list::-webkit-scrollbar-track { background: transparent; }
+.hid-list::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--line-strong); }
+.hid-list::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 .set-group > .hid-list:first-child { border-top: 0; }
 .hid-row { padding: 12px 0; display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(0, 1.25fr) auto; align-items: center; gap: 14px; border-top: 1px solid var(--line); }
 .hid-list > .hid-row:first-child { border-top: 0; }
@@ -1627,7 +1631,7 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
   body:has(.why) .chat-bubble { opacity: 0; pointer-events: none; }
   .tour-card { width: calc(100vw - 24px); padding: 16px 16px 16px; }
   .tour-card h2 { font-size: 18px; }
-  .hid-list { max-height: 372px; }
+  .hid-list { max-height: 372px; margin: 0 -10px; padding: 0 12px 0 10px; }
   .hid-row { grid-template-columns: 38px minmax(0, 1fr) auto; gap: 8px 12px; }
   .hid-why { grid-row: 2; grid-column: 2 / -1; }
   .hid-acts { grid-template-columns: auto auto; }

@@ -151,6 +151,7 @@
     customForm: null, // {id: null|number, kind: "url"|"rss"|"api", saving}
     customRunning: new Set(),
     platformCfg: null,
+    platformOpen: false,
     platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false },
     platformCfgSaving: false,
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
@@ -2176,11 +2177,22 @@
   function renderPlatformConfig() {
     const cfg = state.platformCfg;
     const flags = state.platformCfgFlags || {};
+    const open = state.platformOpen;
+    const summary = cfg
+      ? `官网每 ${cfg.careersIntervalHours} 小时 · X 每 ${cfg.xIntervalHours} 小时 · 隐藏保留 ${cfg.hideRetentionDays} 天`
+      : "点击展开配置";
     const secretPlaceholder = s => s && s.configured ? `已配置（${s.source === "db" ? "数据库" : "环境变量"} ${s.masked || "***"}），留空保留原值` : "未配置，输入新密钥";
     return `
       <section class="rp-sec reveal" style="--i:7">
-        <div class="pick-head"><h2 class="rp-h2">平台级配置</h2><span class="blg-limit">仅管理员可见 · 密钥仅写入、不回显明文</span></div>
-        <div class="src-table plat-cfg">
+        <div class="pick-head cs-head">
+          <button type="button" class="cs-toggle ${open ? "is-open" : ""}" data-action="plat-fold" aria-expanded="${open}" aria-controls="plat-cfg-panel">
+            ${icon("chevronDown", 15, "cs-chev", 2.4)}
+            <h2 class="rp-h2">平台级配置</h2>
+            ${open ? "" : `<span class="cs-summary">${esc(summary)}</span>`}
+          </button>
+          <span class="blg-limit">仅管理员可见 · 密钥仅写入、不回显明文</span>
+        </div>
+        ${open ? `<div class="src-table plat-cfg" id="plat-cfg-panel">
           ${!cfg ? `<p class="blg-empty">正在加载平台配置…</p>` : `
             <div class="form">
               <div class="form-2">
@@ -2217,7 +2229,7 @@
                 <button class="pill pill-dark pill-sm" data-action="plat-cfg-save" ${state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
               </div>
             </div>`}
-        </div>
+        </div>` : ""}
       </section>`;
   }
 
@@ -5341,6 +5353,10 @@
       }
       case "cs-fold":
         state.customOpen = !state.customOpen;
+        render();
+        break;
+      case "plat-fold":
+        state.platformOpen = !state.platformOpen;
         render();
         break;
       case "cs-new":
