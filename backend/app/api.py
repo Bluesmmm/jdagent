@@ -517,12 +517,26 @@ def _account(conn, user: dict) -> dict:
             "pendingAccounts": conn.execute("SELECT COUNT(*) AS n FROM users WHERE status = 'pending'").fetchone()["n"] if admin else 0,
             "newFeedback": feedback.new_count(conn) if admin else 0,
             "feedbackReplies": feedback.unseen_replies(conn, user["id"]),
+            "tourSeen": bool(row["tour_seen"]),
             # How many companies its Feishu list has; None when the companies it follows are kept here.
             "feishuList": None if listed is None else len(listed)}
 
 
 class MeIn(BaseModel):
     nickname: str = Field(min_length=1, max_length=40)
+
+
+class TourIn(BaseModel):
+    seen: bool = True
+
+
+@app.post("/api/me/tour")
+def post_me_tour(body: TourIn, request: Request, conn=Depends(get_conn)) -> dict:
+    """Record whether this account has completed or skipped the first-time tutorial."""
+    uid = request.state.user["id"]
+    conn.execute("UPDATE users SET tour_seen = ? WHERE id = ?", (1 if body.seen else 0, uid))
+    conn.commit()
+    return {"ok": True, "tourSeen": body.seen}
 
 
 @app.put("/api/me")
@@ -565,8 +579,10 @@ def me(request: Request, conn=Depends(get_conn)) -> dict:
     profile = get_profile(conn, uid)
     iv = profile.pop("interview")
     running = iv if iv and not iv.get("confirmed") else None
+    tour_row = conn.execute("SELECT tour_seen FROM users WHERE id = ?", (uid,)).fetchone()
     return {"username": user["username"], "nickname": display_name(user), "admin": user["role"] == "admin",
             "onboarded": onboarded(conn, user),
+            "tourSeen": bool(tour_row["tour_seen"]) if tour_row else False,
             "profile": profile, "settings": _settings(conn, uid), "scoring": scoring_progress(conn, uid),
             "following": following.followed(conn, uid), "bloggers": bloggers.followed(conn, uid),
             "interview": {"conversationId": running["conversation_id"], "step": running["step"],
@@ -865,8 +881,8 @@ def job_facts(ref: str, request: Request, conn=Depends(get_conn)) -> dict:
 
 
 @app.get("/api/jobs/{ref}/jd")
-def job_jd(ref: str, request: Request, retry: bool = False, conn=Depends(get_conn)) -> dict:
-    """The posting's original JD and, for non-Chinese postings, its cached Chinese translation (translated on demand)."""
+def job_jd(ref: str, request: Request, start: bool = False, retry: bool = False, conn=Depends(get_conn)) -> dict:
+    """The posting's original JD and, for non-Chinese postings, its cached Chinese translation (started on button click)."""
     job_id = _job_id(ref)
     uid = request.state.user["id"]
     mine = board_jobs(conn, uid, job_ids=[job_id])
@@ -875,7 +891,7 @@ def job_jd(ref: str, request: Request, retry: bool = False, conn=Depends(get_con
     row = conn.execute("SELECT description FROM jobs WHERE id = ?", (job_id,)).fetchone()
     text = (row["description"] if row else "") or ""
     st = translate.status(conn, job_id, text)
-    if st["needsTranslation"] and not st["translated"] and (retry or not st["error"]):
+    if st["needsTranslation"] and not st["translated"] and (start or retry):
         translate.start(load_settings(), job_id, text, user_id=uid, retry=retry)
         st = translate.status(conn, job_id, text)
     return st

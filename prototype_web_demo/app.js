@@ -133,6 +133,7 @@
     asking: null, // the one the panel at the foot of the page asks about: a hides item, with `undo` or `everywhere`
     allHides: false, // 设置 lists all of them
     weightMenu: null, // {field, key} while a 求职意向 weight menu is open
+    tour: null, // {step} while the first-time feature tutorial is open
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerPick: window.DEMO_BLOGGER_PICK || { items: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })), looking: "", note: "" },
     bloggerSuggestions: ((window.DEMO_BLOGGER_PICK && window.DEMO_BLOGGER_PICK.items) || window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
@@ -817,7 +818,8 @@
       if (jd.looking) return "正在翻译为中文";
       if (jd.error && !jd.translated) return "翻译失败";
       if (!jd.original) return "暂无全文";
-      if (jd.needsTranslation && jd.translated) return jd.showOriginal ? "当前显示原文" : "已译为中文";
+      if (jd.needsTranslation && jd.translated) return jd.showOriginal ? `${jd.langLabel || "外文"}原文` : "已译为中文";
+      if (jd.needsTranslation) return `${jd.langLabel || "外文"}原文 · 可翻译`;
       return "中文原文";
     }
     if (key === "reputation" || key === "freedom") return !a[key] ? none : a[key].summary || (a[key].points && a[key].points[0] ? a[key].points[0].text : "公开评价较少");
@@ -855,31 +857,39 @@
       return `<div class="jd-bar"><span class="jd-err">${esc(jd.error)}</span><button class="pill pill-light pill-sm" data-action="retry-jd" data-id="${job.id}">重试</button></div>${jd.original ? `<div class="jd-text">${formatJdText(jd.original)}</div>` : ""}`;
     }
     if (jd.needsTranslation && jd.translated) {
+      const orig = !!jd.showOriginal;
       return `
         <div class="jd-bar">
-          <span class="jd-meta">已由${esc(jd.langLabel || "外文")}译为中文</span>
-          <div class="jd-seg" role="group" aria-label="语言切换">
-            <button class="jd-tab ${!jd.showOriginal ? "is-on" : ""}" data-action="set-jd-lang" data-id="${job.id}" data-val="zh" aria-pressed="${!jd.showOriginal}">中文译文</button>
-            <button class="jd-tab ${jd.showOriginal ? "is-on" : ""}" data-action="set-jd-lang" data-id="${job.id}" data-val="orig" aria-pressed="${!!jd.showOriginal}">原文</button>
-          </div>
+          <span class="jd-meta">${orig ? `当前为${esc(jd.langLabel || "外文")}原文` : `已由${esc(jd.langLabel || "外文")}译为中文`}</span>
+          <button class="pill pill-light pill-sm" data-action="set-jd-lang" data-id="${job.id}" data-val="${orig ? "zh" : "orig"}">${orig ? "显示译文" : "显示原文"}</button>
         </div>
-        <div class="jd-text">${formatJdText(jd.showOriginal ? jd.original : jd.translated)}</div>`;
+        <div class="jd-text">${formatJdText(orig ? jd.original : jd.translated)}</div>`;
+    }
+    if (jd.needsTranslation) {
+      return `
+        <div class="jd-bar">
+          <span class="jd-meta">检测到${esc(jd.langLabel || "外文")}职位描述</span>
+          <button class="pill pill-light pill-sm" data-action="translate-jd" data-id="${job.id}">翻译</button>
+        </div>
+        <div class="jd-text">${formatJdText(jd.original)}</div>`;
     }
     return `<div class="jd-text">${formatJdText(jd.original)}</div>`;
   }
   let jdTimer = null;
   function loadJd(id, opts = {}) {
-    const { retry = false, times = 0 } = opts;
+    const { start = false, retry = false, times = 0 } = opts;
     clearTimeout(jdTimer);
     if (!API) return;
     const prev = state.jdByJob[id] || {};
-    if (retry || !prev.original && !prev.error) {
-      state.jdByJob[id] = { ...prev, loading: !prev.original || retry, error: retry ? "" : prev.error || "", looking: retry ? true : prev.looking };
+    const trigger = start || retry;
+    if (trigger || (!prev.original && !prev.error)) {
+      state.jdByJob[id] = { ...prev, loading: !prev.original, error: trigger ? "" : prev.error || "", looking: trigger ? true : prev.looking };
     }
-    api("GET", `/api/jobs/${id}/jd${retry ? "?retry=1" : ""}`).then(out => {
+    const qs = retry ? "?retry=1" : start ? "?start=1" : "";
+    api("GET", `/api/jobs/${id}/jd${qs}`).then(out => {
       if (state.drawerJobId !== id) return;
       const cur = state.jdByJob[id] || {};
-      const next = { ...out, loading: false, showOriginal: !!cur.showOriginal };
+      const next = { ...out, loading: false, showOriginal: trigger ? false : !!cur.showOriginal };
       const changed = JSON.stringify({ ...cur, showOriginal: undefined }) !== JSON.stringify({ ...next, showOriginal: undefined });
       state.jdByJob[id] = next;
       if (changed) renderWhenIdle();
@@ -1919,6 +1929,9 @@
         <span class="acct-meta">通过数分钟的问答，重新设定求职偏好</span>
         <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="redo-interview">开始</button></span>`));
     }
+    rows.push(setRow("功能教程", `
+      <span class="acct-meta">重新浏览看板、筛选、岗位详情${CHAT_APP ? "、数据源与 Ask Me" : "与数据源"}的基本操作</span>
+      <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="start-tour">重新查看</button></span>`));
     return setGroup("账号", rows);
   }
 
@@ -2067,7 +2080,7 @@
     state.weightMenu = null;
     state.sure = null;
     state.acctEdit = null;
-    state.animPage = !reducedMotion && from !== view;
+    state.animPage = !reducedMotion && from !== view && !state.tour;
     document.title = view === "board" ? SITE_TITLE : `${PAGES[view][0]} · ${SITE_TITLE}`;
     if (API && how) history[how === "push" ? "pushState" : "replaceState"](null, "", PAGES[view][1]);
     render();
@@ -2801,6 +2814,7 @@
       if (Array.isArray(me.bloggers)) state.bloggers = me.bloggers;
       setSettings({ ...cloneSettings(me.settings), following: state.following.map(f => f.name) });
       Object.assign(PROFILE, me.profile, { onboarded: me.onboarded });
+      if (USER && typeof me.tourSeen === "boolean") USER.tourSeen = me.tourSeen;
       state.scoring = me.scoring;
     });
   }
@@ -3705,6 +3719,7 @@
       ${renderFeishu()}
       ${renderPrivacyDialog()}
       ${renderWhy()}
+      ${renderTour()}
       <div class="toast-slot" id="toast-slot" role="status" aria-live="polite">${toastHtml()}</div>`;
     const app = document.getElementById("app");
     if (firstRender || state.animPage) {
@@ -3727,6 +3742,7 @@
 
     placeIndicators();
     placeWeightMenu();
+    if (state.tour) placeTour();
     if (before) playFlip(before);
     if (!reducedMotion) runCounters();
     const chatInput = document.getElementById("chat-input");
@@ -4037,6 +4053,174 @@
   };
   const HIDES_SHOWN = 6;
   let whyTimer = null, whySave = null, hidesTimer = null, hidesTries = 0;
+
+  /* ---------- First-time feature tutorial ---------- */
+  function tourSteps() {
+    const steps = [
+      { sel: ".hero-row, .hello", title: "看板与今日推荐", body: "这里汇总今日首选岗位与匹配概况。点击「今日推荐」或顶栏「日报」，即可查阅求职日报。" },
+      { sel: ".toolbar", title: "筛选、搜索与排序", body: "按「全部 / 精选 / 已收藏」切换范围，输入关键词搜索，或打开「筛选」按地区、来源、条件和排序方式收窄结果。" },
+      { sel: ".cards .card, .empty", title: "岗位详情与操作", body: "点击任意岗位卡片可查看评分拆解、简历匹配分析及非中文职位描述中文翻译；右侧按钮可快速收藏、标记匹配或隐藏。" },
+      { sel: '.nav a[data-val="sources"]', title: "数据源与推荐", body: "管理招聘站点、关注公司与 X 博主，并浏览系统为您推荐的新公司和直招博主，随时纳入或排除。" },
+      { sel: '.nav a[data-val="settings"]', title: "设置与重新查看", body: "调整评分权重、求职意向和账号信息。今后如需重温本教程，可随时在「设置 → 账号 → 功能教程」点击「重新查看」。" }
+    ];
+    if (CHAT_APP) {
+      steps.push({ sel: ".chat-bubble", title: "Ask Me 助手", body: "随时提问、分析岗位匹配度、调整偏好或提交反馈。拖动气泡即可贴靠屏幕左右两侧。" });
+    }
+    return steps;
+  }
+  function tourTarget(step) {
+    if (!step) return null;
+    for (const sel of step.sel.split(",")) {
+      const el = document.querySelector(sel.trim());
+      if (!el) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return el;
+    }
+    return null;
+  }
+  function renderTour() {
+    if (!state.tour) return "";
+    const steps = tourSteps();
+    const idx = Math.min(Math.max(state.tour.step, 0), steps.length - 1);
+    const step = steps[idx];
+    const last = idx === steps.length - 1;
+    const dots = steps.map((_, i) => `<i class="${i === idx ? "is-on" : i < idx ? "is-done" : ""}"></i>`).join("");
+    return `
+      <div class="tour-layer" id="tour-layer">
+        <div class="tour-backdrop" id="tour-backdrop" aria-hidden="true"></div>
+        <div class="tour-spot" id="tour-spot" aria-hidden="true"></div>
+        <section class="tour-card" id="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title">
+          <div class="tour-head">
+            <span class="tour-step">${idx + 1} / ${steps.length}</span>
+            ${last ? "" : `<button class="link-btn tour-skip" data-action="tour-skip">跳过</button>`}
+          </div>
+          <h2 id="tour-title">${esc(step.title)}</h2>
+          <p class="tour-body">${esc(step.body)}</p>
+          <div class="tour-foot">
+            <div class="tour-dots" aria-hidden="true">${dots}</div>
+            <div class="tour-acts">
+              ${idx > 0 ? `<button class="pill pill-light pill-sm" data-action="tour-prev">上一步</button>` : ""}
+              <button class="pill pill-dark pill-sm" data-action="${last ? "tour-done" : "tour-next"}">${last ? "开始使用" : "下一步"}</button>
+            </div>
+          </div>
+        </section>
+      </div>`;
+  }
+  function scrollTourTarget() {
+    if (!state.tour) return;
+    const step = tourSteps()[state.tour.step];
+    const target = tourTarget(step);
+    if (!target || target.closest(".topbar, .chat-bubble")) return;
+    const r = target.getBoundingClientRect();
+    const bar = document.querySelector(".topbar");
+    const topSafe = (bar ? Math.ceil(bar.getBoundingClientRect().height) : 72) + 16;
+    const botSafe = window.innerHeight < 700 ? 230 : 120;
+    const avail = window.innerHeight - topSafe - botSafe;
+    if (r.height > avail) {
+      if (Math.abs(r.top - topSafe) > 12) {
+        window.scrollTo({ top: Math.max(0, window.scrollY + r.top - topSafe), behavior: "auto" });
+      }
+      return;
+    }
+    if (r.top < topSafe || r.bottom > window.innerHeight - botSafe) {
+      target.scrollIntoView({ block: "center", behavior: "auto" });
+    }
+  }
+  function placeTour() {
+    const layer = document.getElementById("tour-layer");
+    const spot = document.getElementById("tour-spot");
+    const card = document.getElementById("tour-card");
+    const backdrop = document.getElementById("tour-backdrop");
+    if (!layer || !spot || !card || !backdrop || !state.tour) return;
+    const step = tourSteps()[state.tour.step];
+    const target = tourTarget(step);
+    const vw = document.documentElement.clientWidth;
+    const vh = window.innerHeight;
+    card.classList.remove("is-center", "is-bottom", "is-top");
+    card.style.left = "";
+    card.style.top = "";
+    if (!target) {
+      spot.style.display = "none";
+      backdrop.style.display = "block";
+      card.classList.add("is-center");
+      return;
+    }
+    const r = target.getBoundingClientRect();
+    const pad = target.classList.contains("chat-bubble") ? 8 : 6;
+    const sl = Math.max(4, Math.round(r.left - pad));
+    const st = Math.max(4, Math.round(r.top - pad));
+    const sr = Math.min(vw - 4, Math.round(r.right + pad));
+    const sb = Math.min(vh - 4, Math.round(r.bottom + pad));
+    spot.style.display = "block";
+    backdrop.style.display = "none";
+    spot.style.left = `${sl}px`;
+    spot.style.top = `${st}px`;
+    spot.style.width = `${Math.max(16, sr - sl)}px`;
+    spot.style.height = `${Math.max(16, sb - st)}px`;
+    spot.classList.toggle("is-round", target.classList.contains("chat-bubble"));
+
+    const gap = 14;
+    const cw = card.offsetWidth || Math.min(360, vw - 24);
+    const ch = card.offsetHeight || 190;
+    if (vw < 700) {
+      const targetMid = (st + sb) / 2;
+      card.classList.add(targetMid > vh * 0.55 ? "is-top" : "is-bottom");
+      return;
+    }
+    if (target.classList.contains("chat-bubble")) {
+      const onLeft = (r.left + r.width / 2) < vw / 2;
+      const left = onLeft ? Math.min(vw - cw - 16, r.right + 16) : Math.max(16, r.left - cw - 16);
+      const top = Math.min(Math.max(16, r.bottom - ch), vh - ch - 16);
+      card.style.left = `${Math.round(left)}px`;
+      card.style.top = `${Math.round(top)}px`;
+      return;
+    }
+    const left = Math.min(Math.max(16, r.left), Math.max(16, vw - cw - 16));
+    let top;
+    if (sb + gap + ch <= vh - 16) top = sb + gap;
+    else if (st - gap - ch >= 16) top = st - gap - ch;
+    else {
+      const targetMid = (st + sb) / 2;
+      top = targetMid > vh * 0.55 ? 16 : Math.max(16, vh - ch - 16);
+    }
+    card.style.left = `${Math.round(left)}px`;
+    card.style.top = `${Math.round(top)}px`;
+  }
+  function startTour(fromUser = true) {
+    state.drawerJobId = null;
+    state.sheet = null;
+    state.chatOpen = false;
+    state.filterOpen = false;
+    state.weightMenu = null;
+    state.tour = { step: 0 };
+    if (fromUser && state.view !== "board") {
+      go("board", "push");
+    } else {
+      if (fromUser) window.scrollTo(0, 0);
+      render();
+    }
+    scrollTourTarget();
+    placeTour();
+    requestAnimationFrame(() => placeTour());
+  }
+  function stepTour(delta) {
+    if (!state.tour) return;
+    const max = tourSteps().length - 1;
+    const next = state.tour.step + delta;
+    if (next > max) { finishTour(true); return; }
+    state.tour = { step: Math.max(0, next) };
+    render();
+    scrollTourTarget();
+    placeTour();
+  }
+  function finishTour(persist = true) {
+    state.tour = null;
+    if (USER) USER.tourSeen = true;
+    render();
+    if (API && persist) {
+      api("POST", "/api/me/tour", { seen: true }).catch(() => {});
+    }
+  }
 
   function renderWhy() {
     const a = state.asking;
@@ -4635,6 +4819,10 @@
           render();
         }
         break;
+      case "translate-jd":
+        loadJd(id, { start: true });
+        render();
+        break;
       case "retry-jd":
         loadJd(id, { retry: true });
         render();
@@ -4898,6 +5086,19 @@
       case "redo-interview":
         startInterview(true);
         break;
+      case "start-tour":
+        startTour(true);
+        break;
+      case "tour-prev":
+        stepTour(-1);
+        break;
+      case "tour-next":
+        stepTour(1);
+        break;
+      case "tour-skip":
+      case "tour-done":
+        finishTour(true);
+        break;
       case "open-chat":
         state.chatOpen = true;
         state.enter = "chat";
@@ -5116,6 +5317,8 @@
     if (e.key === "Escape") {
       if (state.asking) {
         closeWhy();
+      } else if (state.tour) {
+        finishTour(true);
       } else if (state.privacy) {
         state.privacy = null;
         render();
@@ -5148,6 +5351,10 @@
       return;
     }
     if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (state.tour) {
+      if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); stepTour(1); return; }
+      if (e.key === "ArrowLeft") { e.preventDefault(); stepTour(-1); return; }
+    }
     if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-action]')) {
       e.preventDefault();
       e.target.click();
@@ -5222,9 +5429,11 @@
     Object.keys(indicatorMemory).forEach(k => delete indicatorMemory[k]);
     placeIndicators();
     placeWeightMenu();
+    if (state.tour) placeTour();
     const bubble = document.querySelector(".chat-bubble");
     if (bubble && !bubbleDrag) placeBubble(bubble);
   });
+  window.addEventListener("scroll", () => { if (state.tour) placeTour(); }, { passive: true });
 
   seedChat();
   state.view = initialView();
@@ -5241,5 +5450,12 @@
   if (CHAT_APP) {
     if (state.view === "interview") startInterview(false);
     else pollScoring();
+  }
+  if (API && PROFILE.onboarded && USER && !USER.tourSeen && state.view === "board") {
+    setTimeout(() => {
+      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.privacy && !state.asking) {
+        startTour(false);
+      }
+    }, 450);
   }
 })();
