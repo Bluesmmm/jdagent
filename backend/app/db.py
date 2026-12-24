@@ -294,6 +294,13 @@ CREATE TABLE IF NOT EXISTS blogger_suggestions ( -- X 博主 the board suggests 
   UNIQUE (user_id, username)
 );
 
+CREATE TABLE IF NOT EXISTS blogger_batches (   -- each time X 博主 were looked for, for one account
+  id             INTEGER PRIMARY KEY,
+  user_id        INTEGER NOT NULL,
+  created_at     TEXT NOT NULL,
+  finished_at    TEXT
+);
+
 CREATE TABLE IF NOT EXISTS feedback (          -- 意见与建议: what people tell the admins, and the admins' replies
   id             INTEGER PRIMARY KEY,
   user_id        INTEGER NOT NULL,
@@ -523,6 +530,7 @@ _LATER_COLUMNS = [
     ("company_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "theme", "TEXT"),
     ("company_suggestions", "alike", "TEXT"),
+    ("blogger_suggestions", "batch", "INTEGER"),
     ("company_suggestions", "logo", "BLOB"),
     ("company_suggestions", "logo_type", "TEXT"),
     ("company_suggestions", "logo_at", "TEXT"),

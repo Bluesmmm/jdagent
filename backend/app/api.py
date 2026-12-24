@@ -1430,7 +1430,25 @@ class BloggerIn(BaseModel):
 @app.get("/api/bloggers")
 def get_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
-    return {"followed": bloggers.followed(conn, uid), "suggestions": bloggers.suggestions(conn, uid)}
+    pick = bloggers.overview(conn, uid, x_ready=bool(load_settings().x_bearer_token))
+    return {"followed": bloggers.followed(conn, uid), "suggestions": pick["items"], "pick": pick}
+
+
+@app.post("/api/blogger-suggestions/next")
+def next_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
+    """换一批: the next waiting batch, or look for a new batch in the background (keeping the old one until ready)."""
+    user = request.state.user
+    settings = load_settings()
+    waiting = bloggers.waiting(conn, user["id"])
+    if len(waiting) > 1:
+        bloggers.put_aside(conn, user["id"], before=waiting[1])
+    elif not settings.x_bearer_token:
+        raise HTTPException(503, "X 尚未接入，暂无法推荐博主")
+    elif not bloggers.may_look(conn, user):
+        raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
+    else:
+        bloggers.start(settings, user["id"])
+    return bloggers.overview(conn, user["id"], x_ready=bool(settings.x_bearer_token))
 
 
 @app.post("/api/bloggers")
@@ -1467,9 +1485,11 @@ def remove_blogger(username: str, request: Request, conn=Depends(get_conn)) -> l
 @app.post("/api/blogger-suggestions/{sid}/{decision}")
 def decide_blogger(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
     """推荐的博主: 关注 or 不感兴趣 (your own suggestions only)."""
-    result = bloggers.decide(conn, request.state.user["id"], sid, decision == "accept")
+    user = request.state.user
+    result = bloggers.decide(conn, user["id"], sid, decision == "accept")
     if result is None:
         raise HTTPException(404, "该推荐不存在")
+    bloggers.keep_some(conn, load_settings(), user)
     return {"ok": True, **result}
 
 

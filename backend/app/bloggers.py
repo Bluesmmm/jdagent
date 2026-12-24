@@ -13,6 +13,7 @@ from __future__ import annotations
 import re
 import sqlite3
 import threading
+import time
 
 import httpx
 
@@ -26,6 +27,9 @@ TWEETS_URL = "https://api.x.com/2/users/{}/tweets"
 MAX_FOLLOWED = 30
 SUGGEST_AT_MOST = 6
 BATCH = 10
+MEMBER_DAILY_BATCHES = 6
+ADMIN_DAILY_BATCHES = 30
+LOOK_TIMEOUT_SECONDS = 300  # expire a stuck background look so the page stops showing a skeleton forever
 JOB_WORDS_EN = '(jobs OR hiring OR openings OR "job alert" OR roles OR vacancy OR vacancies)'
 JOB_WORDS_CN = "(岗位 OR 招聘 OR 内推 OR 职位 OR 机会 OR 急招)"
 _HANDLE = re.compile(r"^[A-Za-z0-9_]{1,15}$")
@@ -109,11 +113,58 @@ def followed(conn: sqlite3.Connection, user_id: int) -> list[dict]:
              "jobs": r["jobs"] or 0} for r in rows]
 
 
-def suggestions(conn: sqlite3.Connection, user_id: int) -> list[dict]:
-    rows = conn.execute("""SELECT * FROM blogger_suggestions WHERE user_id = ? AND status = 'new'
-                           ORDER BY id LIMIT 12""", (user_id,)).fetchall()
+def waiting(conn: sqlite3.Connection, user_id: int) -> list[int]:
+    """Batches with blogger suggestions not decided on yet, the one on the page first."""
+    return [r["batch"] for r in conn.execute("""SELECT DISTINCT COALESCE(batch, 0) AS batch FROM blogger_suggestions
+                                                WHERE user_id = ? AND status = 'new' ORDER BY 1""", (user_id,))]
+
+
+def put_aside(conn: sqlite3.Connection, user_id: int, before: int) -> None:
+    """换一批: what is left of the batches before this one has been seen, without a yes or a no."""
+    conn.execute("""UPDATE blogger_suggestions SET status = 'passed', decided_at = ?
+                    WHERE user_id = ? AND status = 'new' AND COALESCE(batch, 0) < ?""", (now_iso(), user_id, before))
+    conn.commit()
+
+
+def suggestions(conn: sqlite3.Connection, user_id: int, batch: int | None = None) -> list[dict]:
+    if batch is None:
+        rows = conn.execute("""SELECT * FROM blogger_suggestions WHERE user_id = ? AND status = 'new'
+                               ORDER BY id LIMIT 12""", (user_id,)).fetchall()
+    else:
+        rows = conn.execute("""SELECT * FROM blogger_suggestions WHERE user_id = ? AND status = 'new'
+                               AND COALESCE(batch, 0) = ? ORDER BY id LIMIT 12""", (user_id, batch)).fetchall()
     return [{"id": r["id"], "username": r["username"], "name": r["name"] or "", "description": r["description"] or "",
              "followers": r["followers"], "why": r["why"] or "", "sampleUrl": r["sample_url"] or ""} for r in rows]
+
+
+def overview(conn: sqlite3.Connection, user_id: int, x_ready: bool | None = None) -> dict:
+    """推荐 X 博主 on the page: the current batch, how many are followed, and whether another batch is being found."""
+    _expire_stale(user_id)
+    with _lock:
+        looking = _looking.get(user_id, "")
+        note = _notes.get(user_id, "")
+    batches = waiting(conn, user_id)
+    out = {"items": suggestions(conn, user_id, batches[0]) if batches else [],
+           "followed": len(followed(conn, user_id)), "looking": looking, "note": note}
+    if x_ready is not None:
+        out["xReady"] = bool(x_ready)
+    return out
+
+
+def batches_today(conn: sqlite3.Connection, user_id: int) -> int:
+    return conn.execute("SELECT COUNT(*) AS n FROM blogger_batches WHERE user_id = ? AND created_at >= ?",
+                        (user_id, now_iso()[:10])).fetchone()["n"]
+
+
+def may_look(conn: sqlite3.Connection, user: dict) -> bool:
+    """Whether the account may have another blogger batch looked for today."""
+    return batches_today(conn, user["id"]) < (ADMIN_DAILY_BATCHES if user["role"] == "admin" else MEMBER_DAILY_BATCHES)
+
+
+def keep_some(conn: sqlite3.Connection, settings: Settings, user: dict) -> None:
+    """After a decision: when none is left to look at, the next batch is looked for without being asked."""
+    if not waiting(conn, user["id"]) and settings.x_bearer_token and may_look(conn, user):
+        start(settings, user["id"])
 
 
 def decide(conn: sqlite3.Connection, user_id: int, sid: int, accept: bool) -> dict | None:
@@ -200,26 +251,41 @@ def suggest(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, ll
     from .x_source import search
 
     if not settings.x_bearer_token:
-        return {"skipped": "没有配置 X 的密钥"}
-    prefs, profile = user_settings(conn, user_id), get_profile(conn, user_id)
-    skip = {r["username"] for r in conn.execute("SELECT username FROM user_bloggers WHERE user_id = ?", (user_id,))}
-    skip |= {r["username"] for r in conn.execute("SELECT username FROM blogger_suggestions WHERE user_id = ?", (user_id,))}
-    posts: list[dict] = []
-    users: dict[str, dict] = {}
-    for query in search_queries(prefs, profile["keywords"]):
-        data, found_users, _ = search(http, settings.x_bearer_token, query, None,
-                                      user_fields="name,username,description,public_metrics")
-        posts += data
-        users.update(found_users)
-    about = profile["summary"] or "、".join(list(prefs.get("directions") or {})[:5])
-    chosen = pick(llm, settings.score_model, about, candidates(posts, users, skip))
-    for c, why in chosen:
-        conn.execute("""INSERT OR IGNORE INTO blogger_suggestions (user_id, username, x_user_id, name, description,
-                            followers, why, sample_url, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                     (user_id, c["username"], c["id"], c["name"], c["description"], c["followers"], why, c["sample_url"],
-                      now_iso()))
+        return {"skipped": "X 尚未接入，暂无法推荐博主", "saved": 0}
+    cur = conn.execute("INSERT INTO blogger_batches (user_id, created_at) VALUES (?, ?)", (user_id, now_iso()))
+    batch_id = cur.lastrowid
     conn.commit()
-    return {"posts": len(posts), "suggested": [c["username"] for c, _ in chosen]}
+    try:
+        prefs, profile = user_settings(conn, user_id), get_profile(conn, user_id)
+        queries = search_queries(prefs, profile["keywords"])
+        if not queries:
+            return {"posts": 0, "suggested": [], "saved": 0, "batch": batch_id, "no_queries": True}
+        skip = {r["username"] for r in conn.execute("SELECT username FROM user_bloggers WHERE user_id = ?", (user_id,))}
+        skip |= {r["username"] for r in conn.execute("SELECT username FROM blogger_suggestions WHERE user_id = ?", (user_id,))}
+        posts: list[dict] = []
+        users: dict[str, dict] = {}
+        step(user_id, "正在检索 X 帖子")
+        for query in queries:
+            data, found_users, _ = search(http, settings.x_bearer_token, query, None,
+                                          user_fields="name,username,description,public_metrics")
+            posts += data
+            users.update(found_users)
+        about = profile["summary"] or "、".join(list(prefs.get("directions") or {})[:5])
+        step(user_id, "正在筛选合适博主")
+        chosen = pick(llm, settings.score_model, about, candidates(posts, users, skip))
+        saved = 0
+        for c, why in chosen:
+            ins = conn.execute("""INSERT OR IGNORE INTO blogger_suggestions (user_id, username, x_user_id, name, description,
+                                      followers, why, sample_url, batch, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                               (user_id, c["username"], c["id"], c["name"], c["description"], c["followers"], why, c["sample_url"],
+                                batch_id, now_iso()))
+            if ins.rowcount > 0:
+                saved += 1
+        conn.commit()
+        return {"posts": len(posts), "suggested": [c["username"] for c, _ in chosen], "saved": saved, "batch": batch_id}
+    finally:
+        conn.execute("UPDATE blogger_batches SET finished_at = ? WHERE id = ?", (now_iso(), batch_id))
+        conn.commit()
 
 
 # ---------- reading followed bloggers ----------
@@ -318,19 +384,108 @@ def _read_one(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, 
         _remember(conn, label, newest)
 
 
-def start_suggesting_in_background(settings: Settings, user_id: int) -> None:
-    """Right after the interview: the first blogger suggestions for this account, in a thread of the API process."""
+_lock = threading.Lock()
+_looking: dict[int, str] = {}
+_started: dict[int, float] = {}
+_runs: dict[int, object] = {}
+_threads: dict[int, threading.Thread] = {}
+_running = 0
+_notes: dict[int, str] = {}
+_two_at_a_time = threading.BoundedSemaphore(2)
+
+
+def _expire_stale(user_id: int) -> None:
+    """Clear a look that ran past LOOK_TIMEOUT_SECONDS so overview() never spins indefinitely."""
+    with _lock:
+        started = _started.get(user_id)
+        if user_id in _looking and started is not None and time.monotonic() - started >= LOOK_TIMEOUT_SECONDS:
+            _looking.pop(user_id, None)
+            _started.pop(user_id, None)
+            _runs.pop(user_id, None)
+            _threads.pop(user_id, None)
+            _notes[user_id] = "获取超时，暂未获取到推荐结果，请稍后重试"
+
+
+def step(user_id: int, text: str) -> None:
+    with _lock:
+        if user_id not in _looking:
+            return
+        owner_thread = _threads.get(user_id)
+        if owner_thread is None or owner_thread is threading.current_thread():
+            _looking[user_id] = text
+
+
+def start(settings: Settings, user_id: int) -> bool:
+    """Find this account's next blogger batch in the background; replaces the batch on the page once ready."""
+    _expire_stale(user_id)
+    token = object()
+    with _lock:
+        if user_id in _looking:
+            return False
+        _looking[user_id] = "正在检索 X 帖子" if _running < 2 else "排队等待中"
+        _started[user_id] = time.monotonic()
+        _runs[user_id] = token
+        _notes.pop(user_id, None)
+
     def work() -> None:
+        global _running
         from . import db
         from .llm import for_user
 
-        conn = db.connect(settings.db_path)
         try:
-            with httpx.Client(timeout=settings.http_timeout, follow_redirects=True) as http:
-                suggest(conn, settings, http, for_user(GLMClient(settings, conn), user_id), user_id)
-        except Exception:  # noqa: BLE001 - a bonus; never take the API down
-            pass
+            with _two_at_a_time:
+                with _lock:
+                    if _runs.get(user_id) is not token:
+                        return
+                    _running += 1
+                    _looking[user_id] = "正在检索 X 帖子"
+                try:
+                    conn = db.connect(settings.db_path)
+                    try:
+                        with httpx.Client(timeout=settings.http_timeout, follow_redirects=True) as http:
+                            out = suggest(conn, settings, http, for_user(GLMClient(settings, conn), user_id), user_id)
+                        with _lock:
+                            still_current = _runs.get(user_id) is token
+                        if still_current and out.get("saved"):
+                            put_aside(conn, user_id, out["batch"])
+                    finally:
+                        conn.close()
+                finally:
+                    with _lock:
+                        _running -= 1
+            with _lock:
+                if _runs.get(user_id) is token:
+                    if out.get("no_queries"):
+                        _notes[user_id] = "请先在设置中选择求职方向或完善求职画像"
+                    elif out.get("skipped"):
+                        _notes[user_id] = out["skipped"]
+                    elif not out.get("saved"):
+                        _notes[user_id] = "暂未找到合适的 X 博主，请稍后重试"
+        except BloggerError as exc:
+            with _lock:
+                if _runs.get(user_id) is token:
+                    _notes[user_id] = str(exc)[:100]
+        except Exception:  # noqa: BLE001 - say so on the page; never take the site down
+            with _lock:
+                if _runs.get(user_id) is token:
+                    _notes[user_id] = "获取失败，请稍后重试"
         finally:
-            conn.close()
+            with _lock:
+                if _runs.get(user_id) is token:
+                    _looking.pop(user_id, None)
+                    _started.pop(user_id, None)
+                    _runs.pop(user_id, None)
+                    _threads.pop(user_id, None)
 
-    threading.Thread(target=work, name=f"bloggers-{user_id}", daemon=True).start()
+    worker = threading.Thread(target=work, name=f"bloggers-{user_id}", daemon=True)
+    with _lock:
+        if _runs.get(user_id) is token:
+            _threads[user_id] = worker
+    worker.start()
+    return True
+
+
+def start_suggesting_in_background(settings: Settings, user_id: int) -> None:
+    """Right after the interview: the first blogger suggestions for this account, using the shared batch runner."""
+    if settings.x_bearer_token:
+        start(settings, user_id)

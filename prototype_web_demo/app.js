@@ -133,7 +133,8 @@
     allHides: false, // 设置 lists all of them
     weightMenu: null, // {field, key} while a 求职意向 weight menu is open
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
-    bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
+    bloggerPick: window.DEMO_BLOGGER_PICK || { items: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })), looking: "", note: "" },
+    bloggerSuggestions: ((window.DEMO_BLOGGER_PICK && window.DEMO_BLOGGER_PICK.items) || window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
     addingBlogger: false,
     draftDropped: new Set(), // recommended companies unticked on the interview's card
     sources: (window.DEMO_SOURCES || demoSources()).map(s => ({ ...s })),
@@ -1077,6 +1078,7 @@
       }
       render();
       awaitNewCompanies();
+  awaitNewBloggers();
     }).catch(err => {
       pickPollStarted = 0;
       pickPollErrors = 0;
@@ -1125,6 +1127,7 @@
           renderWhenIdle();
         }
         awaitNewCompanies();
+  awaitNewBloggers();
       }).catch(() => {
         pickPollErrors += 1;
         if (pickPollErrors >= PICK_MAX_ERRORS) {
@@ -1132,6 +1135,7 @@
           return;
         }
         awaitNewCompanies();
+  awaitNewBloggers();
       });
     }, PICK_POLL_MS);
   }
@@ -1375,11 +1379,51 @@
     return reloadJobs().then(relayout).catch(() => {}); // it is deleted either way; the jobs follow at the next load
   }
 
-  // X 博主 on the 数据源 page: add by @handle or profile link, review followed accounts, and decide suggestions.
-  function renderBloggers() {
-    const mine = state.bloggers, sugg = state.bloggerSuggestions;
-    const full = mine.length >= OWN_MAX.bloggers;
+  // X 博主 on the 数据源 page: add by @handle or profile link, review followed accounts, and browse recommendations in batches.
+  function renderBloggerCard(b) {
     const fans = n => (n == null ? "" : n >= 10000 ? `${+(n / 10000).toFixed(1)} 万关注者` : `${n} 关注者`);
+    const meta = [`@${b.username}`, fans(b.followers)].filter(Boolean).join(" · ");
+    const initial = ((b.name || b.username).match(/[\p{L}\p{N}]/u) || ["X"])[0].toUpperCase();
+    return `
+      <article class="co-card">
+        <div class="co-top">
+          <span class="co-mark is-plain" aria-hidden="true"><b>${esc(initial)}</b></span>
+          <div class="co-id"><b>${esc(b.name || b.username)}</b><span>${esc(meta)}</span></div>
+        </div>
+        ${b.why || b.description ? `<p class="co-why">${esc(b.why || b.description)}</p>` : ""}
+        <div class="co-foot">
+          <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">${icon("plus", 14, "", 2.4)}关注</button>
+          <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
+          ${b.sampleUrl ? `<a class="co-site" href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例${icon("arrowUpRight", 13, "", 2.2)}</a>` : ""}
+        </div>
+      </article>`;
+  }
+  function renderBloggerSuggestions() {
+    if (!API) return "";
+    const list = state.bloggerSuggestions, p = state.bloggerPick || {};
+    const xReady = p.xReady !== false;
+    const retry = !list.length && isPickRetry(p.note);
+    const next = p.looking
+      ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
+      : `<button class="pill pill-light pill-sm" data-action="next-bloggers" ${xReady ? "" : "disabled"}>${icon("rotate", 14)}${list.length ? "换一批" : retry ? "重新获取" : "获取推荐"}</button>`;
+    const hint = p.looking
+      ? (list.length ? "" : "正在从 X 检索您领域内常发岗位信息的博主，预计需要一分钟")
+      : !xReady
+        ? "X 尚未接入，暂无法推荐博主"
+        : p.note || (list.length ? "" : "系统将根据您的求职方向与画像，在 X 上为您推荐常发岗位信息的博主");
+    return `
+      <section class="rp-sec reveal" style="--i:5">
+        <div class="pick-head" id="blogger-pick-head"><h2 class="rp-h2">推荐 X 博主${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
+        ${hint ? `<p class="pick-hint${!p.looking && isPickErr(p.note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
+        <div class="co-grid">
+          ${p.looking && !list.length ? [0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("") : list.map(renderBloggerCard).join("")}
+        </div>
+        ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-bloggers" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
+      </section>`;
+  }
+  function renderBloggers() {
+    const mine = state.bloggers;
+    const full = mine.length >= OWN_MAX.bloggers;
     const row = (b, name, sub, note, acts) => `
       <div class="blg-row">
         <span class="co-mark is-plain" aria-hidden="true"><b>${esc(((name || b.username).match(/[\p{L}\p{N}]/u) || ["X"])[0].toUpperCase())}</b></span>
@@ -1396,12 +1440,89 @@
             <button class="pill pill-dark pill-sm" data-action="add-blogger" ${full || state.addingBlogger ? "disabled" : ""}>${state.addingBlogger ? `${icon("loader", 14, "spin")}添加中` : `${icon("plus", 14, "", 2.4)}添加`}</button>
           </div>
           ${mine.map(b => row(b, b.name, esc(b.description || "已关注"), b.jobs ? `${b.jobs} 个岗位` : "暂无岗位", delButton("del-blogger", b.username, `@${b.username}`))).join("")}
-          ${sugg.map(b => row(b, b.name, `${esc(b.why || b.description)}${b.sampleUrl ? ` <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例</a>` : ""}`, fans(b.followers), `
-            <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
-            <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>`)).join("")}
-          ${!mine.length && !sugg.length ? `<p class="blg-empty">暂未关注 X 博主。添加后，系统将定期读取其最新内容并同步相关招聘信息。</p>` : ""}
+          ${!mine.length ? `<p class="blg-empty">暂未关注 X 博主。添加后，系统将定期读取其最新内容并同步相关招聘信息。</p>` : ""}
         </div>
-      </section>`;
+      </section>
+      ${renderBloggerSuggestions()}`;
+  }
+  function setBloggerPick(out) {
+    if (!out || !Array.isArray(out.items)) return;
+    state.bloggerSuggestions = out.items;
+    state.bloggerPick = out;
+  }
+  function nextBloggers(fromTheEnd) {
+    bloggerPollStarted = Date.now();
+    bloggerPollErrors = 0;
+    state.bloggerPick = { ...(state.bloggerPick || {}), looking: "正在检索 X 帖子", note: "" };
+    render();
+    if (fromTheEnd) document.getElementById("blogger-pick-head")?.scrollIntoView({ block: "start" });
+    api("POST", "/api/blogger-suggestions/next").then(out => {
+      setBloggerPick(out);
+      if (!(state.bloggerPick && state.bloggerPick.looking)) {
+        bloggerPollStarted = 0;
+        bloggerPollErrors = 0;
+      }
+      render();
+      awaitNewBloggers();
+    }).catch(err => {
+      bloggerPollStarted = 0;
+      bloggerPollErrors = 0;
+      const msg = err.message || "获取失败，请稍后重试";
+      state.bloggerPick = { ...(state.bloggerPick || {}), looking: "", note: state.bloggerSuggestions.length ? (state.bloggerPick.note || "") : msg };
+      render();
+      toast(msg);
+    });
+  }
+  let bloggerTimer = null, bloggerPollStarted = 0, bloggerPollErrors = 0;
+  function stopBloggerPolling(note) {
+    clearTimeout(bloggerTimer);
+    bloggerTimer = null;
+    bloggerPollStarted = 0;
+    bloggerPollErrors = 0;
+    if (note) {
+      state.bloggerPick = { ...(state.bloggerPick || {}), looking: "", note };
+      renderWhenIdle();
+    }
+  }
+  function awaitNewBloggers() {
+    clearTimeout(bloggerTimer);
+    const p = state.bloggerPick || {};
+    if (!p.looking) {
+      bloggerPollStarted = 0;
+      bloggerPollErrors = 0;
+      return;
+    }
+    if (!bloggerPollStarted) bloggerPollStarted = Date.now();
+    if (Date.now() - bloggerPollStarted >= PICK_MAX_WAIT_MS) {
+      stopBloggerPolling("加载超时，暂未获取到推荐结果，请稍后重试");
+      return;
+    }
+    bloggerTimer = setTimeout(() => {
+      api("GET", "/api/bloggers").then(out => {
+        if (!out || !Array.isArray(out.followed)) throw new Error("bad response");
+        bloggerPollErrors = 0;
+        const pick = out.pick || { items: out.suggestions || [], looking: "", note: "" };
+        if (!pick.looking) {
+          state.bloggers = out.followed;
+          setBloggerPick(pick);
+          stopBloggerPolling("");
+          renderWhenIdle();
+          return;
+        }
+        if (pick.looking !== (state.bloggerPick && state.bloggerPick.looking)) {
+          state.bloggerPick = { ...(state.bloggerPick || {}), looking: pick.looking };
+          renderWhenIdle();
+        }
+        awaitNewBloggers();
+      }).catch(() => {
+        bloggerPollErrors += 1;
+        if (bloggerPollErrors >= PICK_MAX_ERRORS) {
+          stopBloggerPolling("网络异常，暂无法获取推荐状态，请稍后重试");
+          return;
+        }
+        awaitNewBloggers();
+      });
+    }, PICK_POLL_MS);
   }
   function addBlogger() {
     if (!API || state.addingBlogger) return;
@@ -1447,6 +1568,7 @@
     if (!b) return;
     api("POST", `/api/blogger-suggestions/${b.id}/${decision}`).then(() => refreshBloggers()).then(() => {
       render();
+      awaitNewBloggers();
       toast(decision === "accept" ? `已关注 @${b.username}，将于下次检索时同步其最新内容` : "已不再推荐该博主");
     }).catch(err => toast(err.message || "保存失败，请稍后重试"));
   }
@@ -3724,7 +3846,8 @@
     return api("GET", "/api/bloggers").then(out => {
       if (!out || !Array.isArray(out.followed)) return;
       state.bloggers = out.followed;
-      state.bloggerSuggestions = out.suggestions || [];
+      if (out.pick) setBloggerPick(out.pick);
+      else state.bloggerSuggestions = out.suggestions || [];
     });
   }
   function refreshFollowing() {
@@ -4700,6 +4823,9 @@
       case "dismiss-blogger":
         decideBlogger(id, "dismiss");
         break;
+      case "next-bloggers":
+        nextBloggers(el.dataset.val === "end");
+        break;
       case "toggle-draft-pick":
         toggleSet(state.draftDropped, el.dataset.val);
         render();
@@ -5003,6 +5129,7 @@
   window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
   tickClock();
   awaitNewCompanies();
+  awaitNewBloggers();
   if (state.hides.thinking) refreshHides();
   if (bound) toast(bound === "github" ? "GitHub 绑定成功，可用于登录" : "该 GitHub 账号已绑定其他账号");
   if (CHAT_APP) {
