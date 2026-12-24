@@ -194,18 +194,29 @@ def run_x(conn: sqlite3.Connection, settings: Settings, prefs: dict, http: httpx
 
 
 def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm: GLMClient, run_id: int) -> dict:
+    from .agent import get_state
+
     summary = {"fetched": 0, "jobs": 0, "new": 0, "existing": 0}
+    stopped = lambda: bool(get_state(conn, "x")["stop"])  # noqa: E731
     try:
         posts: dict[str, dict] = {}
         users: dict[str, dict] = {}
         newest: dict[str, str] = {}
         for q in everyones_queries(conn):
+            if stopped():
+                summary["stopped"] = True
+                finish_run(conn, run_id, True, summary)
+                return summary
             data, found_users, newest_id = search(http, settings.x_bearer_token, q["query"], _since(conn, q["label"]))
             for post in data:
                 posts.setdefault(post["id"], post)
             users.update(found_users)
             if newest_id:
                 newest[q["label"]] = newest_id
+        if stopped():
+            summary["stopped"] = True
+            finish_run(conn, run_id, True, summary)
+            return summary
         summary["fetched"] = len(posts)
         known = {r["external_id"] for r in conn.execute("SELECT external_id FROM jobs WHERE source = 'x'")}
         known |= {r["external_id"] for r in conn.execute("SELECT external_id FROM expired_jobs WHERE source = 'x'")}
@@ -225,6 +236,10 @@ def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm
             conn.commit()
             summary["new"] += counts["new"]
             summary["existing"] += counts["updated"] + counts["unchanged"] + counts["duplicate"]
+        if stopped():
+            summary["stopped"] = True
+            finish_run(conn, run_id, True, summary)
+            return summary
         for label, newest_id in newest.items():  # only after everything was stored, so a failed day is fetched again
             _remember(conn, label, newest_id)
         from .bloggers import read as read_bloggers
@@ -241,7 +256,7 @@ def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm
 def start_x_in_background(settings: Settings) -> None:
     """现在搜一次: search, store, then score what came in, in a thread of the API process."""
     from . import db
-    from .agent import set_state
+    from .agent import get_state, set_state
     from .pipeline import score_pending, scoring_users
     from .userprefs import user_settings
 
@@ -251,7 +266,9 @@ def start_x_in_background(settings: Settings) -> None:
             prefs = user_settings(conn)
             with httpx.Client(timeout=settings.http_timeout, follow_redirects=True) as http:
                 llm = GLMClient(settings, conn)
-                run_x(conn, settings, prefs, http, llm)
+                summary = run_x(conn, settings, prefs, http, llm)
+                if summary.get("stopped") or get_state(conn, "x")["stop"]:
+                    return
                 set_state(conn, "x", phase="评分中")
                 for uid in scoring_users(conn):
                     score_pending(conn, llm, user_settings(conn, uid), settings.score_model,
@@ -259,7 +276,7 @@ def start_x_in_background(settings: Settings) -> None:
         except Exception:  # noqa: BLE001 - the run is recorded by run_x; never take the API down
             pass
         finally:
-            set_state(conn, "x", running=0, phase=None)
+            set_state(conn, "x", running=0, stop=0, phase=None)
             conn.close()
 
     threading.Thread(target=work, name="x-run", daemon=True).start()

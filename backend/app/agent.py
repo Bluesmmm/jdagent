@@ -582,7 +582,8 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
     x_last = None
     if x_run:
         summary = json.loads(x_run["summary"] or "{}")
-        x_last = {"ago": ago(x_run["finished_at"], now)[0], "status": "ok" if x_run["ok"] else "error",
+        x_last = {"ago": ago(x_run["finished_at"], now)[0],
+                  "status": "stopped" if summary.get("stopped") else ("ok" if x_run["ok"] else "error"),
                   "jobs": summary.get("jobs", 0), "new": summary.get("new", 0), "fetched": summary.get("fetched", 0)}
     x_state = get_state(conn, "x")
     rows.append({"key": "x", "name": "X 直招", "kind": "auto" if x_ready else "soon",

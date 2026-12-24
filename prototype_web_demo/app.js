@@ -1259,7 +1259,7 @@
   function lastRun(src) {
     const r = src.lastRun;
     if (!r) return [src.kind === "auto" ? "尚未更新" : "尚未检索", "", false];
-    if (src.key === "x") return [r.ago, r.status === "error" ? "检索失败" : `检索 ${r.fetched} 条，${r.jobs} 条为招聘`, r.status === "error"];
+    if (src.key === "x") return [r.ago, r.status === "error" ? "检索失败" : r.status === "stopped" ? "已中止" : `检索 ${r.fetched} 条，${r.jobs} 条为招聘`, r.status === "error"];
     if (src.kind === "auto") return [r.ago, r.failed ? `${r.failed} 家更新失败` : "全部更新成功", !!r.failed];
     const said = {
       ok: r.note === "暂无新岗位" ? "暂无新岗位" : `浏览 ${r.opened || 0} 个，收录 ${r.kept || 0} 个`,
@@ -1275,7 +1275,9 @@
   function sourceState(src) {
     if (src.kind === "soon") return { chip: ["即将支持", "muted"] };
     if (src.key === "x" && src.enabled) {
-      return src.state && src.state.running ? { chip: ["检索中", "accent"] } : { chip: ["每日自动", "ok"], actions: [["xrun", "立即检索"]] };
+      return src.state && src.state.running
+        ? { chip: ["检索中", "accent"], actions: [["xstop", "停止"], ["xdisable", "停用检索"]] }
+        : { chip: ["每日自动", "ok"], actions: [["xrun", "立即检索"], ["xdisable", "停用检索"]] };
     }
     if (src.kind === "auto") return { chip: src.enabled ? ["自动", "ok"] : null };
     if (!src.enabled) return { chip: null };
@@ -1293,7 +1295,7 @@
     const max = Math.max(1, ...src.week), week = src.week.reduce((x, y) => x + y, 0);
     const [when, said, bad] = lastRun(src);
     const acts = on ? st.actions || [] : src.kind === "login" && src.state && src.state.loggedIn === true ? [["logout", "退出登录"]] : [];
-    const main = new Set(["run", "xrun", "login", "check", "stop"]);
+    const main = new Set(["run", "xrun", "xstop", "login", "check", "stop"]);
     return `
       <article class="src-row ${on ? "is-on" : ""}">
         <span class="co-mark is-plain" aria-hidden="true">${src.key === "web" ? icon("building", 19, "", 1.8) : `<b>${SOURCE_MARKS[src.key] || esc(src.name[0])}</b>`}</span>
@@ -1309,7 +1311,7 @@
           ${run ? `<b>${esc(run.phase)}${run.total ? `<small>${run.done}/${run.total}</small>` : ""}</b><span class="src-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${run.total}" aria-valuenow="${run.done}"><i style="width:${Math.round(100 * run.done / Math.max(1, run.total))}%"></i></span>`
             : idle ? "—" : `<b>${esc(when)}</b>${said ? `<span class="${bad ? "is-bad" : ""}">${esc(said)}</span>` : ""}`}
         </div>
-        <div class="src-actions">${acts.map(([act, label]) => `<button class="${main.has(act) ? "pill pill-light pill-sm" : "link-btn"}" data-action="source-${act}" data-key="${src.key}">${act === "stop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>
+        <div class="src-actions">${acts.map(([act, label]) => `<button class="${main.has(act) ? "pill pill-light pill-sm" : "link-btn"}" data-action="source-${act}" data-key="${src.key}">${act === "stop" || act === "xstop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>
         <button class="src-switch" role="switch" aria-checked="${on}" aria-label="${esc(src.name)}" data-action="source-toggle" data-key="${src.key}" ${src.kind === "soon" ? "disabled" : ""}><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>
       </article>`;
   }
@@ -1631,7 +1633,7 @@
   // Saves the source switches; turning a site on is saved before the agent is started, so it sees the site on.
   function saveSources(next, message) {
     setSettings({ ...state.settings, sources: next });
-    state.sources.forEach(src => { if (src.kind !== "soon") src.enabled = src.kind === "auto" ? next[sourceSwitch(src)] !== false : next[sourceSwitch(src)] === true; });
+    state.sources.forEach(src => { if (src.kind !== "soon") src.enabled = src.key === "web" ? next[sourceSwitch(src)] !== false : next[sourceSwitch(src)] === true; });
     relayout();
     if (message) toast(message);
     if (!API) return Promise.resolve();
@@ -1657,7 +1659,7 @@
   const SIGNIN = window.DEMO_SIGNIN || { email: false, github: false };
   // What members may not do: what belongs to the whole board (X, Feishu). The sites they log in to (BOSS直聘, 脉脉,
   // LinkedIn), the companies they follow and their 推荐新公司 are their own.
-  const MEMBER_BLOCKED = new Set(["open-feishu", "open-feishu-batch", "confirm-feishu", "source-xrun"]);
+  const MEMBER_BLOCKED = new Set(["open-feishu", "open-feishu-batch", "confirm-feishu", "source-xrun", "source-xstop", "source-xdisable"]);
   // 设置 → 账号: your 昵称, the ways you sign in (邮箱, GitHub, 密码), 重新定制 and 退出登录. Other accounts are run on
   // the 平台 page.
   function renderAccountGroup() {
@@ -4231,8 +4233,9 @@
         if (!src || src.kind === "soon") break;
         const name = sourceSwitch(src);
         if (src.kind === "auto") {
-          const on = state.settings.sources[name] === false;
-          saveSources({ ...state.settings.sources, [name]: on }, on ? "已启用公司官网" : "已停用公司官网：停止更新，相关岗位不再显示").catch(() => {});
+          const on = !src.enabled;
+          saveSources({ ...state.settings.sources, [name]: on }, on ? `已启用${src.name}` : `已停用${src.name}：停止检索，相关岗位不再显示`).catch(() => {});
+          if (src.key === "x" && !on && src.state && src.state.running) api("POST", "/api/x/stop").catch(() => {});
         } else if (!src.enabled) {
           startLogin(src.key);
         } else {
@@ -4250,6 +4253,15 @@
       case "source-xrun":
         api("POST", "/api/x/run").then(() => { toast("已开始检索 X，预计需要两至三分钟"); refreshSources(false); }).catch(err => toast(err.message));
         break;
+      case "source-xstop":
+        api("POST", "/api/x/stop").then(() => { toast("当前步骤完成后将停止检索 X"); refreshSources(false); }).catch(err => toast(err.message));
+        break;
+      case "source-xdisable": {
+        const src = state.sources.find(x => x.key === "x");
+        saveSources({ ...state.settings.sources, "X 直招": false }, "已停用 X 直招：停止检索，相关岗位不再显示").catch(() => {});
+        if (src && src.state && src.state.running) api("POST", "/api/x/stop").catch(() => {});
+        break;
+      }
       case "source-run":
         api("POST", `/api/agent/${el.dataset.key}/run`).then(() => { toast("已开始检索，完成后将自动刷新"); refreshSources(false); }).catch(err => toast(err.message));
         break;

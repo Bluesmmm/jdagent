@@ -1106,10 +1106,19 @@ def x_run_now(request: Request, conn=Depends(get_conn)) -> dict:
         raise HTTPException(409, "请先启用 X 直招")
     if get_state(conn, "x")["running"]:
         raise HTTPException(409, "检索正在进行，请稍候")
-    set_state(conn, "x", running=1, phase="检索中")
+    set_state(conn, "x", running=1, stop=0, phase="检索中")
     start_x_in_background(settings)
     log_event(conn, request.state.user["id"], "x-run", "")
     return {"started": True}
+
+
+@app.post("/api/x/stop")
+def x_stop(request: Request, conn=Depends(get_conn)) -> dict:
+    """Stop an in-progress X run after its current step."""
+    _admin_only(request)
+    set_state(conn, "x", stop=1)
+    log_event(conn, request.state.user["id"], "x-stop", "")
+    return {"ok": True}
 
 
 def _site(site: str) -> str:
