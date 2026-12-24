@@ -93,10 +93,10 @@ def cmd_add(conn, args, settings) -> None:
     print(f"added job {job_id}")
 
 
-def _feishu(settings, http):
+def _feishu(settings, http, conn=None):
     from .feishu_sync import feishu_from_settings
 
-    target = feishu_from_settings(settings, http)
+    target = feishu_from_settings(settings, http, conn)
     if not target:
         raise SystemExit("飞书没配置：需要 FEISHU_BASE_TOKEN（或 FEISHU_TOKEN_FILE）、FEISHU_APP_TOKEN、FEISHU_TABLE_ID")
     return target
@@ -106,7 +106,7 @@ def cmd_sync_companies(conn, args, settings) -> None:
     from .feishu_sync import sync_companies
 
     with web_client(settings) as http:
-        print(json.dumps(sync_companies(conn, *_feishu(settings, http)), ensure_ascii=False, indent=2))
+        print(json.dumps(sync_companies(conn, *_feishu(settings, http, conn)), ensure_ascii=False, indent=2))
 
 
 def cmd_add_companies(conn, args, settings) -> None:
@@ -114,7 +114,7 @@ def cmd_add_companies(conn, args, settings) -> None:
 
     names = [n.strip() for n in args.names.split(",") if n.strip()]
     with web_client(settings) as http:
-        base, table = _feishu(settings, http)
+        base, table = _feishu(settings, http, conn)
         print(f"added {add_companies(base, table, names, industry=args.industry, size=args.size)} row(s) to Feishu")
 
 

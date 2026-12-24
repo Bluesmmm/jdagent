@@ -41,29 +41,48 @@ def score_everyone(conn, settings: Settings, llm: GLMClient) -> dict:
 
 
 def run_web(conn, settings: Settings) -> dict:
-    report: dict = {}
+    from . import custom_sources, memory
+    from .source_config import effective_web_config, is_due, mark_ran
+
+    report: dict = {"expiredHides": memory.expire_hidden_jobs(conn)}
     prefs = _settings(conn)
     web_on = prefs["sources"].get("官网") is not False  # 公司官网 can be switched off on the 数据源 page
+    web_cfg = effective_web_config(conn, settings)
+    web_due = is_due(conn, "web", web_cfg["intervalHours"])
     with web_client(settings) as http:
-        target = feishu_from_settings(settings, http)
-        if target:
-            try:
-                report["companies"] = sync_companies(conn, *target)
-            except FeishuError as exc:  # keep going with the last list
-                report["companies"] = {"error": str(exc)}
-        if web_on:  # companies people follow: find the careers sites not found yet, then read them with the rest
-            finder = Discovery(conn, http, GLMClient(settings, conn), settings.glm_api_key, settings.analysis_model,
-                               settings.analysis_fallback_model)
-            report["following"] = resolve_following(conn, finder)
-        report["collect"] = collect(conn, http) if web_on else {"skipped": "公司官网已关闭"}
-    report["placed"], report["paid"] = place_again(conn), pay_again(conn)
-    report["prune"] = prune_old_jobs(conn)
-    report["score"] = score_everyone(conn, settings, GLMClient(settings, conn))
-    report["research"] = research.every_round(conn, settings)
+        if web_due:
+            target = feishu_from_settings(settings, http, conn)
+            if target:
+                try:
+                    report["companies"] = sync_companies(conn, *target)
+                except FeishuError as exc:  # keep going with the last list
+                    report["companies"] = {"error": str(exc)}
+            if web_on:  # companies people follow: find the careers sites not found yet, then read them with the rest
+                finder = Discovery(conn, http, GLMClient(settings, conn), settings.glm_api_key, settings.analysis_model,
+                                   settings.analysis_fallback_model)
+                report["following"] = resolve_following(conn, finder)
+            report["collect"] = collect(conn, http) if web_on else {"skipped": "公司官网已关闭"}
+            mark_ran(conn, "web")
+        else:
+            report["collect"] = {"skipped": f"未到配置间隔（每 {web_cfg['intervalHours']} 小时）"}
+        report["custom"] = custom_sources.run_due_custom_sources(conn, http)
+    if web_due or report["custom"].get("new"):
+        report["placed"], report["paid"] = place_again(conn), pay_again(conn)
+    if web_due:
+        report["prune"] = prune_old_jobs(conn, days=web_cfg["jobMaxAgeDays"])
+    if web_due or report["custom"].get("new"):
+        report["score"] = score_everyone(conn, settings, GLMClient(settings, conn))
+    if web_due:
+        report["research"] = research.every_round(conn, settings)
     return report
 
 
 def run_x_search(conn, settings: Settings) -> dict:
+    from .source_config import effective_x_config, is_due
+
+    x_cfg = effective_x_config(conn, settings)
+    if not is_due(conn, "x", x_cfg["intervalHours"]):
+        return {"x": {"skipped": f"未到配置间隔（每 {x_cfg['intervalHours']} 小时）"}}
     prefs = _settings(conn)
     llm = GLMClient(settings, conn)
     with web_client(settings) as http:
@@ -103,7 +122,9 @@ def run_discover(conn, settings: Settings) -> dict:
             followed = conn.execute("SELECT COUNT(*) FROM user_bloggers WHERE user_id = ?", (uid,)).fetchone()[0]
             pending = conn.execute("SELECT COUNT(*) FROM blogger_suggestions WHERE user_id = ? AND status = 'new'",
                                    (uid,)).fetchone()[0]
-            if board.get("X 直招") is True and followed < BLOGGERS_ENOUGH and pending < PENDING_ENOUGH:
+            from .source_config import effective_x_token
+
+            if board.get("X 直招") is True and effective_x_token(conn, settings) and followed < BLOGGERS_ENOUGH and pending < PENDING_ENOUGH:
                 try:
                     report["bloggers"] = bloggers.suggest(conn, settings, http, llm, uid)
                 except Exception as exc:  # noqa: BLE001 - a bonus too

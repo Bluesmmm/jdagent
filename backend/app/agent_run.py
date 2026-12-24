@@ -137,9 +137,12 @@ def _scroll(page, expression: str, got: dict, sleep) -> None:
 
 def _visit(conn: sqlite3.Connection, settings: Settings, key: str, user_id: int, browser, sleep) -> dict:
     prefs = _settings(conn, user_id)
+    from .source_config import agent_default_max_open, login_override
     from .userprefs import get_profile
 
-    conf = plan(prefs, keywords=get_profile(conn, user_id)["keywords"])["sites"][key]
+    overrides = {k: login_override(conn, user_id, k) for k in SITES}
+    conf = plan(prefs, keywords=get_profile(conn, user_id)["keywords"], overrides=overrides,
+                default_max_open=agent_default_max_open(conn))["sites"][key]
     if not conf["enabled"]:
         return {"status": "off"}
     if not conf["searches"]:

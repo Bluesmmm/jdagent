@@ -67,7 +67,7 @@ SALARY_UNITS = {
 # The 设置 page's salary slider for each unit: (top of the scale, step). The scale is marked at thirds, so a third of
 # the top is a whole number of steps.
 SALARY_SLIDER = {
-    "CNY-year": (150, 10), "CNY-month": (60000, 1000), "HKD-month": (150000, 5000), "HKD-year": (1800000, 50000),
+    "CNY-year": (150, 1), "CNY-month": (60000, 1000), "HKD-month": (150000, 5000), "HKD-year": (1800000, 50000),
     "TWD-month": (300000, 5000), "MOP-month": (150000, 5000), "SGD-month": (24000, 500), "SGD-year": (300000, 10000),
     "MYR-month": (30000, 1000), "THB-month": (300000, 5000), "JPY-year": (3000, 50), "KRW-year": (30000, 500),
     "INR-year": (90, 2), "AUD-year": (300000, 10000), "NZD-year": (300000, 10000), "USD-year": (450000, 10000),
@@ -423,4 +423,4 @@ def total_score(dims: dict, directions: list[str], company_type: str | None, tex
 
 
 def verdict_for(total: int) -> str:
-    return "主投" if total >= 88 else "可试" if total >= 78 else "观望"
+    return "主投" if total >= 85 else "可试" if total >= 78 else "观望"

@@ -45,12 +45,21 @@ class XError(Exception):
     pass
 
 
-def queries(settings: dict, keywords=()) -> list[dict]:
+def queries(settings: dict, keywords=(), *, include_en: bool = True, include_cn: bool = True,
+            extra_queries=()) -> list[dict]:
     """One account's English and Chinese searches: hiring words plus its strongest directions and its own keywords; no
     reposts or replies. A query is labelled by its words, so the same search for two people is one search."""
-    found = [f"{hiring} ({' OR '.join(words)}) -is:retweet -is:reply"
-             for words, hiring in ((words_en(settings, keywords), HIRING_EN), (words_cn(settings, keywords), HIRING_CN)) if words]
-    found += filter(None, [where_they_want(settings, keywords)])
+    found: list[str] = []
+    if include_en and words_en(settings, keywords):
+        found.append(f"{HIRING_EN} ({' OR '.join(words_en(settings, keywords))}) -is:retweet -is:reply")
+    if include_cn and words_cn(settings, keywords):
+        found.append(f"{HIRING_CN} ({' OR '.join(words_cn(settings, keywords))}) -is:retweet -is:reply")
+    if include_en:
+        found += filter(None, [where_they_want(settings, keywords)])
+    for raw in extra_queries or ():
+        q = str(raw or "").strip()[:MAX_QUERY]
+        if q:
+            found.append(q)
     return [{"label": "q:" + hashlib.sha1(q.encode()).hexdigest()[:12], "query": q} for q in found]
 
 
@@ -78,21 +87,30 @@ def where_they_want(settings: dict, keywords=()) -> str | None:
     return None
 
 
-def everyones_queries(conn: sqlite3.Connection) -> list[dict]:
+def everyones_queries(conn: sqlite3.Connection, *, x_cfg: dict | None = None) -> list[dict]:
     """The searches of every account whose jobs are scored, each distinct search once."""
     from .pipeline import scoring_users
+    from .source_config import effective_x_config
     from .userprefs import get_profile, user_settings
 
+    cfg = x_cfg or effective_x_config(conn)
     out: dict[str, dict] = {}
     for uid in scoring_users(conn):
-        for q in queries(user_settings(conn, uid), get_profile(conn, uid)["keywords"]):
+        for q in queries(user_settings(conn, uid), get_profile(conn, uid)["keywords"],
+                         include_en=cfg["includeHiringEn"], include_cn=cfg["includeHiringCn"]):
             out.setdefault(q["label"], q)
+    for raw in cfg.get("extraQueries") or ():
+        q = str(raw or "").strip()[:MAX_QUERY]
+        if q:
+            lbl = "q:" + hashlib.sha1(q.encode()).hexdigest()[:12]
+            out.setdefault(lbl, {"label": lbl, "query": q})
     return list(out.values())
 
 
 def search(http: httpx.Client, bearer: str, query: str, since_id: str | None = None,
-           user_fields: str = "name,username,description,verified") -> tuple[list[dict], dict, str | None]:
-    params = {"query": query, "max_results": MAX_PER_QUERY, "expansions": "author_id",
+           user_fields: str = "name,username,description,verified",
+           max_results: int = MAX_PER_QUERY) -> tuple[list[dict], dict, str | None]:
+    params = {"query": query, "max_results": max(10, min(100, int(max_results))), "expansions": "author_id",
               "tweet.fields": "created_at,author_id,entities,lang,note_tweet", "user.fields": user_fields}
     if since_id:
         params["since_id"] = since_id
@@ -184,30 +202,38 @@ def _remember(conn: sqlite3.Connection, label: str, newest_id: str) -> None:
 def run_x(conn: sqlite3.Connection, settings: Settings, prefs: dict, http: httpx.Client, llm: GLMClient) -> dict:
     """One look at X: everyone's searches, then the bloggers people follow. Jobs it finds are stored; scoring happens
     with everything else. `prefs` gives the board's switches."""
-    if not settings.x_bearer_token:
+    from .source_config import effective_x_token
+
+    token = effective_x_token(conn, settings)
+    if not token:
         return {"skipped": "没有配置 X 的密钥"}
     if prefs["sources"].get("X 直招") is not True:
         return {"skipped": "X 直招没有打开"}
     run_id = start_run(conn, "x")
     with regions_wanted(everyone_regions(conn)):  # a post naming several cities is put where someone wants to work
-        return _run_x(conn, settings, http, llm, run_id)
+        return _run_x(conn, settings, http, llm, run_id, token=token)
 
 
-def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm: GLMClient, run_id: int) -> dict:
+def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm: GLMClient, run_id: int,
+           *, token: str | None = None) -> dict:
     from .agent import get_state
+    from .source_config import effective_x_config, effective_x_token, mark_ran
 
+    bearer = token or effective_x_token(conn, settings) or ""
+    x_cfg = effective_x_config(conn, settings)
     summary = {"fetched": 0, "jobs": 0, "new": 0, "existing": 0}
     stopped = lambda: bool(get_state(conn, "x")["stop"])  # noqa: E731
     try:
         posts: dict[str, dict] = {}
         users: dict[str, dict] = {}
         newest: dict[str, str] = {}
-        for q in everyones_queries(conn):
+        for q in everyones_queries(conn, x_cfg=x_cfg):
             if stopped():
                 summary["stopped"] = True
                 finish_run(conn, run_id, True, summary)
                 return summary
-            data, found_users, newest_id = search(http, settings.x_bearer_token, q["query"], _since(conn, q["label"]))
+            data, found_users, newest_id = search(http, bearer, q["query"], _since(conn, q["label"]),
+                                                  max_results=x_cfg["maxPerQuery"])
             for post in data:
                 posts.setdefault(post["id"], post)
             users.update(found_users)
@@ -246,6 +272,7 @@ def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm
 
         summary["bloggers"] = read_bloggers(conn, settings, http, llm)
         summary["new"] += summary["bloggers"].get("new", 0)
+        mark_ran(conn, "x")
         finish_run(conn, run_id, True, summary)
     except (XError, httpx.HTTPError, LLMError, ValueError) as exc:
         summary["error"] = str(exc)[:300]

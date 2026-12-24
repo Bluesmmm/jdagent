@@ -8,7 +8,7 @@
   // (any profession, anywhere), and its own salary unit. Opened as a plain file, the demo falls back to a few.
   const PLACES = window.DEMO_PLACES || [];
   const COUNTRIES = window.DEMO_COUNTRIES || [];
-  const UNITS = window.DEMO_UNITS || [{ key: "CNY-year", label: "万元/年", cnyYear: 10000, max: 150, step: 10 }];
+  const UNITS = window.DEMO_UNITS || [{ key: "CNY-year", label: "万元/年", cnyYear: 10000, max: 150, step: 1 }];
   const OWN_MAX = { directions: 12, companyTypes: 10, cities: 16, following: 30, bloggers: 30 };
   const DIMS = [
     ["direction", "方向", "岗位方向与您的目标方向的一致程度"],
@@ -80,7 +80,8 @@
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     alert: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>',
     menu: '<line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/>',
-    paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>'
+    paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+    loader: '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>'
   };
 
   /* ---------- State ---------- */
@@ -131,15 +132,24 @@
     following: (window.DEMO_FOLLOWING || []).map(f => ({ ...f })), // 关注的公司, with what the board found for each
     hides: window.DEMO_HIDES || { items: [], avoid: [] }, // 隐藏记录: what was hidden, why, and what it has in common
     asking: null, // the one the panel at the foot of the page asks about: a hides item, with `undo` or `everywhere`
-    allHides: false, // 设置 lists all of them
     weightMenu: null, // {field, key} while a 求职意向 weight menu is open
     tour: null, // {step} while the first-time feature tutorial is open
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerPick: window.DEMO_BLOGGER_PICK || { items: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })), looking: "", note: "" },
     bloggerSuggestions: ((window.DEMO_BLOGGER_PICK && window.DEMO_BLOGGER_PICK.items) || window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
+    bloggerKind: "curator",
     addingBlogger: false,
     draftDropped: new Set(), // recommended companies unticked on the interview's card
     sources: (window.DEMO_SOURCES || demoSources()).map(s => ({ ...s })),
+    sourceModal: null, // {key, name, kind: "login"|"shared", data, loading, saving, flags}
+    companies: null, // admin company careers URLs list inside the web source modal
+    companyEdit: null, // id being edited, or null when adding
+    customSources: [],
+    customForm: null, // {id: null|number, kind: "url"|"rss"|"api", saving}
+    customRunning: new Set(),
+    platformCfg: null,
+    platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false },
+    platformCfgSaving: false,
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
     live: null, // the server browser's page shown in that popup: {key, mode, ws, frame, status, message}
     platform: null, // the 平台 page's numbers (admins), loaded when it opens
@@ -206,7 +216,7 @@
     return job.scoresByResume[id] || job.scoresByResume[topResumeId(job)] || Object.values(job.scoresByResume)[0];
   }
   function byScore(a, b) { return scoreOf(b).total - scoreOf(a).total; }
-  function tier(n) { return n >= 88 ? "hi" : n >= 78 ? "mid" : "lo"; }
+  function tier(n) { return n >= 85 ? "hi" : n >= 78 ? "mid" : "lo"; }
 
   function shortName(j) { return j.companyShort || SHORT_NAMES[j.company] || j.company; }
   function shortSalary(j) {
@@ -1395,6 +1405,7 @@
     const max = Math.max(1, ...src.week), week = src.week.reduce((x, y) => x + y, 0);
     const [when, said, bad] = lastRun(src);
     const acts = on ? st.actions || [] : src.kind === "login" && src.state && src.state.loggedIn === true ? [["logout", "退出登录"]] : [];
+    const canConfig = API && (src.kind === "login" || (ADMIN && (src.key === "web" || src.key === "x")));
     const main = new Set(["run", "xrun", "xstop", "login", "check", "stop"]);
     return `
       <article class="src-row ${on ? "is-on" : ""}">
@@ -1411,7 +1422,7 @@
           ${run ? `<b>${esc(run.phase)}${run.total ? `<small>${run.done}/${run.total}</small>` : ""}</b><span class="src-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${run.total}" aria-valuenow="${run.done}"><i style="width:${Math.round(100 * run.done / Math.max(1, run.total))}%"></i></span>`
             : idle ? "—" : `<b>${esc(when)}</b>${said ? `<span class="${bad ? "is-bad" : ""}">${esc(said)}</span>` : ""}`}
         </div>
-        <div class="src-actions">${acts.map(([act, label]) => `<button class="${main.has(act) ? "pill pill-light pill-sm" : "link-btn"}" data-action="source-${act}" data-key="${src.key}">${act === "stop" || act === "xstop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}</div>
+        <div class="src-actions">${acts.map(([act, label]) => `<button class="${main.has(act) ? "pill pill-light pill-sm" : "link-btn"}" data-action="source-${act}" data-key="${src.key}">${act === "stop" || act === "xstop" ? icon("stop", 13, "", 2.4) : act === "check" || act === "login" ? icon("arrowUpRight", 13, "", 2.4) : ""}${esc(label)}</button>`).join("")}${canConfig ? `<button class="link-btn" data-action="source-config" data-key="${src.key}">配置</button>` : ""}</div>
         <button class="src-switch" role="switch" aria-checked="${on}" aria-label="${esc(src.name)}" data-action="source-toggle" data-key="${src.key}" ${src.kind === "soon" ? "disabled" : ""}><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>
       </article>`;
   }
@@ -1420,7 +1431,11 @@
     const sum = f => list.reduce((n, x) => n + f(x), 0);
     // What waits for the person: a site to log in to, or a verification to pass.
     const stuck = on.map(x => [x, sourceState(x).chip]).filter(([, c]) => c && (c[1] === "warn" || c[1] === "bad"));
-    const looks = Math.max(0, ...list.map(x => x.maxOpen || 0));
+    const loginList = list.filter(x => x.kind === "login");
+    const looks = Math.max(0, ...loginList.map(x => x.maxOpen || 0));
+    const webSrc = list.find(x => x.key === "web");
+    const webSched = (webSrc && webSrc.schedule) || "每 3 小时";
+    const loginSched = (loginList[0] && loginList[0].schedule) || "每日 9:30、15:30";
     const kpi = (label, n, note, cls = "") => `<div class="kpi"><span>${label}</span><b>${n}</b><em class="${cls}">${note}</em></div>`;
     return `
       <main class="page src-page ${state.animPage ? "anim-page" : ""}">
@@ -1437,9 +1452,9 @@
             <div class="src-row src-th" aria-hidden="true"><span></span><span>来源</span><span>看板岗位</span><span>近 7 天新增</span><span>最近检索</span><span></span><span>启用</span></div>
             ${list.map(renderSourceRow).join("")}
           </div>
-          <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? "公司官网每 3 小时更新一次；" : "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于每日 9:30、15:30 自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
+          <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? `公司官网${esc(webSched)}更新一次；` : "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于${esc(loginSched)}自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
         </section>
-        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}` : ""}
+        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}${renderCustomSources()}${ADMIN ? renderPlatformConfig() : ""}` : ""}
       </main>`;
   }
 
@@ -1476,6 +1491,10 @@
   }
 
   // X 博主 on the 数据源 page: add by @handle or profile link, review followed accounts, and browse recommendations in batches.
+  function bloggerKindBadge(kind) {
+    const hiring = kind === "hiring";
+    return `<span class="blg-kind ${hiring ? "is-hiring" : ""}">${hiring ? "团队/HR直招" : "行业汇总"}</span>`;
+  }
   function renderBloggerCard(b) {
     const fans = n => (n == null ? "" : n >= 10000 ? `${+(n / 10000).toFixed(1)} 万关注者` : `${n} 关注者`);
     const meta = [`@${b.username}`, fans(b.followers)].filter(Boolean).join(" · ");
@@ -1484,7 +1503,7 @@
       <article class="co-card">
         <div class="co-top">
           <span class="co-mark is-plain" aria-hidden="true"><b>${esc(initial)}</b></span>
-          <div class="co-id"><b>${esc(b.name || b.username)}</b><span>${esc(meta)}</span></div>
+          <div class="co-id"><div class="blg-card-head"><b>${esc(b.name || b.username)}</b>${bloggerKindBadge(b.kind)}</div><span>${esc(meta)}</span></div>
         </div>
         ${b.why || b.description ? `<p class="co-why">${esc(b.why || b.description)}</p>` : ""}
         <div class="co-foot">
@@ -1499,21 +1518,31 @@
     const list = state.bloggerSuggestions, p = state.bloggerPick || {};
     const xReady = p.xReady !== false;
     const retry = !list.length && isPickRetry(p.note);
+    const curators = list.filter(b => b.kind !== "hiring");
+    const hiring = list.filter(b => b.kind === "hiring");
     const next = p.looking
       ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
       : `<button class="pill pill-light pill-sm" data-action="next-bloggers" ${xReady ? "" : "disabled"}>${icon("rotate", 14)}${list.length ? "换一批" : retry ? "重新获取" : "获取推荐"}</button>`;
     const hint = p.looking
-      ? (list.length ? "" : "正在从 X 检索您领域内常发岗位信息的博主，预计需要一分钟")
+      ? (list.length ? "" : "正在从 X 检索行业汇总博主与活跃招聘的团队负责人、Staff 及公司 HR，预计需要一分钟")
       : !xReady
         ? "X 尚未接入，暂无法推荐博主"
-        : p.note || (list.length ? "" : "系统将根据您的求职方向与画像，在 X 上为您推荐常发岗位信息的博主");
+        : p.note || (list.length ? "" : "系统将根据您的求职方向与画像，拆分为「行业汇总博主」与「活跃招聘的团队负责人 / Staff」（含公司 HR）两类进行推荐");
+    const renderGroup = (title, sub, items, emptyText) => `
+      <div class="blg-group">
+        <div class="blg-group-head"><h3>${title}<small>${items.length}</small></h3>${sub ? `<span>${sub}</span>` : ""}</div>
+        ${items.length ? `<div class="co-grid">${items.map(renderBloggerCard).join("")}</div>` : `<p class="blg-group-empty">${emptyText}</p>`}
+      </div>`;
     return `
       <section class="rp-sec reveal" style="--i:5">
         <div class="pick-head" id="blogger-pick-head"><h2 class="rp-h2">推荐 X 博主${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
         ${hint ? `<p class="pick-hint${!p.looking && isPickErr(p.note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
-        <div class="co-grid">
-          ${p.looking && !list.length ? [0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("") : list.map(renderBloggerCard).join("")}
-        </div>
+        ${p.looking && !list.length
+          ? `<div class="co-grid">${[0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("")}</div>`
+          : list.length
+            ? renderGroup("行业汇总博主", "持续整理并转发多公司岗位机会", curators, "本批暂未筛出符合条件的行业汇总博主")
+              + renderGroup("活跃招聘的团队负责人 / Staff", "含团队负责人、核心成员及公司 HR / 招聘专员", hiring, "本批暂未筛出活跃招聘的团队负责人、Staff 或公司 HR")
+            : ""}
         ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-bloggers" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
       </section>`;
   }
@@ -1523,7 +1552,7 @@
     const row = (b, name, sub, note, acts) => `
       <div class="blg-row">
         <span class="co-mark is-plain" aria-hidden="true"><b>${esc(((name || b.username).match(/[\p{L}\p{N}]/u) || ["X"])[0].toUpperCase())}</b></span>
-        <div class="blg-main"><b>${esc(name || b.username)}<em>@${esc(b.username)}</em></b><span>${sub}</span></div>
+        <div class="blg-main"><b>${esc(name || b.username)}<em>@${esc(b.username)}</em>${bloggerKindBadge(b.kind)}</b><span>${sub}</span></div>
         <span class="blg-note">${note}</span>
         <div class="blg-acts">${acts}</div>
       </div>`;
@@ -1532,6 +1561,10 @@
         <div class="pick-head"><h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2>${full ? `<span class="blg-limit">已达上限 ${OWN_MAX.bloggers} 个</span>` : ""}</div>
         <div class="src-table">
           <div class="blg-add">
+            <select class="field blg-kind-sel" id="blogger-kind" data-select="bloggerKind" aria-label="博主类别" ${full || state.addingBlogger ? "disabled" : ""}>
+              <option value="curator" ${state.bloggerKind !== "hiring" ? "selected" : ""}>行业汇总</option>
+              <option value="hiring" ${state.bloggerKind === "hiring" ? "selected" : ""}>团队/HR直招</option>
+            </select>
             <input class="field blg-input" id="blogger-input" data-draft value="${esc(state.drafts["blogger-input"] || "")}" placeholder="输入 @账号 或 X 主页链接，例如 @ai_jobs" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="120" aria-label="X 博主账号" ${full || state.addingBlogger ? "disabled" : ""} />
             <button class="pill pill-dark pill-sm" data-action="add-blogger" ${full || state.addingBlogger ? "disabled" : ""}>${state.addingBlogger ? `${icon("loader", 14, "spin")}添加中` : `${icon("plus", 14, "", 2.4)}添加`}</button>
           </div>
@@ -1648,7 +1681,7 @@
     state.drafts["blogger-input"] = raw;
     state.addingBlogger = true;
     render();
-    api("POST", "/api/bloggers", { username: handle }).then(() => refreshBloggers()).then(() => {
+    api("POST", "/api/bloggers", { username: handle, kind: state.bloggerKind || "curator" }).then(() => refreshBloggers()).then(() => {
       state.drafts["blogger-input"] = "";
       toast(`已关注 @${handle}，将于下次检索时同步其最新内容`);
       return reloadJobs().catch(() => {});
@@ -1667,6 +1700,503 @@
       awaitNewBloggers();
       toast(decision === "accept" ? `已关注 @${b.username}，将于下次检索时同步其最新内容` : "已不再推荐该博主");
     }).catch(err => toast(err.message || "保存失败，请稍后重试"));
+  }
+
+  /* ---------- 数据源配置、自定义数据源与平台级配置 ---------- */
+  const CUSTOM_KIND_LABEL = { url: "网页抓取", rss: "RSS / Atom", api: "JSON 接口" };
+  const API_FIELD_KEYS = [
+    ["itemsPath", "列表路径", "例如 data.jobs"],
+    ["titleField", "职位字段", "例如 title"],
+    ["companyField", "公司字段", "例如 company.name"],
+    ["urlField", "链接字段", "例如 url"],
+    ["cityField", "城市字段", "例如 location"],
+    ["descriptionField", "描述字段", "例如 description"],
+    ["salaryField", "薪资字段", "例如 salary"],
+    ["postedAtField", "时间字段", "例如 published_at"],
+    ["idField", "ID 字段", "例如 id"]
+  ];
+  function parseLines(raw) {
+    return String(raw || "").split(/[\n,，、;；]+/).map(s => s.trim()).filter(Boolean);
+  }
+  function draftOr(id, fallback) {
+    return Object.prototype.hasOwnProperty.call(state.drafts, id) ? state.drafts[id] : String(fallback ?? "");
+  }
+  function loadSourcesExtras() {
+    if (!API) return;
+    api("GET", "/api/custom-sources").then(list => {
+      if (Array.isArray(list)) {
+        state.customSources = list;
+        renderWhenIdle();
+      }
+    }).catch(() => {});
+    if (ADMIN) {
+      api("GET", "/api/admin/platform-config").then(cfg => {
+        if (cfg && typeof cfg === "object") {
+          state.platformCfg = cfg;
+          seedPlatformDrafts(cfg);
+          renderWhenIdle();
+        }
+      }).catch(() => {});
+    }
+  }
+  function seedPlatformDrafts(cfg) {
+    const set = (id, v) => { state.drafts[id] = v == null ? "" : String(v); };
+    set("plat-feishu-app", cfg.feishuApp);
+    set("plat-feishu-table", cfg.feishuTable);
+    set("plat-feishu-token", "");
+    set("plat-x-token", "");
+    set("plat-x-max", cfg.xMaxPerQuery);
+    set("plat-x-interval", cfg.xIntervalHours);
+    set("plat-web-interval", cfg.careersIntervalHours);
+    set("plat-agent-times", Array.isArray(cfg.agentTimes) ? cfg.agentTimes.join(", ") : cfg.agentTimes);
+    set("plat-agent-max", cfg.agentDefaultMaxOpen);
+    set("plat-hide-days", cfg.hideRetentionDays);
+    set("plat-job-age", cfg.jobMaxAgeDays);
+    state.platformCfgFlags = { clearFeishuToken: false, clearXBearerToken: false };
+  }
+  function clearDraftPrefix(prefix) {
+    Object.keys(state.drafts).forEach(k => { if (k.startsWith(prefix)) delete state.drafts[k]; });
+  }
+  function openSourceConfig(key) {
+    const src = state.sources.find(x => x.key === key);
+    if (!src || !API) return;
+    const isShared = key === "web" || key === "x";
+    if (isShared && !ADMIN) return;
+    clearDraftPrefix("src-cfg-");
+    clearDraftPrefix("co-");
+    state.companyEdit = null;
+    state.companies = key === "web" ? null : [];
+    state.sourceModal = { key, name: src.name, kind: isShared ? "shared" : "login", data: null, loading: true, saving: false, flags: {} };
+    state.enter = "dialog";
+    render();
+    const path = isShared ? `/api/admin/sources/${key}/config` : `/api/sources/${key}/config`;
+    api("GET", path).then(cfg => {
+      if (!state.sourceModal || state.sourceModal.key !== key) return;
+      state.sourceModal.data = cfg;
+      state.sourceModal.loading = false;
+      if (isShared && key === "x") {
+        state.sourceModal.flags = { includeHiringEn: cfg.includeHiringEn !== false, includeHiringCn: cfg.includeHiringCn !== false };
+        state.drafts["src-cfg-x-max"] = String(cfg.maxPerQuery ?? 50);
+        state.drafts["src-cfg-x-interval"] = String(cfg.intervalHours ?? 24);
+        state.drafts["src-cfg-x-extra"] = (cfg.extraQueries || []).join("\n");
+      } else if (isShared && key === "web") {
+        state.drafts["src-cfg-web-interval"] = String(cfg.intervalHours ?? 3);
+        state.drafts["src-cfg-web-age"] = String(cfg.jobMaxAgeDays ?? 21);
+        state.drafts["src-cfg-web-timeout"] = String(cfg.timeoutSeconds ?? 25);
+      } else {
+        state.drafts["src-cfg-keywords"] = (cfg.keywords || []).join("\n");
+        state.drafts["src-cfg-cities"] = (cfg.cities || []).join(", ");
+        state.drafts["src-cfg-max-open"] = String(cfg.maxOpen ?? 10);
+        state.drafts["src-cfg-pause"] = String(cfg.pauseSeconds ?? 30);
+        if (key === "maimai") state.drafts["src-cfg-maimai-pages"] = String(cfg.maimaiPages ?? 5);
+        if (key === "linkedin") state.drafts["src-cfg-linkedin-per"] = String(cfg.linkedinPerLook ?? 3);
+      }
+      render();
+    }).catch(err => {
+      if (state.sourceModal && state.sourceModal.key === key) {
+        state.sourceModal.loading = false;
+        render();
+      }
+      toast(err.message || "加载配置失败");
+    });
+    if (key === "web") loadAdminCompanies();
+  }
+  function loadAdminCompanies() {
+    api("GET", "/api/admin/companies").then(list => {
+      if (Array.isArray(list)) {
+        state.companies = list;
+        if (state.sourceModal && state.sourceModal.key === "web") renderWhenIdle();
+      }
+    }).catch(err => toast(err.message || "加载公司列表失败"));
+  }
+  function closeSourceModal() {
+    state.sourceModal = null;
+    state.companyEdit = null;
+    state.sure = null;
+    render();
+  }
+  function saveSourceModal() {
+    const M = state.sourceModal;
+    if (!M || M.saving || M.loading) return;
+    const num = (id, fallback) => {
+      const n = Number(String(state.drafts[id] ?? "").trim());
+      return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback;
+    };
+    let body;
+    if (M.key === "web") {
+      body = {
+        intervalHours: num("src-cfg-web-interval", 3),
+        jobMaxAgeDays: num("src-cfg-web-age", 21),
+        timeoutSeconds: num("src-cfg-web-timeout", 25)
+      };
+    } else if (M.key === "x") {
+      body = {
+        maxPerQuery: num("src-cfg-x-max", 50),
+        intervalHours: num("src-cfg-x-interval", 24),
+        includeHiringEn: !!M.flags.includeHiringEn,
+        includeHiringCn: !!M.flags.includeHiringCn,
+        extraQueries: String(state.drafts["src-cfg-x-extra"] || "").split(/\n+/).map(s => s.trim()).filter(Boolean)
+      };
+    } else {
+      body = {
+        keywords: parseLines(state.drafts["src-cfg-keywords"]),
+        cities: parseLines(state.drafts["src-cfg-cities"]),
+        maxOpen: num("src-cfg-max-open", 10),
+        pauseSeconds: num("src-cfg-pause", 30)
+      };
+      if (M.key === "maimai") body.maimaiPages = num("src-cfg-maimai-pages", 5);
+      if (M.key === "linkedin") body.linkedinPerLook = num("src-cfg-linkedin-per", 3);
+    }
+    M.saving = true;
+    render();
+    const path = M.kind === "shared" ? `/api/admin/sources/${M.key}/config` : `/api/sources/${M.key}/config`;
+    api("PUT", path, body).then(() => {
+      toast(`已保存${M.name}配置`);
+      closeSourceModal();
+      refreshSources(false);
+    }).catch(err => {
+      if (state.sourceModal === M) { M.saving = false; render(); }
+      toast(err.message || "保存失败");
+    });
+  }
+  function saveAdminCompany() {
+    const name = String(state.drafts["co-name"] || "").trim();
+    const careersUrl = String(state.drafts["co-url"] || "").trim();
+    if (!name) { toast("请输入公司名称"); return; }
+    if (!careersUrl) { toast("请输入招聘页地址"); return; }
+    const body = {
+      name,
+      shortName: String(state.drafts["co-short"] || "").trim() || undefined,
+      companyType: String(state.drafts["co-type"] || "").trim() || undefined,
+      companySize: String(state.drafts["co-size"] || "").trim() || undefined,
+      careersUrl
+    };
+    const editId = state.companyEdit;
+    const req = editId ? api("PATCH", `/api/admin/companies/${editId}`, body) : api("POST", "/api/admin/companies", body);
+    req.then(() => {
+      toast(editId ? "已更新公司信息" : "已添加公司官网");
+      state.companyEdit = null;
+      clearDraftPrefix("co-");
+      loadAdminCompanies();
+      refreshSources(false);
+    }).catch(err => toast(err.message || "保存公司失败"));
+  }
+  function startEditCompany(cid) {
+    const c = (state.companies || []).find(x => String(x.id) === String(cid));
+    if (!c) return;
+    state.companyEdit = c.id;
+    state.drafts["co-name"] = c.name || "";
+    state.drafts["co-short"] = c.shortName || "";
+    state.drafts["co-type"] = c.companyType || "";
+    state.drafts["co-size"] = c.companySize || "";
+    state.drafts["co-url"] = c.careersUrl || "";
+    render();
+    document.getElementById("co-name")?.focus({ preventScroll: true });
+  }
+  function renderSourceModal() {
+    const M = state.sourceModal;
+    if (!M) return "";
+    const enter = state.enter === "dialog" ? "is-entering" : "";
+    let body = "";
+    if (M.loading) {
+      body = `<div class="login-wait">${icon("rotate", 16, "spin", 2.2)}正在加载配置…</div>`;
+    } else if (M.key === "web") {
+      const cos = state.companies;
+      body = `
+        <div class="form">
+          <div class="form-3">
+            <label class="form-row"><span>检索间隔（小时）</span><input class="field" id="src-cfg-web-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("src-cfg-web-interval", 3))}" /></label>
+            <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="src-cfg-web-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("src-cfg-web-age", 21))}" /></label>
+            <label class="form-row"><span>请求超时（秒）</span><input class="field" id="src-cfg-web-timeout" type="number" min="10" max="60" data-draft value="${esc(draftOr("src-cfg-web-timeout", 25))}" /></label>
+          </div>
+          <div class="co-admin">
+            <div class="co-admin-head"><b>公司官网列表${Array.isArray(cos) ? `<small>${cos.length}</small>` : ""}</b><span>修改后于下次自动更新生效</span></div>
+            <div class="co-admin-form">
+              <input class="field" id="co-name" data-draft value="${esc(draftOr("co-name", ""))}" placeholder="公司名称" />
+              <input class="field" id="co-short" data-draft value="${esc(draftOr("co-short", ""))}" placeholder="简称（选填）" />
+              <input class="field" id="co-type" data-draft value="${esc(draftOr("co-type", ""))}" placeholder="类型（选填）" />
+              <input class="field" id="co-size" data-draft value="${esc(draftOr("co-size", ""))}" placeholder="规模（选填）" />
+              <input class="field co-url-input" id="co-url" data-draft value="${esc(draftOr("co-url", ""))}" placeholder="招聘页链接（https://...）" />
+              <div class="co-form-acts">
+                <button class="pill pill-dark pill-sm" data-action="co-save">${state.companyEdit ? "保存修改" : "添加公司"}</button>
+                ${state.companyEdit ? `<button class="pill pill-ghost pill-sm" data-action="co-cancel-edit">取消</button>` : ""}
+              </div>
+            </div>
+            <div class="co-admin-list">
+              ${cos === null ? `<p class="blg-group-empty">正在加载公司列表…</p>`
+                : !cos.length ? `<p class="blg-group-empty">暂无公司官网记录</p>`
+                : cos.map(c => `
+                  <div class="co-admin-row ${c.active ? "" : "is-off"}">
+                    <div class="co-admin-main">
+                      <b>${esc(c.name)}${c.shortName ? `<em>${esc(c.shortName)}</em>` : ""}<span class="src-chip ${c.active ? "ok" : ""}">${c.active ? "启用" : "停用"}</span>${c.ats ? `<span class="src-chip">${esc(c.ats)}</span>` : ""}</b>
+                      <span>${esc(c.careersUrl || "未配置链接")}</span>
+                    </div>
+                    <div class="co-admin-acts">
+                      <button class="link-btn" data-action="co-edit" data-id="${c.id}">编辑</button>
+                      <button class="link-btn" data-action="co-toggle" data-id="${c.id}">${c.active ? "停用" : "启用"}</button>
+                      ${delButton("co-del", c.id, c.name)}
+                    </div>
+                  </div>`).join("")}
+            </div>
+          </div>
+        </div>`;
+    } else if (M.key === "x") {
+      const cfg = M.data || {};
+      body = `
+        <div class="form">
+          <p class="pick-hint">X Bearer Token 状态：<b>${cfg.tokenConfigured ? "已配置" : "未配置"}</b>（可在下方「平台级配置」中管理密钥）。</p>
+          <div class="form-2">
+            <label class="form-row"><span>每次查询条数（10–100）</span><input class="field" id="src-cfg-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("src-cfg-x-max", 50))}" /></label>
+            <label class="form-row"><span>检索间隔（小时，1–72）</span><input class="field" id="src-cfg-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("src-cfg-x-interval", 24))}" /></label>
+          </div>
+          <div class="cfg-checks">
+            <label class="cfg-check"><input type="checkbox" data-src-flag="includeHiringEn" ${M.flags.includeHiringEn ? "checked" : ""} /><span>包含英文招聘查询</span></label>
+            <label class="cfg-check"><input type="checkbox" data-src-flag="includeHiringCn" ${M.flags.includeHiringCn ? "checked" : ""} /><span>包含中文招聘查询</span></label>
+          </div>
+          <label class="form-row"><span>附加查询语句（每行一条，选填）</span><textarea class="field" id="src-cfg-x-extra" rows="3" data-draft placeholder="例如: &quot;LLM engineer&quot; hiring -is:retweet">${esc(draftOr("src-cfg-x-extra", ""))}</textarea></label>
+        </div>`;
+    } else {
+      body = `
+        <div class="form">
+          <label class="form-row"><span>搜索关键词（每行或逗号分隔，留空按画像自动生成）</span><textarea class="field" id="src-cfg-keywords" rows="3" data-draft placeholder="例如：大模型算法、AI Agent、后训练">${esc(draftOr("src-cfg-keywords", ""))}</textarea></label>
+          <label class="form-row"><span>目标城市（逗号分隔，留空按求职偏好自动生成）</span><input class="field" id="src-cfg-cities" data-draft value="${esc(draftOr("src-cfg-cities", ""))}" placeholder="例如：北京, 上海, 新加坡" /></label>
+          <div class="form-2">
+            <label class="form-row"><span>每次最多浏览岗位数（1–30）</span><input class="field" id="src-cfg-max-open" type="number" min="1" max="30" data-draft value="${esc(draftOr("src-cfg-max-open", 10))}" /></label>
+            <label class="form-row"><span>每页停留时间（秒，10–180）</span><input class="field" id="src-cfg-pause" type="number" min="10" max="180" data-draft value="${esc(draftOr("src-cfg-pause", 30))}" /></label>
+          </div>
+          ${M.key === "maimai" ? `<label class="form-row"><span>每个关键词翻页数（1–20）</span><input class="field" id="src-cfg-maimai-pages" type="number" min="1" max="20" data-draft value="${esc(draftOr("src-cfg-maimai-pages", 5))}" /></label>` : ""}
+          ${M.key === "linkedin" ? `<label class="form-row"><span>每个地区浏览岗位数（1–10）</span><input class="field" id="src-cfg-linkedin-per" type="number" min="1" max="10" data-draft value="${esc(draftOr("src-cfg-linkedin-per", 3))}" /></label>` : ""}
+        </div>`;
+    }
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="source-cfg-close">
+        <div class="dialog dialog-src ${M.key === "web" ? "is-wide" : ""} ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="src-cfg-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("sliders", 20, "", 2.1)}</span>
+            <div><h2 id="src-cfg-title">配置${esc(M.name)}</h2><p>${M.kind === "shared" ? "平台共享配置，仅管理员可修改" : "仅对您个人的检索任务生效"}</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="source-cfg-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          ${body}
+          <div class="dialog-foot">
+            <button class="pill pill-light" data-action="source-cfg-close">取消</button>
+            <button class="pill pill-dark" data-action="source-cfg-save" ${M.loading || M.saving ? "disabled" : ""}>${M.saving ? "保存中…" : "保存配置"}</button>
+          </div>
+        </div>
+      </div>`;
+  }
+  function openCustomForm(item) {
+    clearDraftPrefix("cs-");
+    state.customForm = { id: item ? item.id : null, kind: item ? item.kind : "url", saving: false };
+    state.drafts["cs-name"] = item ? item.name || "" : "";
+    state.drafts["cs-url"] = item ? item.url || "" : "";
+    state.drafts["cs-company"] = item ? item.companyName || "" : "";
+    state.drafts["cs-city"] = item ? item.city || "" : "";
+    state.drafts["cs-interval"] = String(item ? item.intervalHours || 24 : 24);
+    const cfg = (item && item.config) || {};
+    API_FIELD_KEYS.forEach(([k]) => { state.drafts[`cs-${k}`] = cfg[k] || ""; });
+    render();
+    document.getElementById("cs-name")?.focus({ preventScroll: true });
+  }
+  function saveCustomSource() {
+    const F = state.customForm;
+    if (!F || F.saving) return;
+    const name = String(state.drafts["cs-name"] || "").trim();
+    const url = String(state.drafts["cs-url"] || "").trim();
+    if (!name) { toast("请输入数据源名称"); return; }
+    if (!url) { toast("请输入数据源链接"); return; }
+    const interval = Number(String(state.drafts["cs-interval"] || "24").trim());
+    const config = {};
+    if (F.kind === "api") {
+      API_FIELD_KEYS.forEach(([k]) => {
+        const v = String(state.drafts[`cs-${k}`] || "").trim();
+        if (v) config[k] = v;
+      });
+    }
+    const body = {
+      name,
+      kind: F.kind,
+      url,
+      companyName: String(state.drafts["cs-company"] || "").trim(),
+      city: String(state.drafts["cs-city"] || "").trim(),
+      intervalHours: Number.isFinite(interval) && interval >= 1 ? Math.min(72, Math.round(interval)) : 24,
+      config
+    };
+    F.saving = true;
+    render();
+    const req = F.id ? api("PUT", `/api/custom-sources/${F.id}`, body) : api("POST", "/api/custom-sources", body);
+    req.then(() => {
+      toast(F.id ? "已更新自定义数据源" : "已添加自定义数据源");
+      state.customForm = null;
+      clearDraftPrefix("cs-");
+      loadSourcesExtras();
+    }).catch(err => {
+      if (state.customForm === F) { F.saving = false; render(); }
+      toast(err.message || "保存失败");
+    });
+  }
+  function runCustomSourceNow(cid) {
+    const id = Number(cid);
+    if (state.customRunning.has(id)) return;
+    state.customRunning.add(id);
+    render();
+    api("POST", `/api/custom-sources/${id}/run`).then(res => {
+      if (res.status === "ok") {
+        toast(`抓取完成：解析 ${res.parsed || 0} 条，新增 ${res.new || 0} 个岗位`);
+        if (res.new) reloadJobs().catch(() => {});
+      } else {
+        toast(res.error || "抓取失败");
+      }
+      loadSourcesExtras();
+    }).catch(err => toast(err.message || "抓取失败")).finally(() => {
+      state.customRunning.delete(id);
+      render();
+    });
+  }
+  function renderCustomSources() {
+    const list = state.customSources || [];
+    const F = state.customForm;
+    return `
+      <section class="rp-sec reveal" style="--i:6">
+        <div class="pick-head">
+          <h2 class="rp-h2">自定义数据源${list.length ? `<small>${list.length}</small>` : ""}</h2>
+          ${F ? "" : `<button class="pill pill-dark pill-sm" data-action="cs-new">${icon("plus", 14, "", 2.4)}新增数据源</button>`}
+        </div>
+        <div class="src-table">
+          ${F ? `
+            <div class="cs-form form">
+              <div class="form-3">
+                <label class="form-row"><span>名称</span><input class="field" id="cs-name" data-draft value="${esc(draftOr("cs-name", ""))}" placeholder="例如：某实验室招聘订阅" /></label>
+                <label class="form-row"><span>类型</span><select class="field" id="cs-kind" data-select="csKind">
+                  <option value="url" ${F.kind === "url" ? "selected" : ""}>网页抓取（HTML / JSON-LD）</option>
+                  <option value="rss" ${F.kind === "rss" ? "selected" : ""}>RSS / Atom 订阅</option>
+                  <option value="api" ${F.kind === "api" ? "selected" : ""}>JSON 接口</option>
+                </select></label>
+                <label class="form-row"><span>刷新间隔（小时）</span><input class="field" id="cs-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("cs-interval", 24))}" /></label>
+              </div>
+              <label class="form-row"><span>目标链接（仅允许公开 HTTPS/HTTP 地址）</span><input class="field" id="cs-url" data-draft value="${esc(draftOr("cs-url", ""))}" placeholder="https://example.com/jobs.xml" /></label>
+              <div class="form-2">
+                <label class="form-row"><span>默认公司名（选填）</span><input class="field" id="cs-company" data-draft value="${esc(draftOr("cs-company", ""))}" placeholder="留空则从内容中提取" /></label>
+                <label class="form-row"><span>默认城市（选填）</span><input class="field" id="cs-city" data-draft value="${esc(draftOr("cs-city", ""))}" placeholder="例如：上海 / Remote" /></label>
+              </div>
+              ${F.kind === "api" ? `
+                <div class="cs-api-fields">
+                  <p class="pick-hint">JSON 字段映射（点路径，均选填，留空时按常见字段名自动识别）</p>
+                  <div class="form-3">
+                    ${API_FIELD_KEYS.map(([k, label, ph]) => `<label class="form-row"><span>${label}</span><input class="field" id="cs-${k}" data-draft value="${esc(draftOr(`cs-${k}`, ""))}" placeholder="${ph}" /></label>`).join("")}
+                  </div>
+                </div>` : ""}
+              <div class="cs-form-acts">
+                <button class="pill pill-dark pill-sm" data-action="cs-save" ${F.saving ? "disabled" : ""}>${F.saving ? "保存中…" : F.id ? "保存修改" : "添加数据源"}</button>
+                <button class="pill pill-ghost pill-sm" data-action="cs-cancel">取消</button>
+              </div>
+            </div>` : ""}
+          ${list.map(s => {
+            const running = state.customRunning.has(s.id);
+            const statusText = s.lastStatus === "ok"
+              ? `上次抓取 ${s.lastCount || 0} 条`
+              : s.lastStatus === "error"
+                ? (s.lastError || "抓取失败")
+                : "尚未抓取";
+            return `
+              <div class="cs-row ${s.enabled ? "is-on" : ""}">
+                <div class="cs-main">
+                  <div class="src-head"><b>${esc(s.name)}</b><span class="src-chip">${esc(CUSTOM_KIND_LABEL[s.kind] || s.kind)}</span><span class="src-chip ${s.lastStatus === "error" ? "bad" : s.lastStatus === "ok" ? "ok" : ""}">${esc(statusText)}</span></div>
+                  <span>${esc(s.url)} · 每 ${s.intervalHours} 小时${s.companyName ? ` · ${esc(s.companyName)}` : ""}${s.city ? ` · ${esc(s.city)}` : ""}</span>
+                </div>
+                <div class="cs-acts">
+                  <button class="pill pill-light pill-sm" data-action="cs-run" data-id="${s.id}" ${running ? "disabled" : ""}>${running ? `${icon("rotate", 13, "spin", 2.2)}抓取中` : "立即抓取"}</button>
+                  <button class="link-btn" data-action="cs-edit" data-id="${s.id}">编辑</button>
+                  ${delButton("cs-del", s.id, s.name)}
+                </div>
+                <button class="src-switch" role="switch" aria-checked="${!!s.enabled}" aria-label="${esc(s.name)}" data-action="cs-toggle" data-id="${s.id}"><span class="switch ${s.enabled ? "is-on" : ""}" aria-hidden="true"></span></button>
+              </div>`;
+          }).join("")}
+          ${!list.length && !F ? `<p class="blg-empty">暂未添加自定义数据源。支持接入公开招聘网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口，系统将定期抓取并归入您的看板。</p>` : ""}
+        </div>
+      </section>`;
+  }
+  function savePlatformConfig() {
+    if (!ADMIN || state.platformCfgSaving) return;
+    const num = (id, fallback) => {
+      const n = Number(String(state.drafts[id] ?? "").trim());
+      return Number.isFinite(n) && n >= 1 ? Math.round(n) : fallback;
+    };
+    const flags = state.platformCfgFlags || {};
+    const body = {
+      feishuApp: String(state.drafts["plat-feishu-app"] ?? "").trim(),
+      feishuTable: String(state.drafts["plat-feishu-table"] ?? "").trim(),
+      feishuToken: String(state.drafts["plat-feishu-token"] ?? ""),
+      clearFeishuToken: !!flags.clearFeishuToken,
+      xBearerToken: String(state.drafts["plat-x-token"] ?? ""),
+      clearXBearerToken: !!flags.clearXBearerToken,
+      xMaxPerQuery: num("plat-x-max", 50),
+      xIntervalHours: num("plat-x-interval", 24),
+      careersIntervalHours: num("plat-web-interval", 3),
+      agentTimes: parseLines(state.drafts["plat-agent-times"]),
+      agentDefaultMaxOpen: num("plat-agent-max", 10),
+      hideRetentionDays: num("plat-hide-days", 3),
+      jobMaxAgeDays: num("plat-job-age", 21)
+    };
+    state.platformCfgSaving = true;
+    render();
+    api("PUT", "/api/admin/platform-config", body).then(cfg => {
+      state.platformCfg = cfg;
+      seedPlatformDrafts(cfg);
+      toast("已保存平台级配置");
+      refreshSources(false);
+      refreshHides();
+    }).catch(err => toast(err.message || "保存平台配置失败")).finally(() => {
+      state.platformCfgSaving = false;
+      render();
+    });
+  }
+  function renderPlatformConfig() {
+    const cfg = state.platformCfg;
+    const flags = state.platformCfgFlags || {};
+    const secretPlaceholder = s => s && s.configured ? `已配置（${s.source === "db" ? "数据库" : "环境变量"} ${s.masked || "***"}），留空保留原值` : "未配置，输入新密钥";
+    return `
+      <section class="rp-sec reveal" style="--i:7">
+        <div class="pick-head"><h2 class="rp-h2">平台级配置</h2><span class="blg-limit">仅管理员可见 · 密钥仅写入、不回显明文</span></div>
+        <div class="src-table plat-cfg">
+          ${!cfg ? `<p class="blg-empty">正在加载平台配置…</p>` : `
+            <div class="form">
+              <div class="form-2">
+                <label class="form-row"><span>飞书多维表格 App Token</span><input class="field" id="plat-feishu-app" data-draft value="${esc(draftOr("plat-feishu-app", cfg.feishuApp))}" placeholder="留空则使用环境变量" /></label>
+                <label class="form-row"><span>飞书多维表格 Table ID</span><input class="field" id="plat-feishu-table" data-draft value="${esc(draftOr("plat-feishu-table", cfg.feishuTable))}" placeholder="留空则使用环境变量" /></label>
+              </div>
+              <div class="form-2">
+                <div class="form-row">
+                  <span>飞书 Bearer Token</span>
+                  <input class="field" id="plat-feishu-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-feishu-token", ""))}" placeholder="${esc(secretPlaceholder(cfg.secrets && cfg.secrets.feishuToken))}" />
+                  <label class="cfg-check"><input type="checkbox" data-plat-flag="clearFeishuToken" ${flags.clearFeishuToken ? "checked" : ""} /><span>清除数据库中保存的飞书 Token</span></label>
+                </div>
+                <div class="form-row">
+                  <span>X Bearer Token</span>
+                  <input class="field" id="plat-x-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-x-token", ""))}" placeholder="${esc(secretPlaceholder(cfg.secrets && cfg.secrets.xBearerToken))}" />
+                  <label class="cfg-check"><input type="checkbox" data-plat-flag="clearXBearerToken" ${flags.clearXBearerToken ? "checked" : ""} /><span>清除数据库中保存的 X Token</span></label>
+                </div>
+              </div>
+              <div class="form-3">
+                <label class="form-row"><span>X 每次查询条数</span><input class="field" id="plat-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("plat-x-max", cfg.xMaxPerQuery))}" /></label>
+                <label class="form-row"><span>X 检索间隔（小时）</span><input class="field" id="plat-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-x-interval", cfg.xIntervalHours))}" /></label>
+                <label class="form-row"><span>官网检索间隔（小时）</span><input class="field" id="plat-web-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-web-interval", cfg.careersIntervalHours))}" /></label>
+              </div>
+              <div class="form-3">
+                <label class="form-row"><span>招聘站执行时间（HH:MM）</span><input class="field" id="plat-agent-times" data-draft value="${esc(draftOr("plat-agent-times", (cfg.agentTimes || []).join(", ")))}" placeholder="09:30, 15:30" /></label>
+                <label class="form-row"><span>招聘站默认每次浏览数</span><input class="field" id="plat-agent-max" type="number" min="1" max="30" data-draft value="${esc(draftOr("plat-agent-max", cfg.agentDefaultMaxOpen))}" /></label>
+                <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
+              </div>
+              <div class="form-3">
+                <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="plat-job-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("plat-job-age", cfg.jobMaxAgeDays))}" /></label>
+              </div>
+              <div class="plat-cfg-foot">
+                <p class="pick-hint">${esc(cfg.cronNote || "后台定时任务由系统 cron 触发；调整间隔用于节流或跳过未到期的唤醒。")}</p>
+                <button class="pill pill-dark pill-sm" data-action="plat-cfg-save" ${state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
+              </div>
+            </div>`}
+        </div>
+      </section>`;
   }
 
   // 登录 popup. Asks first; 去登录 shows the site's login page right here, live from the server's browser, and passes
@@ -2085,7 +2615,7 @@
     if (API && how) history[how === "push" ? "pushState" : "replaceState"](null, "", PAGES[view][1]);
     render();
     if (how !== "replace") window.scrollTo(0, 0);
-    if (view === "sources") refreshSources(false);
+    if (view === "sources") { refreshSources(false); loadSourcesExtras(); }
     if (view === "settings") loadMyFeedback();
     if (view === "platform") loadPlatform();
   }
@@ -2898,6 +3428,7 @@
   }
   function ownRow(field, s, placeholder) {
     const entries = Object.entries(s[field] || {});
+    if (field !== "cities") entries.sort((a, b) => Number(b[1]) - Number(a[1]));
     const chips = entries.map(([k, v]) => (field === "cities" ? toggleChip(field, k, v) : weightChip(field, k, v))).join("");
     return chips + (entries.length < OWN_MAX[field] ? ownInput(field, placeholder) : "");
   }
@@ -2950,8 +3481,8 @@
       </span>` : `<span class="unit-pick">${esc(u.label)}</span>`;
     return `
       <div class="range">
-        <div class="range-top"><span class="range-val"><b id="set-salary-val">${s.salaryFloor ? s.salaryFloor.toLocaleString("en-US") : "不限"}</b>${unitPick}</span><span>未公开薪资的岗位将予以保留</span></div>
-        <input type="range" id="set-salary" min="0" max="${u.max}" step="${u.step}" value="${v}" style="--pct:${(v / u.max) * 100}%" aria-label="薪资下限，${esc(u.label)}" />
+        <div class="range-top"><span class="range-val"><input type="number" class="salary-num" id="set-salary-num" min="0" step="any" inputmode="decimal" value="${s.salaryFloor ? s.salaryFloor : ""}" placeholder="不限" aria-label="薪资下限，${esc(u.label)}" />${unitPick}</span><span>未公开薪资的岗位将予以保留</span></div>
+        <input type="range" id="set-salary" min="0" max="${u.max}" step="${u.step}" value="${v}" style="--pct:${(v / u.max) * 100}%" aria-label="薪资下限滑块，${esc(u.label)}" />
         <div class="range-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
       </div>`;
   }
@@ -3000,7 +3531,7 @@
     state.footShown = dirty;
   }
 
-  const SET_GROUPS = [["want", "求职意向"], ["must", "基本要求"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
+  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
   function renderSettings() {
     const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
@@ -3014,15 +3545,10 @@
         setRow("方向", ownRow("directions", s, "添加方向")),
         setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
         setRow("地区", ownRow("cities", s, "添加城市或国家")),
-        setRow("关注的公司", followCtrl(s.following || [])),
-        setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
-      ], legend),
-      must: setGroup("基本要求", [
         setRow("薪资下限", salaryCtrl(s)),
         setRow("自由度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
-        COUNTRIES.length ? setRow("所在地", homeCtrl(s.homeCountry || "中国")) : "",
         switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工签`)
-      ]),
+      ], legend),
       out: setGroup("排除条件", [
         setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
         setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
@@ -3396,7 +3922,7 @@
   }
 
   function renderChat() {
-    const modal = state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.privacy;
+    const modal = state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.privacy;
     const left = state.bubble.side === "left";
     if (!state.chatOpen) {
       if (modal) return "";
@@ -3706,7 +4232,7 @@
     let caret = null;
     try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
 
-    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.privacy);
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.privacy);
     document.documentElement.dataset.theme = state.theme;
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
@@ -3716,6 +4242,7 @@
       ${renderDrawer()}
       ${renderAddDialog()}
       ${renderLoginDialog()}
+      ${renderSourceModal()}
       ${renderFeishu()}
       ${renderPrivacyDialog()}
       ${renderWhy()}
@@ -4051,7 +4578,6 @@
     job: ["公司信息不明", "公司口碑或稳定性", "工作强度较大", "岗位方向不符", "级别或要求不符", "薪资不符合预期", "工作地点不合适", "已投递或已了解"],
     company: ["业务方向不符", "公司类型或规模不合适", "公司口碑或稳定性", "工作强度较大", "工作地点不合适", "已了解，无需推荐"]
   };
-  const HIDES_SHOWN = 6;
   let whyTimer = null, whySave = null, hidesTimer = null, hidesTries = 0;
 
   /* ---------- First-time feature tutorial ---------- */
@@ -4319,22 +4845,21 @@
 
   function renderHides() {
     const { items, avoid = [], thinking } = state.hides;
+    const days = Number(state.hides.retentionDays) || 3;
     if (!items.length) return "";
-    const list = state.allHides ? items : items.slice(0, HIDES_SHOWN);
     return setGroup(`隐藏记录 · ${items.length}`, [
       avoid.length || thinking ? setRow("共同特征", `
         <div class="tags">${avoid.map(t => `<span class="tag">${esc(t)}<button data-action="refuse-trait" data-val="${esc(t)}" title="与实际不符" aria-label="移除 ${esc(t)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
         ${thinking ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在归纳原因</span>` : ""}</div>`) : "",
-      ...list.map(renderHide),
-      items.length > list.length ? `<button class="hid-more" data-action="all-hides">查看全部 ${items.length} 家${icon("chevronDown", 14, "", 2.2)}</button>` : ""
-    ], `<span class="hid-note">推荐与评分将据此避开同类公司</span>`);
+      `<div class="hid-list">${items.map(h => renderHide(h, days)).join("")}</div>`
+    ], `<span class="hid-note">单个隐藏岗位保留 ${days} 天（到期后移出隐藏，仍在招的岗位会重新回到看板）；整家公司隐藏持续保留，直至恢复。推荐与评分也会据此避开同类公司。</span>`);
   }
-  function renderHide(h) {
+  function renderHide(h, days) {
     const what = [h.jobs > 1 ? `${h.jobs} 个岗位` : h.title, h.suggested ? "推荐的公司" : ""].filter(Boolean).join("、");
     return `
       <div class="hid-row">
         ${companyMark(h.company, h.logo)}
-        <div class="hid-main"><b>${esc(h.company)}</b><span>${esc([what, h.whole ? "不再显示该公司" : ""].filter(Boolean).join(" · "))}</span></div>
+        <div class="hid-main"><b>${esc(h.company)}</b><span>${esc([what, h.whole ? "不再显示该公司" : `保留 ${days || 3} 天`].filter(Boolean).join(" · "))}</span></div>
         <p class="hid-why ${h.why ? "" : "is-open"}">${h.why ? `${h.guessed ? `<em>推测</em>` : ""}${esc(h.why)}` : "尚未说明原因"}</p>
         <div class="hid-acts">
           <button class="link-btn" data-action="edit-hide" data-id="${h.id}">${h.why && !h.guessed ? "修改" : "说明原因"}</button>
@@ -4676,6 +5201,81 @@
       case "source-clear":
         api("POST", `/api/agent/${el.dataset.key}/clear`).then(() => { toast("已恢复自动检索"); refreshSources(false); }).catch(err => toast(err.message));
         break;
+      case "source-config":
+        openSourceConfig(el.dataset.key);
+        break;
+      case "source-cfg-close":
+        closeSourceModal();
+        break;
+      case "source-cfg-save":
+        saveSourceModal();
+        break;
+      case "co-save":
+        if (ADMIN) saveAdminCompany();
+        break;
+      case "co-edit":
+        if (ADMIN) startEditCompany(el.dataset.id);
+        break;
+      case "co-cancel-edit":
+        state.companyEdit = null;
+        clearDraftPrefix("co-");
+        render();
+        break;
+      case "co-toggle": {
+        if (!ADMIN) break;
+        const c = (state.companies || []).find(x => String(x.id) === String(el.dataset.id));
+        if (!c) break;
+        api("PATCH", `/api/admin/companies/${c.id}`, { active: !c.active }).then(() => {
+          toast(c.active ? `已停用 ${c.name}` : `已启用 ${c.name}`);
+          loadAdminCompanies();
+          refreshSources(false);
+        }).catch(err => toast(err.message || "操作失败"));
+        break;
+      }
+      case "co-del": {
+        if (!ADMIN || !pressedTwice(el)) break;
+        api("DELETE", `/api/admin/companies/${el.dataset.key}`).then(res => {
+          toast(res && res.message ? res.message : "已删除公司官网");
+          loadAdminCompanies();
+          refreshSources(false);
+        }).catch(err => toast(err.message || "删除失败"));
+        break;
+      }
+      case "cs-new":
+        openCustomForm(null);
+        break;
+      case "cs-edit": {
+        const s = state.customSources.find(x => String(x.id) === String(el.dataset.id));
+        if (s) openCustomForm(s);
+        break;
+      }
+      case "cs-cancel":
+        state.customForm = null;
+        clearDraftPrefix("cs-");
+        render();
+        break;
+      case "cs-save":
+        saveCustomSource();
+        break;
+      case "cs-toggle": {
+        const s = state.customSources.find(x => String(x.id) === String(el.dataset.id));
+        if (!s) break;
+        api("PUT", `/api/custom-sources/${s.id}`, { enabled: !s.enabled }).then(() => {
+          toast(s.enabled ? `已停用 ${s.name}` : `已启用 ${s.name}`);
+          loadSourcesExtras();
+        }).catch(err => toast(err.message || "操作失败"));
+        break;
+      }
+      case "cs-run":
+        runCustomSourceNow(el.dataset.id);
+        break;
+      case "cs-del":
+        if (!pressedTwice(el)) break;
+        deleteFrom("customSources", x => String(x.id) === String(el.dataset.key), `/api/custom-sources/${el.dataset.key}`, () => toast("已删除自定义数据源"));
+        break;
+      case "plat-cfg-save":
+        savePlatformConfig();
+        break;
       case "login-go":
         if (state.login) {
           openLive(state.login.key, state.login.mode);
@@ -4889,10 +5489,6 @@
         break;
       case "refuse-trait":
         refuseTrait(el.dataset.val);
-        break;
-      case "all-hides":
-        state.allHides = true;
-        render();
         break;
       case "open-hides":
         go("settings");
@@ -5222,8 +5818,24 @@
       const d = editDraft();
       d.salaryFloor = v;
       t.style.setProperty("--pct", `${(v / unitOf(d).max) * 100}%`);
-      const label = document.getElementById("set-salary-val");
-      if (label) label.textContent = v ? v.toLocaleString("en-US") : "不限";
+      const num = document.getElementById("set-salary-num");
+      if (num) num.value = v ? String(v) : "";
+      paintSetFoot();
+      return;
+    }
+    if (t.id === "set-salary-num") {
+      const raw = t.value.trim();
+      const parsed = raw === "" ? 0 : Number(raw);
+      const v = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 1e9) : 0;
+      const d = editDraft();
+      d.salaryFloor = Number.isInteger(v) ? v : Math.round(v * 10) / 10;
+      const slider = document.getElementById("set-salary");
+      if (slider) {
+        const uMax = unitOf(d).max;
+        const clamped = Math.min(d.salaryFloor, uMax);
+        slider.value = String(clamped);
+        slider.style.setProperty("--pct", `${(clamped / uMax) * 100}%`);
+      }
       paintSetFoot();
       return;
     }
@@ -5242,7 +5854,22 @@
 
   // The 筛选 dropdowns (and the city of 添加 a job).
   document.addEventListener("change", e => {
-    const sel = e.target.closest && e.target.closest("select[data-select]");
+    const t = e.target;
+    if (t && t.dataset && t.dataset.srcFlag && state.sourceModal) {
+      state.sourceModal.flags[t.dataset.srcFlag] = !!t.checked;
+      return;
+    }
+    if (t && t.dataset && t.dataset.platFlag) {
+      state.platformCfgFlags[t.dataset.platFlag] = !!t.checked;
+      return;
+    }
+    if (t && t.id === "set-salary-num") {
+      const d = editDraft();
+      const v = d.salaryFloor || 0;
+      t.value = v ? String(v) : "";
+      return;
+    }
+    const sel = t.closest && t.closest("select[data-select]");
     if (!sel) return;
     const key = sel.dataset.select;
     if (key === "manualCity") {
@@ -5261,6 +5888,15 @@
     }
     if (key === "homeCountry") {
       editDraft().homeCountry = sel.value;
+      render();
+      return;
+    }
+    if (key === "bloggerKind") {
+      state.bloggerKind = sel.value === "hiring" ? "hiring" : "curator";
+      return;
+    }
+    if (key === "csKind" && state.customForm) {
+      state.customForm.kind = sel.value;
       render();
       return;
     }
@@ -5324,6 +5960,8 @@
         render();
       } else if (state.login) {
         closeLogin();
+      } else if (state.sourceModal) {
+        closeSourceModal();
       } else if (state.addOpen) {
         state.addOpen = false;
         render();
@@ -5453,7 +6091,7 @@
   }
   if (API && PROFILE.onboarded && USER && !USER.tourSeen && state.view === "board") {
     setTimeout(() => {
-      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.privacy && !state.asking) {
+      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.sourceModal && !state.privacy && !state.asking) {
         startTour(false);
       }
     }, 450);

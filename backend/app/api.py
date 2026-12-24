@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field
 
 from . import admin as admin_page
 from . import bloggers
+from . import custom_sources
 from . import db
 from . import feedback
 from . import following
@@ -37,6 +38,7 @@ from . import logins
 from . import memory
 from . import research
 from . import signin
+from . import source_config
 from . import taste
 from . import translate
 from .agent import SITES, get_state, set_state, sources_overview
@@ -845,8 +847,8 @@ def interview_confirm(request: Request, body: InterviewConfirm | None = None, co
     start_user_scoring(settings, user["id"])
     if following.names(conn, user["id"]):
         following.added(conn, settings, user["id"])
-    if settings.x_bearer_token:
-        bloggers.start_suggesting_in_background(settings, user["id"])
+    if source_config.effective_x_token(conn, settings):
+        bloggers.start_suggesting_in_background(settings, user["id"], conn)
     return {"ok": True, "filters": filters}
 
 
@@ -855,7 +857,7 @@ def interview_confirm(request: Request, body: InterviewConfirm | None = None, co
 def data_js(request: Request, conn=Depends(get_conn)) -> Response:
     settings = load_settings()
     user = request.state.user
-    data = board_data(conn, user, x_ready=bool(settings.x_bearer_token))
+    data = board_data(conn, user, x_ready=bool(source_config.effective_x_token(conn, settings)))
     data["DEMO_USER"] = _account(conn, user)
     data["DEMO_SIGNIN"] = {"email": mail_ready(settings), "github": signin.github_ready(settings)}
     body = "\n".join(f"window.{k} = {json.dumps(v, ensure_ascii=False)};" for k, v in data.items())
@@ -1118,7 +1120,8 @@ def get_sources(request: Request, conn=Depends(get_conn)) -> list[dict]:
     """The 数据源 page as you see it: your own logins, and for an admin the board's sources too."""
     settings = load_settings()
     user = request.state.user
-    return sources_overview(conn, _settings(conn, user["id"]), x_ready=bool(settings.x_bearer_token), user_id=user["id"],
+    return sources_overview(conn, _settings(conn, user["id"]),
+                            x_ready=bool(source_config.effective_x_token(conn, settings)), user_id=user["id"],
                             admin=user["role"] == "admin", keywords=get_profile(conn, user["id"])["keywords"])
 
 
@@ -1133,7 +1136,7 @@ def get_site_wishes(request: Request, conn=Depends(get_conn)) -> list[dict]:
 def x_run_now(request: Request, conn=Depends(get_conn)) -> dict:
     """现在搜一次 X: runs in the background; the 数据源 page shows when it's done."""
     settings = load_settings()
-    if not settings.x_bearer_token:
+    if not source_config.effective_x_token(conn, settings):
         raise HTTPException(409, "X 尚未完成配置")
     prefs = _settings(conn)
     if prefs["sources"].get("X 直招") is not True:
@@ -1153,6 +1156,105 @@ def x_stop(request: Request, conn=Depends(get_conn)) -> dict:
     set_state(conn, "x", stop=1)
     log_event(conn, request.state.user["id"], "x-stop", "")
     return {"ok": True}
+
+
+class SourceConfigIn(BaseModel):
+    keywords: list[str] | str | None = None
+    cities: list[str] | str | None = None
+    maxOpen: int | None = None
+    pauseSeconds: int | None = None
+    maimaiPages: int | None = None
+    linkedinPerLook: int | None = None
+    intervalHours: int | None = None
+    jobMaxAgeDays: int | None = None
+    timeoutSeconds: int | None = None
+    maxPerQuery: int | None = None
+    includeHiringEn: bool | None = None
+    includeHiringCn: bool | None = None
+    extraQueries: list[str] | str | None = None
+
+
+@app.get("/api/sources/{key}/config")
+def get_login_source_config(key: str, request: Request, conn=Depends(get_conn)) -> dict:
+    if key not in source_config.LOGIN_SOURCES:
+        raise HTTPException(404, "不支持配置该数据源")
+    return source_config.get_source_config(conn, request.state.user["id"], key, load_settings())
+
+
+@app.put("/api/sources/{key}/config")
+def save_login_source_config(key: str, body: SourceConfigIn, request: Request, conn=Depends(get_conn)) -> dict:
+    if key not in source_config.LOGIN_SOURCES:
+        raise HTTPException(404, "不支持配置该数据源")
+    uid = request.state.user["id"]
+    out = source_config.save_source_config(conn, uid, key, body.model_dump(exclude_unset=True), load_settings())
+    log_event(conn, uid, "source-config", key)
+    return out
+
+
+class CustomSourceIn(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    kind: Literal["url", "rss", "api"] | None = None
+    url: str | None = Field(default=None, max_length=600)
+    companyName: str | None = Field(default=None, max_length=120)
+    city: str | None = Field(default=None, max_length=60)
+    config: dict | None = None
+    intervalHours: int | None = None
+    enabled: bool | None = None
+
+
+@app.get("/api/custom-sources")
+def list_user_custom_sources(request: Request, conn=Depends(get_conn)) -> list[dict]:
+    return custom_sources.list_custom_sources(conn, request.state.user["id"])
+
+
+@app.post("/api/custom-sources")
+def create_user_custom_source(body: CustomSourceIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    try:
+        out = custom_sources.create_custom_source(conn, uid, body.model_dump(exclude_unset=True))
+    except custom_sources.CustomSourceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    log_event(conn, uid, "custom-source-add", out["name"])
+    return out
+
+
+@app.put("/api/custom-sources/{cid}")
+def update_user_custom_source(cid: int, body: CustomSourceIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    try:
+        out = custom_sources.update_custom_source(conn, uid, cid, body.model_dump(exclude_unset=True))
+    except custom_sources.CustomSourceError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if out is None:
+        raise HTTPException(404, "该自定义数据源不存在")
+    log_event(conn, uid, "custom-source-edit", out["name"])
+    return out
+
+
+@app.delete("/api/custom-sources/{cid}")
+def delete_user_custom_source(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    if not custom_sources.delete_custom_source(conn, uid, cid):
+        raise HTTPException(404, "该自定义数据源不存在")
+    log_event(conn, uid, "custom-source-del", str(cid))
+    return {"deleted": True}
+
+
+@app.post("/api/custom-sources/{cid}/run")
+def run_user_custom_source(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    row = custom_sources.get_custom_source_row(conn, uid, cid)
+    if not row:
+        raise HTTPException(404, "该自定义数据源不存在")
+    with httpx.Client(timeout=25) as http:
+        result = custom_sources.run_custom_source(conn, row, http)
+    if result.get("new") and load_resumes(conn, uid):
+        try:
+            start_user_scoring(load_settings(), uid)
+        except Exception:  # noqa: BLE001 - new jobs stay saved and are scored on the next run
+            log.exception("starting scoring after custom source run")
+    log_event(conn, uid, "custom-source-run", f"{cid}:{result.get('status')}")
+    return result
 
 
 def _site(site: str) -> str:
@@ -1330,7 +1432,7 @@ class PushIn(BaseModel):
 def feishu_push(body: PushIn, request: Request, conn=Depends(get_conn)) -> dict:
     settings = load_settings()
     with httpx.Client() as http:
-        target = feishu_from_settings(settings, http)
+        target = feishu_from_settings(settings, http, conn)
         if not target:
             raise HTTPException(503, "飞书尚未完成配置")
         base, table = target
@@ -1389,7 +1491,7 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
         company = {"name": row["name"], "careers_url": row["careers_url"], "ats": row["ats"] if supported else "unmapped",
                    "ats_slug": row["ats_slug"], "company_type": row["company_type"] if owner else None}
         with httpx.Client() as http:
-            target = feishu_from_settings(settings, http) if owner else None
+            target = feishu_from_settings(settings, http, conn) if owner else None
             if target:
                 try:
                     add_companies(*target, [row["name"]], industry=INDUSTRY_BY_TYPE.get(row["company_type"] or "", "互联网"), size="")
@@ -1459,12 +1561,13 @@ def remove_following(name: str, request: Request, conn=Depends(get_conn)) -> lis
 # ---------- X 博主 ----------
 class BloggerIn(BaseModel):
     username: str = Field(min_length=1, max_length=120)
+    kind: Literal["curator", "hiring"] = "curator"
 
 
 @app.get("/api/bloggers")
 def get_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
-    pick = bloggers.overview(conn, uid, x_ready=bool(load_settings().x_bearer_token))
+    pick = bloggers.overview(conn, uid, x_ready=bool(source_config.effective_x_token(conn, load_settings())))
     return {"followed": bloggers.followed(conn, uid), "suggestions": pick["items"], "pick": pick}
 
 
@@ -1473,16 +1576,17 @@ def next_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
     """换一批: the next waiting batch, or look for a new batch in the background (keeping the old one until ready)."""
     user = request.state.user
     settings = load_settings()
+    x_token = source_config.effective_x_token(conn, settings)
     waiting = bloggers.waiting(conn, user["id"])
     if len(waiting) > 1:
         bloggers.put_aside(conn, user["id"], before=waiting[1])
-    elif not settings.x_bearer_token:
+    elif not x_token:
         raise HTTPException(503, "X 尚未接入，暂无法推荐博主")
     elif not bloggers.may_look(conn, user):
         raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
     else:
         bloggers.start(settings, user["id"])
-    return bloggers.overview(conn, user["id"], x_ready=bool(settings.x_bearer_token))
+    return bloggers.overview(conn, user["id"], x_ready=bool(x_token))
 
 
 @app.post("/api/bloggers")
@@ -1493,16 +1597,18 @@ def add_blogger(body: BloggerIn, request: Request, conn=Depends(get_conn)) -> li
     if not handle:
         raise HTTPException(422, "X 账号仅可包含字母、数字和下划线，例如 @ai_jobs")
     settings = load_settings()
-    if not settings.x_bearer_token:
+    x_token = source_config.effective_x_token(conn, settings)
+    if not x_token:
         raise HTTPException(503, "X 尚未接入，暂无法关注博主")
     with httpx.Client(timeout=settings.http_timeout) as http:
         try:
-            info = bloggers.lookup(http, settings.x_bearer_token, handle)
+            info = bloggers.lookup(http, x_token, handle)
         except (bloggers.BloggerError, httpx.HTTPError) as exc:
             log.warning("looking up @%s on X: %s", handle, exc)
             raise HTTPException(502, "查询失败，请稍后重试") from exc
     if not info:
         raise HTTPException(404, f"X 平台不存在账号 @{handle}")
+    info["kind"] = body.kind
     if not bloggers.follow(conn, uid, info) and not any(b["username"] == info["username"] for b in bloggers.followed(conn, uid)):
         raise HTTPException(409, f"最多关注 {bloggers.MAX_FOLLOWED} 个博主")
     return bloggers.followed(conn, uid)
@@ -1591,6 +1697,97 @@ def admin_feedback_status(fid: int, body: StatusIn, conn=Depends(get_conn)) -> d
         return feedback.set_status(conn, fid, body.status)
     except feedback.FeedbackError as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/admin/sources/{key}/config")
+def admin_get_source_config(key: str, conn=Depends(get_conn)) -> dict:
+    if key not in source_config.SHARED_SOURCES:
+        raise HTTPException(404, "不支持配置该共享数据源")
+    return source_config.get_source_config(conn, source_config.SHARED_USER_ID, key, load_settings())
+
+
+@app.put("/api/admin/sources/{key}/config")
+def admin_save_source_config(key: str, body: SourceConfigIn, request: Request, conn=Depends(get_conn)) -> dict:
+    if key not in source_config.SHARED_SOURCES:
+        raise HTTPException(404, "不支持配置该共享数据源")
+    out = source_config.save_source_config(
+        conn, source_config.SHARED_USER_ID, key, body.model_dump(exclude_unset=True), load_settings()
+    )
+    log_event(conn, request.state.user["id"], "admin-source-config", key)
+    return out
+
+
+class CompanyIn(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    shortName: str | None = Field(default=None, max_length=80)
+    companyType: str | None = Field(default=None, max_length=60)
+    companySize: str | None = Field(default=None, max_length=60)
+    careersUrl: str | None = Field(default=None, max_length=500)
+    active: bool | None = None
+
+
+@app.get("/api/admin/companies")
+def admin_list_companies(conn=Depends(get_conn)) -> list[dict]:
+    return source_config.list_companies(conn)
+
+
+@app.post("/api/admin/companies")
+def admin_add_company(body: CompanyIn, request: Request, conn=Depends(get_conn)) -> dict:
+    try:
+        out = source_config.add_company(conn, body.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    log_event(conn, request.state.user["id"], "admin-company-add", out["name"])
+    return out
+
+
+@app.patch("/api/admin/companies/{cid}")
+def admin_update_company(cid: int, body: CompanyIn, request: Request, conn=Depends(get_conn)) -> dict:
+    try:
+        out = source_config.update_company(conn, cid, body.model_dump(exclude_unset=True))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    if out is None:
+        raise HTTPException(404, "该公司不存在")
+    log_event(conn, request.state.user["id"], "admin-company-edit", out["name"])
+    return out
+
+
+@app.delete("/api/admin/companies/{cid}")
+def admin_delete_company(cid: int, request: Request, conn=Depends(get_conn)) -> dict:
+    out = source_config.delete_company(conn, cid)
+    if out is None:
+        raise HTTPException(404, "该公司不存在")
+    log_event(conn, request.state.user["id"], "admin-company-del", str(cid))
+    return out
+
+
+class PlatformConfigIn(BaseModel):
+    feishuApp: str | None = Field(default=None, max_length=160)
+    feishuTable: str | None = Field(default=None, max_length=160)
+    feishuToken: str | None = Field(default=None, max_length=512)
+    clearFeishuToken: bool | None = None
+    xBearerToken: str | None = Field(default=None, max_length=512)
+    clearXBearerToken: bool | None = None
+    xMaxPerQuery: int | None = None
+    xIntervalHours: int | None = None
+    careersIntervalHours: int | None = None
+    agentTimes: list[str] | str | None = None
+    agentDefaultMaxOpen: int | None = None
+    hideRetentionDays: int | None = None
+    jobMaxAgeDays: int | None = None
+
+
+@app.get("/api/admin/platform-config")
+def admin_get_platform_config(conn=Depends(get_conn)) -> dict:
+    return source_config.get_platform_config(conn, load_settings())
+
+
+@app.put("/api/admin/platform-config")
+def admin_save_platform_config(body: PlatformConfigIn, request: Request, conn=Depends(get_conn)) -> dict:
+    out = source_config.save_platform_config(conn, load_settings(), body.model_dump(exclude_unset=True))
+    log_event(conn, request.state.user["id"], "admin-platform-config", "")
+    return out
 
 
 @app.get("/api/status")

@@ -334,7 +334,7 @@ def _excluded(row, user_id: int, lists: tuple[set[int], set[str], frozenset[str]
         return OUT
     if row["source"] == "x" and row["direct_kind"] == BLOGGER_KIND:
         return None if (row["via"] or "") in bloggers else "不是你关注的博主"
-    if row["source"] in NOT_CAREERS:
+    if row["source"] in NOT_CAREERS or row["source"].startswith("custom:"):
         return None
     return None if row["company_id"] in companies else "不在你的公司名单"
 
