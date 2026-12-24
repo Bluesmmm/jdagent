@@ -396,7 +396,7 @@ class Research:
         given = [rated] if rated else []
         if heard.get("said"):
             given.append({"name": "脉脉职言", "url": heard.get("url") or "https://maimai.cn", "date": str(heard.get("at"))[:10],
-                          "text": "\n".join(f"- {s}" for s in heard["said"])[:5000]})
+                          "text": "\n".join(f"- {unsigned(s)}" for s in heard["said"])[:5000]})
         jobs = self.conn.execute("SELECT title, country FROM jobs WHERE company_id = ? AND status = 'open' ORDER BY id DESC LIMIT 40", (c["id"],)).fetchall()
         country = next(iter(Counter(j["country"] for j in jobs if j["country"]).most_common(1)), (None,))[0]
         said = {"name": c["name"], "points": POINTS, "today": now_iso()[:10],
@@ -700,8 +700,24 @@ def offer_logo(conn: sqlite3.Connection, company_id: int, url: str | None) -> No
     _keep(conn, "company_facts", company_id, heard={**kept, "logo": url}, **({} if f.get("logo") else {"logo_at": None}))
 
 
+_POSTER = re.compile(r"^\s*发布者[:：]\s*(\S+)\s*")
+
+
+def unsigned(said: str) -> str:
+    """A post on 脉脉 as the model may read it: 「发布者:产品经理·10年+.某某」 → （产品经理·10年+）. A company's employee
+    badge stays; a person's name or nickname goes."""
+    m = _POSTER.match(said or "")
+    if not m:
+        return said
+    who = m.group(1)
+    kept = who if who.endswith("员工") else who.split(".", 1)[0] if "·" in who.split(".", 1)[0] and "." in who else ""
+    return (f"（{kept}）" if kept else "") + said[m.end():]
+
+
 def heard(conn: sqlite3.Connection, company_id: int, site: str, **found) -> None:
     """Keeps what a site says about a company, and has the summary it belongs to drawn again."""
+    if found.get("said"):
+        found = {**found, "said": [unsigned(s) for s in found["said"]]}
     kept = facts(conn, company_id).get("heard") or {}
     kept[site] = {"at": now_iso(), **found}
     new = bool(found.get("said") or found.get("posts"))
