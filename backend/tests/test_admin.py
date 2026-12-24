@@ -71,7 +71,7 @@ def test_runs_and_the_activity_log_read_as_plain_lines(board):
                     ("公司官网", "更新 2 家，新增岗位 4 个，1 家失败", "warn")]
     assert next(r for r in out["runs"] if r["label"].startswith("BOSS"))["minutes"] == 11
     assert out["scoredByDay"][-1] == 7
-    assert out["events"][0]["who"] == "平台" and out["events"][1] == {"who": "米娅", "what": "上传文件", "detail": "PDF · 打码 5 处",
+    assert out["events"][0]["who"] == "已移除的账号" and out["events"][1] == {"who": "米娅", "what": "上传文件", "detail": "PDF · 打码 5 处",
                                                                     "ago": out["events"][1]["ago"]}
 
 

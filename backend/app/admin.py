@@ -171,10 +171,11 @@ def overview(conn: sqlite3.Connection, me: int, now: datetime | None = None) -> 
         if r["day"] in scored:
             scored[r["day"]] += json.loads(r["summary"] or "{}").get("scored", 0)
 
-    # ---- the activity log: the same thing done again right after shows once, with how many times ----
+    # ---- the activity log: the same thing done again right after shows once, with how many times. Everything in it is
+    # done by an account; one without is an account removed since (auth.delete_account keeps its lines, nameless). ----
     events: list[dict] = []
     for r in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 200"):
-        line = {"who": names.get(r["user_id"], "已移除的账号") if r["user_id"] else "平台",
+        line = {"who": names.get(r["user_id"], "已移除的账号"),
                 "what": EVENT_LABELS.get(r["kind"], r["kind"]), "detail": r["detail"] or "", "ago": ago(r["created_at"], now)[0]}
         last = events[-1] if events else None
         if last and (last["who"], last["what"], last["detail"]) == (line["who"], line["what"], line["detail"]):

@@ -1843,11 +1843,14 @@
           </article>
           <article class="plat-card">
             <div class="plat-card-head"><h2>操作记录</h2><span class="plat-note">登录、上传、推送与变更</span></div>
-            ${d.events.length ? `<div class="log-list">${d.events.map(e => `
+            ${d.events.length ? `<div class="log-list">${d.events.map(e => {
+              const what = `${e.what}${e.detail ? `：${e.detail}` : ""}`; // the operation, and what it was done to
+              return `
               <div class="log-row">
-                <div class="log-main"><b>${esc(e.who)} ${esc(e.what)}${e.times ? ` <small>× ${e.times}</small>` : ""}</b>${e.detail ? `<span>${esc(e.detail)}</span>` : ""}</div>
+                <div class="log-main is-event"><b title="${esc(what)}">${esc(e.what)}${e.detail ? `<em>：${esc(e.detail)}</em>` : ""}${e.times ? ` <small>× ${e.times}</small>` : ""}</b><span>${esc(e.who)}</span></div>
                 <div class="log-side"><em>${esc(e.ago)}</em></div>
-              </div>`).join("")}</div>` : `<p class="plat-empty">暂无记录</p>`}
+              </div>`;
+            }).join("")}</div>` : `<p class="plat-empty">暂无记录</p>`}
           </article>
         </section>
         ${d.siteWishes.length ? `
