@@ -19,7 +19,7 @@ from . import logins
 from .db import now_iso
 from .importer import external_id
 from .llm import GLMClient, LLMError
-from .names import keys_of
+from .names import ANON_LINE, keys_of
 from .normalize import ago, parse_time
 from .places import place
 from .prefs import CAMPUS_TITLE
@@ -445,7 +445,7 @@ def _rank(llm: GLMClient, model: str, settings: dict, cards: list[dict], n: int,
 def _unwanted(card: str, out: frozenset[str], agencies: bool) -> bool:
     """Whether a card's company is one the person is done with, or (with 猎头 filtered) one that won't say its name."""
     lines = [x.strip() for x in card.split("\n")[:12]]
-    return bool(out) and any(out & keys_of(x) for x in lines) or agencies and any(re.fullmatch(r"某.{2,18}", x) for x in lines)
+    return bool(out) and any(out & keys_of(x) for x in lines) or agencies and any(ANON_LINE.fullmatch(x) for x in lines)
 
 
 def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: dict, source: str, cards: list[dict],

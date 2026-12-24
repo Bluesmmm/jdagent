@@ -66,12 +66,13 @@ def test_pick_opens_only_new_relevant_results(conn):
         {"url": "https://www.zhipin.com/job_detail/new1.html?securityId=c", "text": "强化学习研究员\n远山智能"},  # same job again
         {"url": "https://www.zhipin.com/job_detail/intern.html", "text": "大模型算法实习生\n远山智能"},
         {"url": "https://www.zhipin.com/job_detail/secret.html", "text": "后训练专家\n某大型互联网公司"},  # a recruiter's
+        {"url": "https://www.zhipin.com/job_detail/secret2.html", "text": "后训练专家\n北京某中型人工智能公司（已完成A+轮融资）"},
         {"url": "javascript:void(0)", "text": "不是岗位"},
     ]
     out = pick(conn, None, "glm-5.3-flash", default_settings(), "boss", cards, 10)
-    assert out == {"open": ["https://www.zhipin.com/job_detail/new1.html?securityId=b"], "found": 4, "known": 1, "skipped": 1}
+    assert out == {"open": ["https://www.zhipin.com/job_detail/new1.html?securityId=b"], "found": 5, "known": 1, "skipped": 1}
     out = pick(conn, None, "glm-5.3-flash", {**default_settings(), "agencyFilter": False}, "boss", cards, 10)
-    assert [u.rsplit("/", 1)[1] for u in out["open"]] == ["new1.html?securityId=b", "secret.html"]
+    assert [u.rsplit("/", 1)[1] for u in out["open"]] == ["new1.html?securityId=b", "secret.html", "secret2.html"]
 
 
 def test_pick_asks_the_model_only_when_there_are_too_many(conn):

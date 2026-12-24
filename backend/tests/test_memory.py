@@ -91,7 +91,7 @@ def test_the_same_employer_under_two_spellings():
     assert same("上海远山智能科技有限公司", "远山（Yuanshan AI）") and same("北京晨曦", "晨曦科技") and same("腾讯科技（深圳）有限公司", "腾讯")
     assert not same("上海人工智能实验室", "深圳人工智能实验室") and not same("南京大学", "清华大学") and not same("甲科技（深圳）", "乙科技（深圳）")
     assert not keys_of("某大型互联网公司") and not same("某大型互联网公司", "某大型互联网公司")  # may be anyone
-    assert by_agency("某大型互联网公司") and by_agency("上海某某人才顾问有限公司") and by_agency("Michael Page")
+    assert by_agency("某大型互联网公司") and by_agency("北京某中型人工智能公司（已完成A+轮融资）") and by_agency("上海某某人才顾问有限公司") and by_agency("Michael Page")
     assert not by_agency("Hudson River Trading") and not by_agency("Recruit Holdings") and not by_agency("南京大学")
 
 
