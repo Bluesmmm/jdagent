@@ -171,3 +171,22 @@ def test_a_post_glm_refuses_is_left_out_and_the_rest_are_read():
     assert [f["company"] for _, f in found] == ["Sea AI Lab", "月之暗面"]
     with pytest.raises(LLMError):
         classify(FakeLLM(LLMError("network down")), "m", POSTS, {})
+
+
+def test_x_stop_marks_run_stopped_and_skips_cursor(tmp_path, monkeypatch):
+    from app.agent import get_state, set_state
+    from tests.test_api import make_app
+
+    client, _ = make_app(tmp_path, monkeypatch)
+    conn = db.connect(tmp_path / "api.db")
+    monkeypatch.setenv("X_BEARER_TOKEN", "test-x")
+    set_state(conn, "x", stop=1)
+    summary = run_x(conn, load_settings(), x_on(), x_api([]), FakeLLM(VERDICTS))
+    assert summary["stopped"] is True
+    assert conn.execute("SELECT COUNT(*) AS n FROM x_state").fetchone()["n"] == 0
+    set_state(conn, "x", stop=0)
+    assert client.post("/api/x/stop").json() == {"ok": True}
+    assert get_state(conn, "x")["stop"] == 1
+    x_row = next(s for s in client.get("/api/sources").json() if s["key"] == "x")
+    assert x_row["lastRun"]["status"] == "stopped"
+    conn.close()
