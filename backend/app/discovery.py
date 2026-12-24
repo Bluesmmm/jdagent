@@ -535,9 +535,10 @@ def draw_waiting(conn: sqlite3.Connection, http: httpx.Client) -> int:
     """Icons for companies on someone's page without one: still recommended, or in 隐藏记录. Each is looked for once.
     Returns how many have one now."""
     rows = conn.execute("SELECT id, name, careers_url FROM company_suggestions WHERE status IN ('new', 'dismissed') AND logo_at IS NULL").fetchall()
-    with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:
-        for r, (data, kind) in zip(rows, pool.map(lambda r: _icon(http, r["name"], r["careers_url"]), rows)):
-            conn.execute("UPDATE company_suggestions SET logo = ?, logo_type = ?, logo_at = ? WHERE id = ?", (data, kind, now_iso(), r["id"]))
+    with ThreadPoolExecutor(CHECKED_AT_ONCE) as pool:  # all fetched first: a write waits for nobody's network
+        found = list(pool.map(lambda r: _icon(http, r["name"], r["careers_url"]), rows))
+    for r, (data, kind) in zip(rows, found):
+        conn.execute("UPDATE company_suggestions SET logo = ?, logo_type = ?, logo_at = ? WHERE id = ?", (data, kind, now_iso(), r["id"]))
     conn.commit()
     return conn.execute("SELECT COUNT(*) AS n FROM company_suggestions WHERE status IN ('new', 'dismissed') AND logo IS NOT NULL").fetchone()["n"]
 

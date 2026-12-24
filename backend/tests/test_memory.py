@@ -173,7 +173,7 @@ def test_the_model_says_why_where_the_person_did_not(board):
     judge = Judge({"1": "匿名发布，未注明公司名称。", "2": "不该写的"}, ["公开资料较少的小型公司", "短", "不注明公司名称的匿名招聘"])
     assert memory.understand(conn, judge, "big", "small", uid, "做后训练的研究员")
     [asked] = judge.asked
-    assert "[1] 某大型互联网公司，岗位「后训练专家」" in asked and asked.count("【请判断】") == 2  # the rule names it once
+    assert "[1] 某大型互联网公司（未注明公司名称），岗位「后训练专家」" in asked and asked.count("【请判断】") == 2  # the rule names it once
     assert "他说明的原因：公司信息不明" in asked and "评测工程师" not in asked and "做后训练的研究员" in asked
     items = {i["title"]: i for i in memory.overview(conn, uid)["items"]}
     assert (items["后训练专家"]["why"], items["后训练专家"]["guessed"]) == ("匿名发布，未注明公司名称", True)
@@ -297,8 +297,59 @@ def test_as_the_site_starts_the_board_follows_at_once(board):
         conn.execute("INSERT INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'hide', 'x')", (uid, jid(conn, title)))
     conn.commit()
     assert "研究员" in on_board(conn, uid)
-    memory.catch_up(load_settings())
+    memory.catch_up(load_settings(), wait=True)
     assert "研究员" not in on_board(conn, uid) and started == [uid]
+
+
+def test_guesses_made_by_an_older_prompt_are_made_again_once(board):
+    """2026-12-24: a company that names itself was guessed to be an anonymous posting."""
+    conn, uid, _ = board
+    for t in ("后训练工程师", "后训练专家"):
+        memory.remember(conn, uid, "job", jid(conn, t))
+    said = memory.remember(conn, uid, "job", jid(conn, "评测工程师"))
+    memory.explain(conn, uid, said["id"], ["岗位方向不符"], "", False)
+    conn.execute("UPDATE hides SET guess = '匿名发布，公司信息不明' WHERE reasons = '[]'")
+    conn.execute("INSERT INTO hide_lessons (user_id, avoid, refused, based_on, version, created_at) VALUES (?, '[\"旧的特征\"]', '[]', 'x', 1, 'x')", (uid,))
+    conn.commit()
+    assert memory.gather(conn) == [uid]
+    judge = Judge({"2": "匿名发布，未注明公司名称", "3": "公开资料较少"}, ["不注明公司名称的匿名招聘"])
+    assert memory.understand(conn, judge, "big", "small", uid)
+    [asked] = judge.asked
+    assert "[2] 某大型互联网公司（未注明公司名称），岗位「后训练专家」" in asked and "[3] 远山智能（Yuanshan AI），岗位「后训练工程师」" in asked
+    assert asked.count("【请判断】") == 3 and "只有标明「未注明公司名称」的才是匿名发布" in asked and "以前归纳的是：旧的特征" in asked  # two, and the rule
+    assert {i["company"]: i["why"] for i in memory.overview(conn, uid)["items"]} == {"某大型互联网公司": "匿名发布，未注明公司名称", "远山智能（Yuanshan AI）": "岗位方向不符"}
+    assert memory.lessons(conn, uid)["version"] == memory.GUESS_VERSION and memory.gather(conn) == []
+    assert not memory.understand(conn, judge, "big", "small", uid) and len(judge.asked) == 1  # once
+
+
+def test_icons_are_fetched_before_anything_is_written(board, monkeypatch):
+    """2026-12-24: fetching them held the database for a minute as the site started, and what came after it gave up."""
+    import sqlite3
+
+    from app import discovery
+
+    conn, uid, _ = board
+    path = conn.execute("PRAGMA database_list").fetchone()["file"]
+    for n in range(8):
+        conn.execute("""INSERT INTO company_suggestions (user_id, name, name_key, regions, evidence, source, created_at)
+                        VALUES (?, ?, ?, '[]', '[]', 'model', 'x')""", (uid, f"甲{n}", f"k{n}"))
+    conn.commit()
+    blocked = []
+
+    def fetch(http, name, *urls):
+        other = sqlite3.connect(path, timeout=0.2)
+        try:
+            other.execute("UPDATE users SET nickname = nickname WHERE id = ?", (uid,))
+            other.commit()
+        except sqlite3.OperationalError:
+            blocked.append(name)
+        finally:
+            other.close()
+        return (None, None)
+
+    monkeypatch.setattr(discovery, "_icon", fetch)
+    discovery.draw_waiting(conn, None)
+    assert blocked == [] and conn.execute("SELECT COUNT(*) FROM company_suggestions WHERE logo_at IS NOT NULL").fetchone()[0] == 8
 
 
 def test_a_conclusion_taken_out_while_the_model_thinks_stays_out(board):
