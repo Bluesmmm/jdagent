@@ -131,6 +131,7 @@
     hides: window.DEMO_HIDES || { items: [], avoid: [] }, // 隐藏记录: what was hidden, why, and what it has in common
     asking: null, // the one the panel at the foot of the page asks about: a hides item, with `undo` or `everywhere`
     allHides: false, // 设置 lists all of them
+    weightMenu: null, // {field, key} while a 求职意向 weight menu is open
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
     addingBlogger: false,
@@ -284,6 +285,7 @@
 
   /* ---------- Preferences ---------- */
   const WEIGHTS = ["不考虑", "次要", "可接受", "优先"];
+  const WEIGHT_HINTS = ["立即折叠", "降低权重", "默认权重", "提高权重"];
   const SMALL_TEAM_OPTS = [["keep", "正常"], ["downrank", "次要"], ["hide", "不考虑"]];
   const WLB_OPTS = [["any", "不限"], ["mid", "中等及以上"], ["good", "仅限良好"]];
   const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn" };
@@ -364,6 +366,21 @@
   }
   function prefVisible(j) { return prefVisibleWith(j, state.settings); }
   function prefHidden(s) { return state.jobs.filter(j => !prefVisibleWith(j, s || state.settings)); }
+  function prefDiff(a, b) {
+    const before = new Set(prefHidden(a).map(j => j.id));
+    const after = new Set(prefHidden(b).map(j => j.id));
+    let fold = 0, restore = 0;
+    after.forEach(id => { if (!before.has(id)) fold++; });
+    before.forEach(id => { if (!after.has(id)) restore++; });
+    return { fold, restore };
+  }
+  function weightNudgeOnly(a, b) {
+    if (a.smallTeams !== b.smallTeams && a.smallTeams !== "hide" && b.smallTeams !== "hide") return true;
+    return ["directions", "companyTypes"].some(f => {
+      const A = a[f] || {}, B = b[f] || {};
+      return Object.keys(B).some(k => k in A && A[k] !== B[k] && A[k] > 0 && B[k] > 0);
+    });
+  }
 
   function applyEffect(effect, s) {
     Object.entries(effect || {}).forEach(([k, v]) => {
@@ -1837,6 +1854,7 @@
     state.drawerJobId = null;
     state.sheet = null;
     state.filterOpen = false;
+    state.weightMenu = null;
     state.sure = null;
     state.acctEdit = null;
     state.animPage = !reducedMotion && from !== view;
@@ -2631,7 +2649,18 @@
   // Settings controls. All edits go to state.settingsDraft; nothing changes on the board until 保存.
   // Directions, company types and regions are your own lists: tap a chip to change it, × to take it out, type to add.
   function weightChip(field, key, v) {
-    return `<span class="wchip w${v}"><button class="chip-main" data-action="set-weight" data-field="${field}" data-key="${esc(key)}" title="${WEIGHTS[v]} · 点击切换" aria-label="${esc(key)}：${WEIGHTS[v]}">${esc(key)}<span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span></button>${removeX(field, key)}</span>`;
+    const open = state.weightMenu && state.weightMenu.field === field && state.weightMenu.key === key;
+    const menu = open ? `
+      <div class="wmenu" role="menu" aria-label="${esc(key)} 偏好">
+        ${[3, 2, 1, 0].map(w => `
+          <button type="button" class="wmenu-opt w${w} ${v === w ? "is-cur" : ""}" role="menuitemradio" aria-checked="${v === w}" data-action="pick-weight" data-field="${field}" data-key="${esc(key)}" data-val="${w}">
+            <span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span>
+            <span class="wmenu-label">${WEIGHTS[w]}</span>
+            <span class="wmenu-hint">${WEIGHT_HINTS[w]}</span>
+            <span class="wmenu-check" aria-hidden="true">${v === w ? icon("check", 13, "", 2.8) : ""}</span>
+          </button>`).join("")}
+      </div>` : "";
+    return `<span class="wchip w${v} ${open ? "is-menu-open" : ""}"><button type="button" class="chip-main" data-action="set-weight" data-field="${field}" data-key="${esc(key)}" title="${WEIGHTS[v]} · 点击选择偏好" aria-label="${esc(key)}：${WEIGHTS[v]}" aria-haspopup="menu" aria-expanded="${!!open}">${esc(key)}<span class="wdots" aria-hidden="true"><i></i><i></i><i></i></span></button>${removeX(field, key)}${menu}</span>`;
   }
   function toggleChip(field, key, on) {
     return `<span class="tchip ${on ? "is-on" : ""}"><button class="chip-main" data-action="set-flag" data-field="${field}" data-key="${esc(key)}" aria-pressed="${on}" title="${on ? "已纳入 · 点击排除" : "已排除 · 点击纳入"}">${on ? icon("check", 13, "", 2.8) : ""}${esc(key)}</button>${removeX(field, key)}</span>`;
@@ -2724,8 +2753,13 @@
   function setFootInner(draft) {
     const changes = describeChanges(state.settings, draft);
     if (!changes.length) return "";
-    const delta = prefHidden(draft).length - prefHidden(state.settings).length;
-    const effect = delta > 0 ? `，将折叠 ${delta} 个岗位` : delta < 0 ? `，将恢复 ${-delta} 个岗位` : "";
+    const { fold, restore } = prefDiff(state.settings, draft);
+    let effect = "";
+    if (fold && restore) effect = `，预计新增折叠 ${fold} 个、恢复 ${restore} 个岗位`;
+    else if (fold) effect = `，预计新增折叠 ${fold} 个岗位`;
+    else if (restore) effect = `，预计恢复 ${restore} 个岗位`;
+    else if (weightNudgeOnly(state.settings, draft)) effect = "，当前折叠数不变（权重变更于下次评分生效）";
+    else effect = "，当前折叠数不变";
     return `
       <div class="set-foot-text"><b>已修改 ${changes.length} 项</b>${effect}</div>
       <button class="pill pill-ghost pill-sm" data-action="reset-settings">撤销</button>
@@ -3482,6 +3516,7 @@
     if (!firstRender && Math.abs(window.scrollY - keepY) > 1) window.scrollTo(0, keepY);
 
     placeIndicators();
+    placeWeightMenu();
     if (before) playFlip(before);
     if (!reducedMotion) runCounters();
     const chatInput = document.getElementById("chat-input");
@@ -3513,6 +3548,27 @@
   function autoGrow(el) {
     el.style.height = "auto";
     el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+  }
+
+  // Keeps the weight menu inside the viewport and flips it upward above the sticky save bar when needed.
+  function placeWeightMenu() {
+    const menu = document.querySelector(".wmenu");
+    if (!menu) return;
+    const chip = menu.closest(".wchip");
+    if (!chip) return;
+    menu.style.left = "";
+    menu.classList.remove("is-up");
+    const cr = chip.getBoundingClientRect();
+    const mr = menu.getBoundingClientRect();
+    const pad = 12;
+    const vw = document.documentElement.clientWidth;
+    let left = 0;
+    if (cr.left + mr.width > vw - pad) left = vw - pad - mr.width - cr.left;
+    if (cr.left + left < pad) left = pad - cr.left;
+    menu.style.left = `${Math.round(left)}px`;
+    const foot = document.getElementById("set-foot");
+    const bottomLimit = (foot && foot.classList.contains("is-on") ? foot.getBoundingClientRect().top : window.innerHeight) - pad;
+    if (mr.bottom > bottomLimit && cr.top - mr.height - 6 > 72) menu.classList.add("is-up");
   }
 
   // Re-render the job list with the FLIP glide.
@@ -3624,13 +3680,14 @@
     const draft = state.settingsDraft;
     const changes = draft ? describeChanges(state.settings, draft) : [];
     if (!changes.length) return;
-    const before = prefHidden().length;
+    const before = cloneSettings(state.settings);
     const followedBefore = state.settings.following || [];
     state.settings = cloneSettings(draft);
-    const delta = prefHidden().length - before;
+    state.weightMenu = null;
+    const { fold, restore } = prefDiff(before, state.settings);
     state.footShown = false;
     relayout();
-    const saved = `已保存${delta > 0 ? `，已折叠 ${delta} 个岗位` : delta < 0 ? `，已恢复 ${-delta} 个岗位` : ""}`;
+    const saved = `已保存${fold && restore ? `，已折叠 ${fold} 个、恢复 ${restore} 个岗位` : fold ? `，已折叠 ${fold} 个岗位` : restore ? `，已恢复 ${restore} 个岗位` : ""}`;
     if (!API) { toast(saved); return; }
     const { following = [], bloggers: _bloggers, ...settings } = state.settings;
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -4091,6 +4148,10 @@
       state.filterOpen = false;
       render();
     }
+    if (state.weightMenu && !e.target.closest(".wmenu, [data-action='set-weight']")) {
+      state.weightMenu = null;
+      render();
+    }
 
     const el = e.target.closest("[data-action]");
     if (!el) return;
@@ -4450,8 +4511,16 @@
         break;
       }
       case "set-weight": {
+        const cur = state.weightMenu;
+        const field = el.dataset.field, key = el.dataset.key;
+        state.weightMenu = cur && cur.field === field && cur.key === key ? null : { field, key };
+        render();
+        break;
+      }
+      case "pick-weight": {
         const d = editDraft()[el.dataset.field];
-        d[el.dataset.key] = ((d[el.dataset.key] ?? 2) + 3) % 4; // 优先 → 可接受 → 次要 → 不考虑 → 优先
+        d[el.dataset.key] = Number(el.dataset.val);
+        state.weightMenu = null;
         render();
         break;
       }
@@ -4491,6 +4560,7 @@
       }
       case "reset-settings":
         state.settingsDraft = cloneSettings(state.settings);
+        state.weightMenu = null;
         render();
         break;
       case "save-settings":
@@ -4815,6 +4885,9 @@
         render();
       } else if (state.drawerJobId || state.sheet) {
         closeDrawer();
+      } else if (state.weightMenu) {
+        state.weightMenu = null;
+        render();
       } else if (state.filterOpen) {
         state.filterOpen = false;
         render();
@@ -4904,6 +4977,7 @@
     // Keep the sliding pills aligned when the layout reflows.
     Object.keys(indicatorMemory).forEach(k => delete indicatorMemory[k]);
     placeIndicators();
+    placeWeightMenu();
     const bubble = document.querySelector(".chat-bubble");
     if (bubble && !bubbleDrag) placeBubble(bubble);
   });
