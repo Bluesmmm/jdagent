@@ -133,6 +133,7 @@
     allHides: false, // 设置 lists all of them
     bloggers: (window.DEMO_BLOGGERS || []).map(b => ({ ...b })), // X 博主 you follow
     bloggerSuggestions: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
+    addingBlogger: false,
     draftDropped: new Set(), // recommended companies unticked on the interview's card
     sources: (window.DEMO_SOURCES || demoSources()).map(s => ({ ...s })),
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
@@ -167,7 +168,6 @@
     toastTimer: null
   };
   state.settings.following = state.following.map(f => f.name); // edited and saved with the other settings
-  state.settings.bloggers = state.bloggers.map(b => b.username);
 
   /* ---------- Helpers ---------- */
   function esc(value) {
@@ -394,9 +394,6 @@
     const followA = a.following || [], followB = b.following || [];
     followB.filter(x => !followA.includes(x)).forEach(x => out.push(`关注 +「${x}」`));
     followA.filter(x => !followB.includes(x)).forEach(x => out.push(`关注 −「${x}」`));
-    const blogA = a.bloggers || [], blogB = b.bloggers || [];
-    blogB.filter(x => !blogA.includes(x)).forEach(x => out.push(`博主 +@${x}`));
-    blogA.filter(x => !blogB.includes(x)).forEach(x => out.push(`博主 −@${x}`));
     if (a.smallTeams !== b.smallTeams) out.push(`0–20 人团队：${SMALL_TEAM_OPTS.find(o => o[0] === b.smallTeams)[1]}`);
     if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `薪资下限 ${salaryLabel(b)}` : "薪资不限");
     if (a.wlbMin !== b.wlbMin) out.push(`自由度：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
@@ -991,12 +988,18 @@
   function isNewToday(j) { return new Date(j.foundAt || NOW - j.postedHours * 3600e3).toDateString() === NOW.toDateString(); }
 
   // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
+  const PICK_POLL_MS = 4000;
+  const PICK_MAX_WAIT_MS = 5 * 60 * 1000;
+  const PICK_MAX_ERRORS = 5;
+  const isPickErr = note => /超时|失败|异常/.test(note || "");
+  const isPickRetry = note => /超时|失败|异常|未找到/.test(note || "");
   function renderCompanySuggestions() {
     if (!API) return "";
     const list = state.companySuggestions, p = state.companyPick;
+    const retry = !list.length && isPickRetry(p.note);
     const next = p.looking
       ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
-      : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : "获取推荐"}</button>`;
+      : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : retry ? "重新获取" : "获取推荐"}</button>`;
     const hint = p.looking ? (list.length ? "" : "预计需要两至三分钟，您可先浏览其他内容") : p.note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
     const basis = [
       (p.traits || []).length && ["推荐依据", `您名单中 ${p.listed} 家公司的共同特征：${esc(p.traits.join("、"))}`],
@@ -1007,7 +1010,7 @@
       <section class="rp-sec">
         <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
         ${basis.length ? `<dl class="pick-basis">${basis.map(([dt, dd]) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`).join("")}</dl>` : ""}
-        ${hint ? `<p class="pick-hint">${esc(hint)}</p>` : ""}
+        ${hint ? `<p class="pick-hint${!p.looking && isPickErr(p.note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
         <div class="co-grid">
           ${p.looking && !list.length ? [0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("") : list.map(renderCompanyCard).join("")}
         </div>
@@ -1044,32 +1047,76 @@
     state.companyPick = out;
   }
   function nextCompanies(fromTheEnd) {
+    pickPollStarted = Date.now();
+    pickPollErrors = 0;
     state.companyPick = { ...state.companyPick, looking: "正在分析公司名单", note: "" };
     render();
     if (fromTheEnd) document.querySelector(".pick-head")?.scrollIntoView({ block: "start" }); // where the next batch begins
     api("POST", "/api/company-suggestions/next").then(out => {
       setNewCompanies(out);
+      if (!state.companyPick.looking) {
+        pickPollStarted = 0;
+        pickPollErrors = 0;
+      }
       render();
       awaitNewCompanies();
     }).catch(err => {
-      state.companyPick = { ...state.companyPick, looking: "" };
+      pickPollStarted = 0;
+      pickPollErrors = 0;
+      const msg = err.message || "获取失败，请稍后重试";
+      state.companyPick = { ...state.companyPick, looking: "", note: state.companySuggestions.length ? state.companyPick.note || "" : msg };
       render();
-      toast(err.message);
+      toast(msg);
     });
   }
-  // While a batch is being found: asks every few seconds, and draws the page again once it is there.
-  let pickTimer = null;
+  // While a batch is being found: asks every few seconds, stopping after a bounded wait or repeated errors.
+  let pickTimer = null, pickPollStarted = 0, pickPollErrors = 0;
+  function stopPickPolling(note) {
+    clearTimeout(pickTimer);
+    pickTimer = null;
+    pickPollStarted = 0;
+    pickPollErrors = 0;
+    if (note) {
+      state.companyPick = { ...state.companyPick, looking: "", note };
+      renderWhenIdle();
+    }
+  }
   function awaitNewCompanies() {
     clearTimeout(pickTimer);
-    if (!state.companyPick.looking) return;
+    if (!state.companyPick.looking) {
+      pickPollStarted = 0;
+      pickPollErrors = 0;
+      return;
+    }
+    if (!pickPollStarted) pickPollStarted = Date.now();
+    if (Date.now() - pickPollStarted >= PICK_MAX_WAIT_MS) {
+      stopPickPolling("加载超时，暂未获取到推荐结果，请稍后重试");
+      return;
+    }
     pickTimer = setTimeout(() => {
       api("GET", "/api/company-suggestions").then(out => {
-        if (out.looking && out.looking === state.companyPick.looking) return;
-        if (out.looking) state.companyPick = { ...state.companyPick, looking: out.looking }; // a step further
-        else setNewCompanies(out);
-        renderWhenIdle();
-      }).catch(() => {}).then(awaitNewCompanies);
-    }, 4000);
+        if (!out || typeof out !== "object" || !Array.isArray(out.items)) throw new Error("bad response");
+        pickPollErrors = 0;
+        if (!out.looking) {
+          setNewCompanies(out);
+          stopPickPolling("");
+          renderWhenIdle();
+          return;
+        }
+        if (out.looking !== state.companyPick.looking) {
+          state.companyPick = { ...state.companyPick, looking: out.looking }; // a step further
+          renderWhenIdle();
+        }
+        awaitNewCompanies();
+      }).catch(() => {
+        pickPollErrors += 1;
+        if (pickPollErrors >= PICK_MAX_ERRORS) {
+          stopPickPolling("网络异常，暂无法获取推荐状态，请稍后重试");
+          return;
+        }
+        awaitNewCompanies();
+      });
+    }, PICK_POLL_MS);
   }
 
   function decideCompany(id, decision) {
@@ -1304,16 +1351,15 @@
       toast(err.message);
     });
   }
-  // A blogger you no longer follow: 设置 shows the same list, and the jobs that came from it leave the board.
+  // A blogger you no longer follow: the jobs that came from it leave the board.
   function unfollowed() {
-    setSettings({ ...state.settings, bloggers: state.bloggers.map(b => b.username) });
     return reloadJobs().then(relayout).catch(() => {}); // it is deleted either way; the jobs follow at the next load
   }
 
-  // X 博主 on the 数据源 page: the ones you follow (and what they recommended lately), then the ones suggested to you.
+  // X 博主 on the 数据源 page: add by @handle or profile link, review followed accounts, and decide suggestions.
   function renderBloggers() {
     const mine = state.bloggers, sugg = state.bloggerSuggestions;
-    if (!mine.length && !sugg.length) return "";
+    const full = mine.length >= OWN_MAX.bloggers;
     const fans = n => (n == null ? "" : n >= 10000 ? `${+(n / 10000).toFixed(1)} 万关注者` : `${n} 关注者`);
     const row = (b, name, sub, note, acts) => `
       <div class="blg-row">
@@ -1324,14 +1370,58 @@
       </div>`;
     return `
       <section class="rp-sec reveal" style="--i:4">
-        <div class="pick-head"><h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2><button class="link-btn" data-action="open-prefs">前往设置</button></div>
+        <div class="pick-head"><h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2>${full ? `<span class="blg-limit">已达上限 ${OWN_MAX.bloggers} 个</span>` : ""}</div>
         <div class="src-table">
+          <div class="blg-add">
+            <input class="field blg-input" id="blogger-input" data-draft value="${esc(state.drafts["blogger-input"] || "")}" placeholder="输入 @账号 或 X 主页链接，例如 @ai_jobs" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="120" aria-label="X 博主账号" ${full || state.addingBlogger ? "disabled" : ""} />
+            <button class="pill pill-dark pill-sm" data-action="add-blogger" ${full || state.addingBlogger ? "disabled" : ""}>${state.addingBlogger ? `${icon("loader", 14, "spin")}添加中` : `${icon("plus", 14, "", 2.4)}添加`}</button>
+          </div>
           ${mine.map(b => row(b, b.name, esc(b.description || "已关注"), b.jobs ? `${b.jobs} 个岗位` : "暂无岗位", delButton("del-blogger", b.username, `@${b.username}`))).join("")}
           ${sugg.map(b => row(b, b.name, `${esc(b.why || b.description)}${b.sampleUrl ? ` <a href="${esc(b.sampleUrl)}" target="_blank" rel="noreferrer">查看示例</a>` : ""}`, fans(b.followers), `
             <button class="pill pill-ghost pill-sm" data-action="dismiss-blogger" data-id="${b.id}">不感兴趣</button>
             <button class="pill pill-dark pill-sm" data-action="accept-blogger" data-id="${b.id}">关注</button>`)).join("")}
+          ${!mine.length && !sugg.length ? `<p class="blg-empty">暂未关注 X 博主。添加后，系统将定期读取其最新内容并同步相关招聘信息。</p>` : ""}
         </div>
       </section>`;
+  }
+  function addBlogger() {
+    if (!API || state.addingBlogger) return;
+    const input = document.getElementById("blogger-input");
+    const raw = (input ? input.value : state.drafts["blogger-input"] || "").trim();
+    if (!raw) {
+      toast("请输入 X 账号或主页链接");
+      input?.focus({ preventScroll: true });
+      return;
+    }
+    if (state.bloggers.length >= OWN_MAX.bloggers) {
+      toast(`最多关注 ${OWN_MAX.bloggers} 个博主`);
+      return;
+    }
+    const m = raw.match(/(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})/i);
+    const handle = (m ? m[1] : raw).replace(/^@/, "").toLowerCase();
+    if (!/^[a-z0-9_]{1,15}$/.test(handle)) {
+      toast("X 账号仅可包含字母、数字和下划线，例如 @ai_jobs");
+      return;
+    }
+    if (state.bloggers.some(b => b.username.toLowerCase() === handle)) {
+      state.drafts["blogger-input"] = "";
+      toast(`已关注 @${handle}`);
+      render();
+      return;
+    }
+    state.drafts["blogger-input"] = raw;
+    state.addingBlogger = true;
+    render();
+    api("POST", "/api/bloggers", { username: handle }).then(() => refreshBloggers()).then(() => {
+      state.drafts["blogger-input"] = "";
+      toast(`已关注 @${handle}，将于下次检索时同步其最新内容`);
+      return reloadJobs().catch(() => {});
+    }).catch(err => {
+      toast(err.message || "添加失败，请稍后重试");
+    }).finally(() => {
+      state.addingBlogger = false;
+      render();
+    });
   }
   function decideBlogger(id, decision) {
     const b = state.bloggerSuggestions.find(x => String(x.id) === String(id));
@@ -2481,8 +2571,7 @@
       if (!me) return;
       if (Array.isArray(me.following)) state.following = me.following;
       if (Array.isArray(me.bloggers)) state.bloggers = me.bloggers;
-      setSettings({ ...cloneSettings(me.settings), following: state.following.map(f => f.name),
-        bloggers: state.bloggers.map(b => b.username) });
+      setSettings({ ...cloneSettings(me.settings), following: state.following.map(f => f.name) });
       Object.assign(PROFILE, me.profile, { onboarded: me.onboarded });
       state.scoring = me.scoring;
     });
@@ -2573,14 +2662,6 @@
         }).join("")}
         ${names.length < OWN_MAX.following ? ownInput("following", "添加公司") : ""}
         ${listed == null ? "" : `<span class="set-hint">飞书名单共 ${listed} 家，可在飞书中增删</span>`}
-      </div>`;
-  }
-  // X 博主 you follow: their new posts are read twice a day, and the openings they recommend come to your board.
-  function bloggerCtrl(handles) {
-    return `
-      <div class="tags">
-        ${handles.map(h => `<span class="tag">@${esc(h)}<button data-action="remove-own" data-field="bloggers" data-key="${esc(h)}" aria-label="取消关注 @${esc(h)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
-        ${handles.length < OWN_MAX.bloggers ? ownInput("bloggers", "添加博主 @账号") : ""}
       </div>`;
   }
   function placeList() {
@@ -2676,7 +2757,6 @@
         setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
         setRow("地区", ownRow("cities", s, "添加城市或国家")),
         setRow("关注的公司", followCtrl(s.following || [])),
-        setRow("关注的博主", bloggerCtrl(s.bloggers || [])),
         setRow("0–20 人团队", choiceCtrl("set-small", "smallTeams", SMALL_TEAM_OPTS, s.smallTeams))
       ], legend),
       must: setGroup("基本要求", [
@@ -3519,12 +3599,6 @@
       const label = placeLabel(v);
       if (!label) { toast(`未找到「${v}」，请使用城市或国家的中文名称`); return; }
       d.cities = { ...d.cities, [label]: true };
-    } else if (field === "bloggers") {
-      const m = v.match(/(?:x|twitter)\.com\/@?([A-Za-z0-9_]{1,15})/i);
-      const handle = (m ? m[1] : v).replace(/^@/, "").toLowerCase();
-      if (!/^[a-z0-9_]{1,15}$/.test(handle)) { toast("X 账号仅可包含字母、数字和下划线，例如 @ai_jobs"); return; }
-      d.bloggers = d.bloggers || [];
-      if (!d.bloggers.includes(handle)) d.bloggers.push(handle);
     } else if (field === "following") {
       if (v.length < 2 || v.length > 60) { toast("公司名称须为 2–60 个字符"); return; }
       d.following = d.following || [];
@@ -3552,31 +3626,26 @@
     if (!changes.length) return;
     const before = prefHidden().length;
     const followedBefore = state.settings.following || [];
-    const bloggersBefore = state.settings.bloggers || [];
     state.settings = cloneSettings(draft);
     const delta = prefHidden().length - before;
     state.footShown = false;
     relayout();
     const saved = `已保存${delta > 0 ? `，已折叠 ${delta} 个岗位` : delta < 0 ? `，已恢复 ${-delta} 个岗位` : ""}`;
     if (!API) { toast(saved); return; }
-    const { following = [], bloggers = [], ...settings } = state.settings;
+    const { following = [], bloggers: _bloggers, ...settings } = state.settings;
     const same = (a, b) => a.toLowerCase() === b.toLowerCase();
     const added = following.filter(n => !followedBefore.some(x => same(x, n)));
     const removed = followedBefore.filter(n => !following.some(x => same(x, n)));
-    const blogAdded = bloggers.filter(h => !bloggersBefore.includes(h));
-    const blogRemoved = bloggersBefore.filter(h => !bloggers.includes(h));
     const problems = [];
     // Followed companies are saved one by one, then the board reloads: new regions or names bring new jobs.
     let chain = api("PUT", "/api/preferences", { settings });
     let res = null;
     chain = chain.then(r => { res = r; });
-    const failed = err => { problems.push(err.message); }; // e.g. no such account on X
+    const failed = err => { problems.push(err.message); };
     const kept = what => () => { problems.push(`部分${what}删除失败，请稍后重试`); }; // still in the draft as removed, so 保存 stays there to try again
     added.forEach(name => { chain = chain.then(() => api("POST", "/api/following", { name }).catch(failed)); });
     removed.forEach(name => { chain = chain.then(() => api("DELETE", `/api/following/${encodeURIComponent(name)}`).catch(kept("公司"))); });
-    blogAdded.forEach(h => { chain = chain.then(() => api("POST", "/api/bloggers", { username: h }).catch(failed)); });
-    blogRemoved.forEach(h => { chain = chain.then(() => api("DELETE", `/api/bloggers/${encodeURIComponent(h)}`).catch(kept("博主"))); });
-    chain.then(() => Promise.all([refreshFollowing(), refreshBloggers(), reloadJobs()])).then(() => {
+    chain.then(() => Promise.all([refreshFollowing(), reloadJobs()])).then(() => {
       // The first account's companies are on its Feishu list now, so they leave this one, also where it is still open.
       const inFeishu = USER && USER.feishuList != null ? following.filter(n => !state.following.some(f => same(f.name, n))) : [];
       if (inFeishu.length) {
@@ -3597,7 +3666,6 @@
       if (!out || !Array.isArray(out.followed)) return;
       state.bloggers = out.followed;
       state.bloggerSuggestions = out.suggestions || [];
-      setSettings({ ...state.settings, bloggers: out.followed.map(b => b.username) });
     });
   }
   function refreshFollowing() {
@@ -4413,7 +4481,7 @@
       case "remove-own": {
         const d = editDraft();
         const field = el.dataset.field;
-        if (field === "following" || field === "bloggers") d[field] = (d[field] || []).filter(x => x !== el.dataset.key);
+        if (field === "following") d[field] = (d[field] || []).filter(x => x !== el.dataset.key);
         else {
           d[field] = { ...d[field] };
           delete d[field][el.dataset.key];
@@ -4540,6 +4608,9 @@
         break;
       case "accept-company":
         decideCompany(id, "accept");
+        break;
+      case "add-blogger":
+        addBlogger();
         break;
       case "accept-blogger":
         decideBlogger(id, "accept");
@@ -4715,6 +4786,11 @@
       if (active?.dataset?.tagField) {
         e.preventDefault();
         addTag(active.dataset.tagField, active.value);
+        return;
+      }
+      if (active?.id === "blogger-input") {
+        e.preventDefault();
+        addBlogger();
         return;
       }
       if (active?.dataset?.ownField) {
