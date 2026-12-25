@@ -33,7 +33,7 @@ def test_a_context_with_a_proxy_asks_the_browser_for_it():
     assert context_params(RELAY_PROXY) == {"disposeOnDetach": False, "proxyServer": RELAY_PROXY}
 
 
-def test_the_agent_opens_maimai_through_its_proxy_and_the_others_straight(monkeypatch):
+def test_the_agent_opens_domestic_sites_through_the_proxy_and_overseas_straight(monkeypatch):
     from app import agent_run, browser
 
     calls = []
@@ -44,14 +44,21 @@ def test_the_agent_opens_maimai_through_its_proxy_and_the_others_straight(monkey
 
     monkeypatch.setattr(browser, "browser_call", fake_call)
     monkeypatch.setattr(agent_run, "devtools_url", lambda settings: "http://cdp")
-    monkeypatch.setenv("SITE_PROXY_MAIMAI", RELAY_PROXY)
+    for key in ("BOSS", "MAIMAI", "XHS"):
+        monkeypatch.setenv(f"SITE_PROXY_{key}", RELAY_PROXY)
+    for key in ("LINKEDIN", "1P3A"):
+        monkeypatch.delenv(f"SITE_PROXY_{key}", raising=False)
     server = agent_run.ServerBrowser(load_settings())
-    server.context([], "maimai")
-    server.context([], "boss")
-    server.context([], "linkedin")
+    for site in ("boss", "maimai", "xhs", "linkedin", "1p3a"):
+        server.context([], site)
     made = [params for method, params in calls if method == "Target.createBrowserContext"]
-    assert made == [{"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
-                    {"disposeOnDetach": False}, {"disposeOnDetach": False}]
+    assert made == [
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False},
+        {"disposeOnDetach": False},
+    ]
 
 
 @pytest.fixture
@@ -60,7 +67,10 @@ def signed_in(tmp_path, monkeypatch):
     from app.auth import Throttle, create_user
 
     monkeypatch.setenv("APP_DB", str(tmp_path / "p.db"))
-    monkeypatch.setenv("SITE_PROXY_MAIMAI", RELAY_PROXY)
+    for key in ("BOSS", "MAIMAI", "XHS"):
+        monkeypatch.setenv(f"SITE_PROXY_{key}", RELAY_PROXY)
+    for key in ("LINKEDIN", "1P3A"):
+        monkeypatch.delenv(f"SITE_PROXY_{key}", raising=False)
     monkeypatch.setattr(api, "throttle", Throttle())
     conn = db.connect(tmp_path / "p.db")
     create_user(conn, "owner", "owner-password", admin=True)
@@ -70,7 +80,7 @@ def signed_in(tmp_path, monkeypatch):
     return client, api
 
 
-def test_the_live_login_view_opens_maimai_through_its_proxy(signed_in, monkeypatch):
+def test_the_live_login_view_opens_domestic_sites_through_the_proxy(signed_in, monkeypatch):
     client, api = signed_in
     made = []
 
@@ -85,10 +95,16 @@ def test_the_live_login_view_opens_maimai_through_its_proxy(signed_in, monkeypat
     monkeypatch.setattr(api, "devtools_url", lambda settings: "http://cdp")
     monkeypatch.setattr(api, "abrowser_call", fake_call)
     monkeypatch.setattr(api.LiveSession, "open", no_page)
-    for site in ("maimai", "boss"):
+    for site in ("boss", "maimai", "xhs", "linkedin", "1p3a"):
         with client.websocket_connect(f"/api/browser/{site}/live?mode=login") as live:
             assert live.receive_json() == {"type": "error", "message": "测试里没有浏览器"}
-    assert made == [{"disposeOnDetach": False, "proxyServer": RELAY_PROXY}, {"disposeOnDetach": False}]
+    assert made == [
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False, "proxyServer": RELAY_PROXY},
+        {"disposeOnDetach": False},
+        {"disposeOnDetach": False},
+    ]
 
 
 def test_the_login_view_never_shows_the_browsers_own_words():
@@ -107,8 +123,10 @@ def test_maimai_goes_to_the_relay_the_singapore_server_trusts_on_the_port_its_pr
     script = SETUP.read_text(encoding="utf-8")
     assert re.search(r"^PORT=(\d+)$", script, re.M).group(1) == port
     assert re.search(r"^SINGAPORE=([\d.]+)$", script, re.M).group(1) == probe.SINGAPORE
-    assert not re.search(r"^\s*SITE_PROXY_(BOSS|LINKEDIN):", compose, re.M)  # those have servers abroad
-    assert re.search(r"^\s*HK_PROXY:\s*(\S+)\s*$", compose, re.M).group(1) == proxy  # careers sites: the same way out
+    assert re.search(r"^\s*SITE_PROXY_BOSS:\s*(\S+)\s*$", compose, re.M).group(1) == proxy
+    assert re.search(r"^\s*SITE_PROXY_XHS:\s*(\S+)\s*$", compose, re.M).group(1) == proxy
+    assert not re.search(r"^\s*SITE_PROXY_(LINKEDIN|1P3A):", compose, re.M)  # overseas sites go direct from Singapore
+    assert re.search(r"^\s*HK_PROXY:\s*(\S+)\s*$", compose, re.M).group(1) == proxy  # domestic HTTP sites: same way out
 
 
 # ---------- the Hong Kong side ----------

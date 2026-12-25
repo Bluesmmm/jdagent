@@ -1,9 +1,10 @@
 """Reading other companies' sites: their careers pages, and the pages that lead to them.
 
-The server stands in Singapore, and its address can't reach mainland China, where some employers keep their careers
-site (腾讯). A site that can't be reached from here is read through the forward proxy in Hong Kong instead (HK_PROXY;
-deploy/hk-relay/setup-proxy.sh), and goes that way first from then on, while this process runs. Only a connection that
-can't be made takes the detour: a site that answers, even to refuse, was reached.
+The server stands in Singapore. Domestic data sources (*.cn and known mainland China job/ATS domains) go through the
+forward proxy in Hong Kong first (HK_PROXY; deploy/hk-relay/setup-proxy.sh), falling back to Singapore direct if the
+relay fails. Foreign sites go straight out from Singapore; if an unlisted HTTPS site can't be connected to from here
+at all (ConnectError / ConnectTimeout), Hong Kong is tried once and remembered for this process. A site that answers,
+even to refuse, was reached and stays on its route.
 """
 from __future__ import annotations
 
@@ -14,7 +15,34 @@ import httpx
 from .config import Settings
 
 CONNECT_SECONDS = 5  # for a site to pick up from here, before Hong Kong is tried; the ones in reach take well under one
-_by_hong_kong: set[str] = set()  # the sites only Hong Kong reached
+# Mainland China job/ATS domains outside *.cn (which is matched directly). Suffix-matched as exact host or subdomain.
+DOMESTIC_DOMAINS = (
+    "zhipin.com",
+    "xiaohongshu.com",
+    "mokahr.com",
+    "zhiye.com",
+    "careers.tencent.com",
+    "talent.alibaba.com",
+    "jobs.bytedance.com",
+    "hr-jobs.sensetime.com",
+    "jobs.kunlun.com",
+    "lagou.com",
+    "liepin.com",
+    "51job.com",
+    "zhaopin.com",
+    "nowcoder.com",
+)
+_by_hong_kong: set[str] = set()  # unlisted sites that only Hong Kong reached
+
+
+def is_domestic_host(host: str) -> bool:
+    """True for mainland China data sources routed through the Hong Kong relay first."""
+    name = host.lower().rstrip(".")
+    if not name:
+        return False
+    if name.endswith(".cn"):
+        return True
+    return any(name == domain or name.endswith("." + domain) for domain in DOMESTIC_DOMAINS)
 
 
 class ByHongKong(httpx.BaseTransport):
@@ -23,9 +51,18 @@ class ByHongKong(httpx.BaseTransport):
         self.relay: httpx.BaseTransport = httpx.HTTPTransport(proxy=proxy)
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
-        host = request.url.host
+        host = request.url.host.lower().rstrip(".")
         if not _may_detour(request.url):
             return self._straight(request)
+        if is_domestic_host(host):
+            try:
+                return self.relay.handle_request(request)
+            except httpx.TransportError as exc:  # relay down or unreachable: fall back to Singapore direct once
+                error = exc
+            try:
+                return self._straight(request)
+            except httpx.TransportError:
+                raise error from None
         if host in _by_hong_kong:
             try:
                 return self.relay.handle_request(request)
