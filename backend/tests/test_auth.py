@@ -40,6 +40,7 @@ def test_sign_in_look_around_and_sign_out(board):
     assert resp.status_code == 200
     cookie = resp.headers["set-cookie"]
     assert "board_session=" in cookie and "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
+    assert "max-age=86400" in cookie.lower()
     assert board.get("/api/auth/me").json() == {"username": "Boss", "nickname": "Boss", "admin": True}
     assert board.get("/api/jobs").status_code == 200
     assert "window.DEMO_USER = " in board.get("/data.js").text
@@ -223,3 +224,32 @@ def test_unbind_email_and_github_guard_last_sign_in_method(board, tmp_path):
     conn.close()
     resp = board.delete("/api/me/github")
     assert resp.status_code == 409 and "请先绑定其他登录方式" in resp.json()["detail"]
+
+
+def test_sessions_expire_after_24_hours(tmp_path):
+    from datetime import datetime, timedelta, timezone
+
+    from app.auth import new_session, session_user
+
+    conn = db.connect(tmp_path / "s.db")
+    uid = create_user(conn, "tester", "password-123")
+    token = new_session(conn, uid)
+    row = conn.execute("SELECT created_at, expires_at FROM sessions").fetchone()
+    created = datetime.fromisoformat(row["created_at"])
+    expires = datetime.fromisoformat(row["expires_at"])
+    assert expires - created == timedelta(hours=24)
+    assert session_user(conn, token)["username"] == "tester"
+
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    # A session created 23h55m ago stays valid.
+    conn.execute("UPDATE sessions SET created_at = ?, expires_at = ?",
+                 ((now - timedelta(hours=23, minutes=55)).isoformat(), (now + timedelta(days=29)).isoformat()))
+    conn.commit()
+    assert session_user(conn, token) is not None
+
+    # A legacy 30-day session created 24h01m ago is rejected even if expires_at is still ahead.
+    conn.execute("UPDATE sessions SET created_at = ?, expires_at = ?",
+                 ((now - timedelta(hours=24, minutes=1)).isoformat(), (now + timedelta(days=29)).isoformat()))
+    conn.commit()
+    assert session_user(conn, token) is None
+    conn.close()
