@@ -50,7 +50,7 @@ def test_the_plan_searches_your_top_directions_in_your_regions():
 def test_the_first_sources_shape_keeps_only_its_careers_site_choice():
     stored = {"sources": {"X 直招": True, "官网": False, "地区招聘站": True, "LinkedIn": True}}
     s = effective_settings(stored)
-    assert s["sources"] == {"官网": False, "BOSS直聘": False, "脉脉": False, "LinkedIn": False, "X 直招": False}
+    assert s["sources"] == {"官网": False, "BOSS直聘": False, "脉脉": False, "LinkedIn": False, "小红书": False, "一亩三分地": False, "X 直招": False}
     # The new shape is kept as saved.
     assert effective_settings({"sources": {"官网": True, "LinkedIn": True}})["sources"]["LinkedIn"] is True
 
@@ -112,18 +112,28 @@ def test_reports_and_counts_show_on_the_sources_page(conn):
     record_run(conn, "linkedin", {"status": "ok", "opened": 3}, user_id=2)  # someone else's look
 
     rows = {r["key"]: r for r in sources_overview(conn, settings_with(**{"BOSS直聘": True}), now)}
-    assert list(rows) == ["web", "boss", "maimai", "linkedin", "x"]
+    assert list(rows) == ["web", "boss", "maimai", "linkedin", "xhs", "1p3a"]
     assert rows["web"]["onBoard"] == 1 and rows["web"]["week"] == [0, 0, 0, 0, 1, 0, 0]
     assert rows["web"]["lastRun"] == {"ago": "3 小时前", "failed": 1} and rows["web"]["companies"] == 1
     assert rows["boss"]["enabled"] is True and rows["boss"]["onBoard"] == 1 and rows["boss"]["week"][-1] == 1
     assert rows["boss"]["lastRun"]["status"] == "ok" and rows["boss"]["lastRun"]["kept"] == 2 and "debug" not in rows["boss"]["lastRun"]
     assert rows["maimai"]["lastRun"]["status"] == "error" and "opened" not in rows["maimai"]["lastRun"]
-    assert rows["x"]["kind"] == "soon" and rows["web"]["days"][-1] == "12/18"
+    assert rows["web"]["days"][-1] == "12/18"
     assert rows["linkedin"]["lastRun"] is None and rows["boss"]["state"]["loggedIn"] is False  # no login saved yet
-    member = sources_overview(conn, settings_with(), now, user_id=2, admin=False)
-    assert [r["key"] for r in member] == ["boss", "maimai", "linkedin"] and member[2]["lastRun"]["opened"] == 3
+    with_x = {r["key"]: r for r in sources_overview(conn, settings_with(**{"X 直招": True}), now, x_ready=True)}
+    assert list(with_x) == ["web", "boss", "maimai", "linkedin", "xhs", "1p3a", "x"]
+    assert with_x["x"]["kind"] == "auto" and with_x["x"]["enabled"] is True
+    member = sources_overview(conn, settings_with(), now, x_ready=True, user_id=2, admin=False)
+    assert [r["key"] for r in member] == ["boss", "maimai", "linkedin", "xhs", "1p3a"] and member[2]["lastRun"]["opened"] == 3
     stored = json.loads(conn.execute("SELECT summary FROM runs WHERE kind = 'agent:boss@1'").fetchone()["summary"])
     assert "bogus" not in stored and json.loads(stored["debug"]) == [{"url": "x"}]
+    from app import importer
+    from app.agent import searches
+    from app.source_config import LOGIN_SOURCES
+
+    assert {"xhs", "1p3a"}.issubset(LOGIN_SOURCES) and {"xhs", "1p3a"}.issubset(importer.SOURCES)
+    assert searches("xhs", settings_with(), now.date(), {}, ["LLM"])
+    assert searches("1p3a", settings_with(), now.date(), {}, ["LLM"])
 
 
 def test_daily_skips_careers_sites_when_switched_off(tmp_path, monkeypatch):
@@ -214,7 +224,7 @@ def test_logins_are_each_accounts_own_and_sealed(tmp_path, monkeypatch):
     client.post("/api/auth/logout")
     assert client.post("/api/auth/login", json={"username": "member", "password": "member-password"}).status_code == 200
     rows = client.get("/api/sources").json()
-    assert [r["key"] for r in rows] == ["boss", "maimai", "linkedin"] and rows[0]["state"]["loggedIn"] is False
+    assert [r["key"] for r in rows] == ["boss", "maimai", "linkedin", "xhs", "1p3a"] and rows[0]["state"]["loggedIn"] is False
     client.put("/api/preferences", json={"settings": {"sources": {"BOSS直聘": True, "官网": False}}})
     assert logins.switches(conn, member)["BOSS直聘"] is True and logins.switches(conn, 1)["BOSS直聘"] is False
     from app.userprefs import get_sources

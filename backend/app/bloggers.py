@@ -162,7 +162,7 @@ def suggestions(conn: sqlite3.Connection, user_id: int, batch: int | None = None
              "kind": _clean_kind(r["kind"])} for r in rows]
 
 
-def overview(conn: sqlite3.Connection, user_id: int, x_ready: bool | None = None) -> dict:
+def overview(conn: sqlite3.Connection, user_id: int, x_ready: bool | None = None, x_enabled: bool | None = None) -> dict:
     """推荐 X 博主 on the page: the current batch, how many are followed, and whether another batch is being found."""
     _expire_stale(user_id)
     with _lock:
@@ -173,6 +173,8 @@ def overview(conn: sqlite3.Connection, user_id: int, x_ready: bool | None = None
            "followed": len(followed(conn, user_id)), "looking": looking, "note": note}
     if x_ready is not None:
         out["xReady"] = bool(x_ready)
+    if x_enabled is not None:
+        out["xEnabled"] = bool(x_enabled)
     return out
 
 

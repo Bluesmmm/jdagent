@@ -25,13 +25,14 @@ DEFAULT_SETTINGS: dict = {
     "companyTypes": {"模型公司": 3, "大厂研究院": 3, "AI 应用": 2, "研究机构": 2, "芯片硬件": 2, "金融量化": 2, "传统企业": 2},
     "cities": {"北京": True, "香港": True, "新加坡": True, "日本": True, "韩国": True, "马来西亚": True, "澳大利亚": True, "新西兰": True},
     "smallTeams": "downrank",  # keep | downrank | hide
+    "currentSalary": 0,  # in salaryUnit, 0 = 未填写
     "salaryFloor": 0,  # in salaryUnit (万元/年 by default), 0 = 不限
     "salaryUnit": "CNY-year",
     "homeCountry": "中国",  # where they can work without a visa: needVisa applies elsewhere
     "minScore": 80,  # jobs whose best score is below this are folded away
-    "wlbMin": "any",  # 自由度: any | mid | good
+    "wlbMin": 0,  # 自由度最低分 0-100, 0 = 不限 (legacy: any | mid | good)
     "needVisa": False,
-    "sources": {"官网": True, "BOSS直聘": False, "脉脉": False, "LinkedIn": False, "X 直招": False},
+    "sources": {"官网": True, "BOSS直聘": False, "脉脉": False, "LinkedIn": False, "小红书": False, "一亩三分地": False, "X 直招": False},
     "agencyFilter": True,
     "blocked": ["外包派遣", "第三方猎头"],
     "penalty": ["客服机器人", "Prompt 模板维护"],
@@ -40,7 +41,7 @@ DEFAULT_SETTINGS: dict = {
 
 # Job source -> its switch on the 数据源 page. Every collector of a company careers site counts as 官网.
 # Jobs you add yourself are never filtered.
-SOURCE_SWITCH = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "LinkedIn", "x": "X 直招"}
+SOURCE_SWITCH = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "LinkedIn", "xhs": "小红书", "1p3a": "一亩三分地", "x": "X 直招"}
 # The first sources shape had one 地区招聘站 switch and LinkedIn on by default. Only its 官网 choice carries over:
 # sites you log in to stay off until you connect them on the 数据源 page.
 LEGACY_SOURCE_KEYS = {"地区招聘站"}
@@ -138,6 +139,7 @@ def effective_settings(stored: dict | None) -> dict:
             merged[key] = value
     if merged.get("salaryUnit") not in SALARY_UNITS:
         merged["salaryUnit"] = "CNY-year"
+    merged["wlbMin"] = wlb_min_score(merged.get("wlbMin"))
     return merged
 
 
@@ -151,6 +153,16 @@ def clean_name(value) -> str | None:
 
 SMALL_TEAMS = ("keep", "downrank", "hide")
 WLB_LEVELS = ("any", "mid", "good")
+WLB_SCORES = {"any": 0, "mid": 60, "good": 75}
+
+
+def wlb_min_score(value) -> int:
+    """Minimum 自由度 score (0-100); accepts legacy any/mid/good values."""
+    if isinstance(value, str):
+        return WLB_SCORES.get(value, 0)
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return max(0, min(100, round(float(value))))
+    return 0
 
 
 def clean_input(changes: dict) -> dict:
@@ -177,17 +189,23 @@ def clean_input(changes: dict) -> dict:
         out["cities"] = regions
     if changes.get("salaryUnit") in SALARY_UNITS:
         out["salaryUnit"] = changes["salaryUnit"]
+    cur = changes.get("currentSalary")
+    if isinstance(cur, (int, float)) and not isinstance(cur, bool) and 0 <= cur <= 10 ** 9:
+        out["currentSalary"] = int(cur) if float(cur).is_integer() else round(float(cur), 1)
     floor = changes.get("salaryFloor")
     if isinstance(floor, (int, float)) and not isinstance(floor, bool) and 0 <= floor <= 10 ** 9:
         out["salaryFloor"] = int(floor) if float(floor).is_integer() else round(float(floor), 1)
+    if "currentSalary" in out and "salaryFloor" in out and out["currentSalary"] > 0:
+        out["salaryFloor"] = min(out["salaryFloor"], out["currentSalary"])
     if isinstance(changes.get("homeCountry"), str):
         home = country_of(place_label(changes["homeCountry"]))
         if home:
             out["homeCountry"] = home
     if changes.get("smallTeams") in SMALL_TEAMS:
         out["smallTeams"] = changes["smallTeams"]
-    if changes.get("wlbMin") in WLB_LEVELS:
-        out["wlbMin"] = changes["wlbMin"]
+    wlb = changes.get("wlbMin")
+    if wlb in WLB_LEVELS or (isinstance(wlb, (int, float)) and not isinstance(wlb, bool) and 0 <= wlb <= 100):
+        out["wlbMin"] = wlb_min_score(wlb)
     for key in ("needVisa", "agencyFilter"):
         if isinstance(changes.get(key), bool):
             out[key] = changes[key]
@@ -395,8 +413,8 @@ def post_filter(insight: dict, job: dict, settings: dict) -> str | None:
     best = insight.get("best_total")
     if floor and best is not None and best < floor:
         return f"低于 {floor} 分"
-    level, wanted = freedom_level(insight.get("freedom")), settings.get("wlbMin")  # last: what is folded for this alone
-    if level and (wanted == "good" and level != "good" or wanted == "mid" and level == "warn"):
+    score, wanted = insight.get("freedom"), wlb_min_score(settings.get("wlbMin"))  # last: what is folded for this alone
+    if wanted > 0 and score is not None and score < wanted:
         return LOW_FREEDOM
     return None
 
@@ -416,9 +434,6 @@ def total_score(dims: dict, directions: list[str], company_type: str | None, tex
         adjust += 2
     elif type_weight == 1:
         adjust -= 6
-    low = text.lower()
-    hits = sum(1 for word in settings.get("penalty", []) if word and word.lower() in low)
-    adjust -= min(hits, 2) * 8
     return max(0, min(100, round(base + adjust)))
 
 

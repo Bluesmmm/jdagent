@@ -14,7 +14,7 @@ from .normalize import parse_time
 
 SHARED_USER_ID = 0
 SHARED_SOURCES = ("web", "x")
-LOGIN_SOURCES = ("boss", "maimai", "linkedin")
+LOGIN_SOURCES = ("boss", "maimai", "linkedin", "xhs", "1p3a")
 PLATFORM_KEY = "platform_config"
 _TIME_RE = re.compile(r"^(?:[01]\d|2[0-3]):[0-5]\d$")
 

@@ -117,7 +117,19 @@ def test_total_score_weights_and_preference_nudges():
     dims = {"direction": 90, "skills": 90, "seniority": 90, "reputation": 90, "freedom": 90, "constraints": 90}
     assert total_score(dims, ["后训练"], "模型公司", "", s) == 94  # 90 + 2 (优先方向) + 2 (优先公司类型)
     assert total_score(dims, ["推理与平台"], "AI 应用", "", s) == 84  # 90 - 6 (次要的方向)
-    assert total_score(dims, [], "AI 应用", "负责客服机器人和 Prompt 模板维护", s) == 74  # two penalty words, -16
+    assert total_score(dims, [], "AI 应用", "负责客服机器人和 Prompt 模板维护", s) == 90  # penalty words no longer deduct
+
+
+def test_wlb_min_score_and_current_salary_clamp():
+    from app.prefs import clean_input, wlb_min_score
+
+    assert wlb_min_score("any") == 0 and wlb_min_score("mid") == 60 and wlb_min_score("good") == 75
+    assert wlb_min_score(0) == 0 and wlb_min_score(72) == 72 and wlb_min_score(100) == 100
+    assert clean_input({"currentSalary": 100, "salaryFloor": 120}) == {"currentSalary": 100, "salaryFloor": 100}
+    assert clean_input({"currentSalary": 80.5, "salaryFloor": 40}) == {"currentSalary": 80.5, "salaryFloor": 40}
+    assert clean_input({"wlbMin": 72}) == {"wlbMin": 72}
+    assert clean_input({"wlbMin": "good"}) == {"wlbMin": 75}
+    assert clean_input({"wlbMin": 120}) == {}
 
 
 def test_verdict_thresholds():

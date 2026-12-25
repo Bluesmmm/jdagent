@@ -1,4 +1,4 @@
-"""The agent on sites you log in to (BOSS直聘, 脉脉, LinkedIn), and the 数据源 page.
+"""The agent on sites you log in to (BOSS直聘, 脉脉, LinkedIn, 小红书, 一亩三分地), and the 数据源 page.
 
 Every account logs in with its own account on those sites, once, on the board, in the server's browser (browser.py);
 the login is kept for that account alone (logins.py). The agent then uses it, slowly, to search and read jobs for that
@@ -63,6 +63,30 @@ SITES = {
         "login_page": r"linkedin\.com/(?:login|uas/login|authwall|signup)",
         "verify_page": r"linkedin\.com/checkpoint",
         "verify_text": "security verification|quick security check|安全验证",
+    },
+    "xhs": {
+        "name": "小红书", "max_open": 8, "pause": 45,
+        "login": "https://www.xiaohongshu.com/explore", "home": "https://www.xiaohongshu.com/explore",
+        "domain": "xiaohongshu.com", "cookie_url": "https://www.xiaohongshu.com/",
+        "login_cookies": ["web_session"], "cookies_certain": False,
+        "job": r"xiaohongshu\.com/(?:explore|discovery/item|search_result)/([\da-f]+)",
+        "canonical": "https://www.xiaohongshu.com/explore/{id}",
+        "scroll": True,
+        "login_page": r"xiaohongshu\.com/login",
+        "verify_page": r"xiaohongshu\.com/website-login/(?:error|captcha)|/(?:captcha|verify)(?:[/.]|$)",
+        "verify_text": "安全验证|请完成验证|访问频繁|操作过于频繁|异常访问|滑块验证",
+    },
+    "1p3a": {
+        "name": "一亩三分地", "max_open": 10, "pause": 35,
+        "login": "https://www.1point3acres.com/bbs/member.php?mod=logging&action=login",
+        "home": "https://www.1point3acres.com/bbs/",
+        "domain": "1point3acres.com", "cookie_url": "https://www.1point3acres.com/",
+        "login_cookies": [], "cookies_certain": False,
+        "job": r"1point3acres\.com/bbs/thread-(\d+)-\d+-\d+\.html",
+        "canonical": "https://www.1point3acres.com/bbs/thread-{id}-1-1.html",
+        "login_page": r"1point3acres\.com/bbs/member\.php\?mod=logging",
+        "verify_page": r"1point3acres\.com/.*(?:cf_chl|challenge|captcha)",
+        "verify_text": "Just a moment|安全验证|请完成验证|人机验证|Verify you are human",
     },
 }
 RUN_STATUSES = {"ok", "nothing", "login", "verify", "stopped", "error"}
@@ -390,6 +414,14 @@ def searches(site: str, settings: dict, today: date, look: int = 0, keywords=(),
         return [{"label": c, "url": f"https://www.linkedin.com/jobs/search/?keywords={quote(words)}"
                                     f"&location={quote(place(c).linkedin)}&f_TPR=r1814400"}
                 for c in places]
+    if site == "xhs":
+        words = _override_words(ov, ascii_only=False) or words_cn(eff, keywords)
+        return [{"label": w, "url": f"https://www.xiaohongshu.com/search_result?keyword={quote(w + ' 招聘')}&type=51"}
+                for w in words[:4]]
+    if site == "1p3a":
+        words = _override_words(ov, ascii_only=False) or words_cn(eff, keywords) or words_en(eff, keywords)
+        return [{"label": w, "url": f"https://www.1point3acres.com/bbs/search.php?mod=forum&srchtxt={quote(w)}&searchsubmit=yes"}
+                for w in words[:4]]
     return []
 
 
@@ -621,7 +653,7 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
             "login": site["login"], "home": site["home"], "loginByCookie": site["cookies_certain"],
             "onBoard": on_board[key], "week": week[key], "days": day_labels, "lastRun": run_info,
         })
-    if not admin:
+    if not admin or not x_ready:
         return rows
     x_run = last.get("x")
     x_last = None
@@ -631,8 +663,8 @@ def sources_overview(conn: sqlite3.Connection, settings: dict, now: datetime | N
                   "status": "stopped" if summary.get("stopped") else ("ok" if x_run["ok"] else "error"),
                   "jobs": summary.get("jobs", 0), "new": summary.get("new", 0), "fetched": summary.get("fetched", 0)}
     x_state = get_state(conn, "x")
-    rows.append({"key": "x", "name": "X 直招", "kind": "auto" if x_ready else "soon",
-                 "enabled": bool(x_ready) and settings["sources"].get("X 直招") is True,
+    rows.append({"key": "x", "name": "X 直招", "kind": "auto",
+                 "enabled": settings["sources"].get("X 直招") is True,
                  "onBoard": on_board["x"], "week": week["x"], "days": day_labels, "lastRun": x_last,
                  "schedule": f"每日 {times_label}", "intervalHours": x_cfg["intervalHours"],
                  "state": {"running": bool(x_state["running"]), "phase": x_state["phase"]}})

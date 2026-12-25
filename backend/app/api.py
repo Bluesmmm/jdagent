@@ -574,6 +574,38 @@ def bind_email_verify(body: EmailCodeIn, request: Request, conn=Depends(get_conn
     return {"ok": True, "email": email}
 
 
+def _sign_in_count(row) -> int:
+    return int(bool(row["email"])) + int(bool(row["github_id"])) + int(row["password_hash"] != NO_PASSWORD)
+
+
+@app.delete("/api/me/email")
+def unbind_email(request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    row = conn.execute("SELECT email, github_id, password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+    if not row or not row["email"]:
+        return {"ok": True}
+    if _sign_in_count(row) <= 1:
+        raise HTTPException(409, "请先绑定其他登录方式或设置密码，再解绑当前方式")
+    conn.execute("UPDATE users SET email = NULL WHERE id = ?", (uid,))
+    conn.commit()
+    log_event(conn, uid, "unbind", "邮箱")
+    return {"ok": True}
+
+
+@app.delete("/api/me/github")
+def unbind_github(request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    row = conn.execute("SELECT email, github_id, password_hash FROM users WHERE id = ?", (uid,)).fetchone()
+    if not row or not row["github_id"]:
+        return {"ok": True}
+    if _sign_in_count(row) <= 1:
+        raise HTTPException(409, "请先绑定其他登录方式或设置密码，再解绑当前方式")
+    conn.execute("UPDATE users SET github_id = NULL, github_login = NULL WHERE id = ?", (uid,))
+    conn.commit()
+    log_event(conn, uid, "unbind", "GitHub")
+    return {"ok": True}
+
+
 @app.get("/api/me")
 def me(request: Request, conn=Depends(get_conn)) -> dict:
     user = request.state.user
@@ -1567,7 +1599,8 @@ class BloggerIn(BaseModel):
 @app.get("/api/bloggers")
 def get_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
-    pick = bloggers.overview(conn, uid, x_ready=bool(source_config.effective_x_token(conn, load_settings())))
+    pick = bloggers.overview(conn, uid, x_ready=bool(source_config.effective_x_token(conn, load_settings())),
+                             x_enabled=_settings(conn, uid)["sources"].get("X 直招") is True)
     return {"followed": bloggers.followed(conn, uid), "suggestions": pick["items"], "pick": pick}
 
 
@@ -1586,7 +1619,8 @@ def next_bloggers(request: Request, conn=Depends(get_conn)) -> dict:
         raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
     else:
         bloggers.start(settings, user["id"])
-    return bloggers.overview(conn, user["id"], x_ready=bool(x_token))
+    return bloggers.overview(conn, user["id"], x_ready=bool(x_token),
+                             x_enabled=_settings(conn, user["id"])["sources"].get("X 直招") is True)
 
 
 @app.post("/api/bloggers")

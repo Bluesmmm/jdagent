@@ -25,6 +25,8 @@ SOURCE_LABELS = {
     "boss": ("BOSS直聘", "BOSS直聘"),
     "maimai": ("脉脉", "脉脉"),
     "linkedin": ("LinkedIn", "LinkedIn"),
+    "xhs": ("小红书", "小红书"),
+    "1p3a": ("一亩三分地", "一亩三分地"),
     "x": ("X 团队直招", "X"),
     "manual": ("手动添加", "手动添加"),
 }
@@ -208,7 +210,7 @@ def board_data(conn: sqlite3.Connection, user: dict | None = None, x_ready: bool
         "DEMO_HIDES": memory.overview(conn, uid),
         "DEMO_BLOGGERS": bloggers.followed(conn, uid),
         "DEMO_BLOGGER_SUGGESTIONS": bloggers.suggestions(conn, uid),
-        "DEMO_BLOGGER_PICK": bloggers.overview(conn, uid, x_ready=x_ready),
+        "DEMO_BLOGGER_PICK": bloggers.overview(conn, uid, x_ready=x_ready, x_enabled=settings["sources"].get("X 直招") is True),
         "DEMO_PLACES": all_labels(),
         "DEMO_COUNTRIES": list(COUNTRIES),
         "DEMO_UNITS": salary_units(),

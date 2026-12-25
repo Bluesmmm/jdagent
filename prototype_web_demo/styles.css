@@ -750,12 +750,13 @@ button.rp-note:hover { transform: translateX(2px); }
 .src-page .co-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .src-page .pick-basis dd { max-width: 860px; }
 .src-table { padding: 0 20px; border-radius: var(--r-lg); background: var(--tile-2); box-shadow: inset 0 0 0 1px var(--line); }
-.src-scroll { max-height: 360px; overflow-y: auto; margin: 0 -14px; padding: 0 14px; border-top: 1px solid var(--line); overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.src-scroll { max-height: 360px; overflow-y: auto; margin: 0 -14px; padding: 0 14px; overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .src-scroll::-webkit-scrollbar, .blg-scroll::-webkit-scrollbar { width: 6px; }
 .src-scroll::-webkit-scrollbar-track, .blg-scroll::-webkit-scrollbar-track { background: transparent; }
 .src-scroll::-webkit-scrollbar-thumb, .blg-scroll::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--line-strong); }
 .src-scroll::-webkit-scrollbar-thumb:hover, .blg-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); }
-.src-scroll > .src-row:first-child { border-top: 0; }
+.src-scroll > .src-th { position: sticky; top: 0; z-index: 2; border-top: 0; background: var(--tile-2); box-shadow: inset 0 -1px 0 var(--line); }
+.src-scroll > .src-th + .src-row { border-top: 0; }
 .src-row { padding: 16px 0; display: grid; grid-template-columns: 38px minmax(0, 1fr) 64px 128px 164px 204px 44px; align-items: center; gap: 18px; border-top: 1px solid var(--line); }
 .src-table > :first-child { border-top: 0; }
 .src-th { padding: 12px 0 10px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
@@ -841,12 +842,12 @@ button.rp-note:hover { transform: translateX(2px); }
 .live-tip { color: var(--muted); font-size: 13px; line-height: 1.6; }
 
 /* 偏好 → 账号 */
-.acct-name { font-weight: 700; overflow-wrap: anywhere; }
+.acct-name { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; overflow-wrap: anywhere; }
 .acct-meta { color: var(--muted); font-size: 12.5px; }
 .acct-acts { margin-left: auto; display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .acct-pw { width: 100%; display: flex; flex-wrap: wrap; gap: 8px; }
 .acct-pw .field { min-width: 0; height: 36px; flex: 1 1 182px; }
-.acct-name .acct-ic { display: inline-block; margin-right: 6px; vertical-align: -2px; color: var(--muted); }
+.acct-name .acct-ic { flex: none; color: var(--muted); }
 .fb-compose { padding: 14px 0; display: grid; gap: 10px; }
 .fb-compose textarea.field { min-height: 76px; }
 .fb-send { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
@@ -1089,6 +1090,7 @@ html[data-theme="dark"] .tour-spot { box-shadow: 0 0 0 2px var(--accent), 0 0 0 
 
 /* 设置 → 隐藏记录 */
 .hid-note { color: var(--muted); font-size: 12.5px; }
+.hid-sum { color: var(--ink-2); font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }
 .hid-list { max-height: 260px; overflow-y: auto; margin: 0 -14px; padding: 0 14px; border-top: 1px solid var(--line); overscroll-behavior: contain; scrollbar-gutter: stable; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .hid-list::-webkit-scrollbar { width: 6px; }
 .hid-list::-webkit-scrollbar-track { background: transparent; }
