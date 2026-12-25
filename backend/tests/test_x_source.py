@@ -33,8 +33,12 @@ VERDICTS = {"posts": [
 ]}
 
 
-def x_api(requests):
+def x_api(requests, external=None):
     def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host != "api.x.com":
+            if external is not None:
+                return external(request)
+            return httpx.Response(404, text="not found")
         requests.append(dict(request.url.params))
         assert request.headers["authorization"] == "Bearer test-x"
         label_en = "hiring" in request.url.params["query"]
@@ -190,3 +194,127 @@ def test_x_stop_marks_run_stopped_and_skips_cursor(tmp_path, monkeypatch):
     x_row = next(s for s in client.get("/api/sources").json() if s["key"] == "x")
     assert x_row["lastRun"]["status"] == "stopped"
     conn.close()
+
+
+def _fake_public_dns(monkeypatch, ip="93.184.216.34"):
+    import socket
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda host, port, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, port))])
+
+
+def test_x_enrich_jsonld_updates_jd_city_remote_and_triggers_rescore(env, monkeypatch):
+    from app.pipeline import refresh_filters, to_score
+    from app.userprefs import user_settings
+    from app.x_enrich import MARKER, enrich_x_jobs
+
+    conn, _ = env
+    _fake_public_dns(monkeypatch)
+    jd_body = (
+        "We are building frontier post-training systems and RLHF pipelines in Tokyo. "
+        "Responsibilities include designing scalable evaluation suites, collaborating with research scientists, "
+        "and improving reasoning accuracy across multilingual benchmarks. Competitive compensation and flexible hours."
+    )
+    ld = json.dumps({
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Post-Training Engineer",
+        "description": f"<p>{jd_body}</p>",
+        "jobLocationType": "TELECOMMUTE",
+        "jobLocation": {"@type": "Place", "address": {"addressLocality": "Tokyo", "addressCountry": "JP"}},
+        "baseSalary": {"currency": "JPY", "value": {"minValue": 12000000, "maxValue": 18000000, "unitText": "YEAR"}},
+    })
+    html = f"<html><head><script type='application/ld+json'>{ld}</script></head><body>short</body></html>"
+    conn.execute("INSERT INTO companies (id, name, short_name, created_at) VALUES (1, 'Acme', 'Acme', '2026-12-20T00:00:00Z')")
+    conn.execute(
+        """INSERT INTO jobs (dedupe_key, company_id, source, external_id, title, city, country, location_raw, remote,
+                             apply_url, description, posted_at, first_seen_at, last_seen_at, content_hash)
+           VALUES ('k1', 1, 'x', 'x1', 'Post-Training Engineer', NULL, NULL, '', 0,
+                   'https://careers.acme.example/jobs/42', 'We are hiring! Apply via link.',
+                   '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', 'oldhash')"""
+    )
+    conn.execute("INSERT INTO user_jobs (user_id, job_id, scored_hash, filter_reason) VALUES (1, 1, 'oldhash', '低于 80 分')")
+    conn.commit()
+
+    calls = []
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        out = enrich_x_jobs(conn, http)
+        assert out["updated"] == 1 and out["city_filled"] == 1 and len(calls) == 1
+        row = conn.execute("SELECT * FROM jobs WHERE id = 1").fetchone()
+        assert MARKER in row["description"] and "RLHF pipelines" in row["description"]
+        assert "We are hiring! Apply via link." in row["description"]
+        assert row["city"] == "东京" and row["country"] == "日本" and row["remote"] == 1
+        assert row["salary_raw"] == "JPY 12000000-18000000 YEAR"
+        assert row["content_hash"] != "oldhash"
+
+        prefs = {**user_settings(conn, 1), "sources": {**x_on()["sources"]}}
+        refresh_filters(conn, prefs, 1)
+        assert [r["id"] for r in to_score(conn, prefs, 1)] == [1]
+
+        # Second call skips already-enriched job without fetching again
+        out2 = enrich_x_jobs(conn, http)
+        assert out2["checked"] == 0 and len(calls) == 1
+
+
+def test_x_enrich_greenhouse_and_html_fallback_and_skips(env, monkeypatch):
+    from app.x_enrich import extract_jd_from_url
+
+    _fake_public_dns(monkeypatch)
+    gh_desc = "<p>" + ("Design and ship distributed inference infrastructure for frontier models. " * 6) + "</p>"
+    main_desc = "Lead applied AI evaluation workflows across Tokyo and Singapore offices. " * 6
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if request.url.host == "boards-api.greenhouse.io":
+            return httpx.Response(200, json={"content": gh_desc, "location": {"name": "Tokyo, Japan"},
+                                             "absolute_url": "https://job-boards.greenhouse.io/acme/jobs/123"})
+        if request.url.host == "plain.example":
+            return httpx.Response(200, headers={"content-type": "text/html"},
+                                  text=f"<html><body><nav>Home</nav><main><p>{main_desc}</p></main><footer>Copyright</footer></body></html>")
+        if request.url.host == "cf.example":
+            return httpx.Response(200, headers={"content-type": "text/html"},
+                                  text="<html><title>Just a moment...</title><body>Verify you are human</body></html>")
+        if request.url.host == "denied.example":
+            return httpx.Response(403, text="Forbidden")
+        if request.url.host == "short.example":
+            return httpx.Response(200, headers={"content-type": "text/html"}, text="<html><body><p>Apply now</p></body></html>")
+        if request.url.host == "redir.example":
+            return httpx.Response(302, headers={"location": "http://127.0.0.1/secret"})
+        return httpx.Response(404)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        gh, reason = extract_jd_from_url(http, "https://job-boards.greenhouse.io/acme/jobs/123")
+        assert reason == "" and gh is not None and gh.location_raw == "Tokyo, Japan" and "distributed inference" in gh.description
+
+        plain, reason = extract_jd_from_url(http, "https://plain.example/roles/1")
+        assert reason == "" and plain is not None and "applied AI evaluation" in plain.description and "Copyright" not in plain.description
+
+        assert extract_jd_from_url(http, "https://x.com/alice/status/1") == (None, "not_external")
+        assert extract_jd_from_url(http, "https://it.linkedin.com/jobs/view/123") == (None, "login_wall")
+        assert extract_jd_from_url(http, "https://cf.example/job") == (None, "blocked")
+        assert extract_jd_from_url(http, "https://denied.example/job") == (None, "http_403")
+        assert extract_jd_from_url(http, "https://short.example/job") == (None, "short")
+        with pytest.raises(Exception, match="内网|本地|保留"):
+            extract_jd_from_url(http, "https://redir.example/job")
+
+
+def test_run_x_enriches_external_apply_link(env, monkeypatch):
+    from app.x_enrich import MARKER
+
+    conn, settings = env
+    _fake_public_dns(monkeypatch)
+    jd_text = "Own post-training data pipelines, RL evaluations, and model alignment experiments with our Singapore team. " * 4
+
+    def external(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "jobs.example.com":
+            return httpx.Response(200, headers={"content-type": "text/html"},
+                                  text=f"<html><body><article><p>{jd_text}</p></article></body></html>")
+        return httpx.Response(404)
+
+    summary = run_x(conn, settings, x_on(), x_api([], external=external), FakeLLM(VERDICTS))
+    assert summary["enriched"] == 1
+    row = conn.execute("SELECT description FROM jobs WHERE source = 'x' AND external_id = '1001'").fetchone()
+    assert MARKER in row["description"] and "model alignment experiments" in row["description"]

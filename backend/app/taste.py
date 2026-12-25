@@ -24,7 +24,9 @@ MAX_LISTED = 120  # names sent to the model
 MEMBER_DAILY_BATCHES = 6
 ADMIN_DAILY_BATCHES = 30
 READY_BATCHES = 2  # the daily run keeps this many waiting, so 换一批 shows the next one at once
-LOOK_TIMEOUT_SECONDS = 300  # expire a stuck background look so the page stops showing a skeleton forever
+LOOK_TIMEOUT_SECONDS = 780  # company discovery commonly takes 5-10 min; expire a truly stuck look
+NOTE_TTL_SECONDS = 600  # expire transient failure/timeout notes so they never linger forever
+TIMEOUT_NOTE = "获取超时，暂未获取到推荐结果，请稍后重试"
 
 PROMPT = """下面是一位求职者自己挑的公司名单，共 {n} 家。先想清楚这些公司为什么会出现在同一个人的名单上，再总结。
 
@@ -177,19 +179,34 @@ _runs: dict[int, object] = {}  # run token per account so a timed-out thread can
 _threads: dict[int, threading.Thread] = {}  # active worker thread per account for step()
 _running = 0  # workers currently holding _two_at_a_time
 _notes: dict[int, str] = {}  # what came of the last look, when it wasn't companies
+_note_at: dict[int, float] = {}  # monotonic timestamp when _notes[user_id] was set
 _two_at_a_time = threading.BoundedSemaphore(2)
 
 
+def _set_note(user_id: int, text: str) -> None:
+    _notes[user_id] = text
+    _note_at[user_id] = time.monotonic()
+
+
+def _clear_note(user_id: int) -> None:
+    _notes.pop(user_id, None)
+    _note_at.pop(user_id, None)
+
+
 def _expire_stale(user_id: int) -> None:
-    """Clear a look that ran past LOOK_TIMEOUT_SECONDS so overview() never spins indefinitely."""
+    """Clear a look past LOOK_TIMEOUT_SECONDS and expire old transient notes."""
+    now = time.monotonic()
     with _lock:
         started = _started.get(user_id)
-        if user_id in _looking and started is not None and time.monotonic() - started >= LOOK_TIMEOUT_SECONDS:
+        if user_id in _looking and started is not None and now - started >= LOOK_TIMEOUT_SECONDS:
             _looking.pop(user_id, None)
             _started.pop(user_id, None)
             _runs.pop(user_id, None)
             _threads.pop(user_id, None)
-            _notes[user_id] = "获取超时，暂未获取到推荐结果，请稍后重试"
+            _set_note(user_id, TIMEOUT_NOTE)
+        note_at = _note_at.get(user_id)
+        if user_id in _notes and note_at is not None and now - note_at >= NOTE_TTL_SECONDS:
+            _clear_note(user_id)
 
 
 def step(user_id: int, text: str) -> None:
@@ -250,7 +267,7 @@ def start(settings, user_id: int) -> bool:
         _looking[user_id] = "正在分析公司名单" if _running < 2 else "排队等待中"
         _started[user_id] = time.monotonic()
         _runs[user_id] = token
-        _notes.pop(user_id, None)
+        _clear_note(user_id)
 
     def work() -> None:
         global _running
@@ -278,6 +295,10 @@ def start(settings, user_id: int) -> bool:
                                 still_current = _runs.get(user_id) is token
                             if still_current and out.get("saved"):
                                 put_aside(conn, user_id, out["batch"])
+                            elif not still_current and out.get("saved"):
+                                with _lock:
+                                    if _runs.get(user_id) is None and _notes.get(user_id) == TIMEOUT_NOTE:
+                                        _clear_note(user_id)
                         finally:
                             conn.close()
                 finally:
@@ -286,13 +307,13 @@ def start(settings, user_id: int) -> bool:
             with _lock:
                 if _runs.get(user_id) is token:
                     if out.get("skipped"):
-                        _notes[user_id] = "请先在设置中选择求职方向与地区"
+                        _set_note(user_id, "请先在设置中选择求职方向与地区")
                     elif not out["saved"]:
-                        _notes[user_id] = "暂未找到匹配的公司，请稍后重试"
+                        _set_note(user_id, "暂未找到匹配的公司，请稍后重试")
         except Exception:  # noqa: BLE001 - say so on the page; never take the site down
             with _lock:
                 if _runs.get(user_id) is token:
-                    _notes[user_id] = "获取失败，请稍后重试"
+                    _set_note(user_id, "获取失败，请稍后重试")
         finally:
             with _lock:
                 if _runs.get(user_id) is token:
