@@ -21,11 +21,13 @@ services:
       FORWARDED_ALLOW_IPS: "*"
       # The public address, for GitHub 登录's callback (https://example.com/api/auth/github/callback).
       PUBLIC_URL: https://example.com
-      # 脉脉 only has servers in mainland China, which this server's address can't reach: the browser contexts for
-      # 脉脉 go out through the forward proxy on the Hong Kong relay, which only lets this server in
-      # (deploy/hk-relay/setup-proxy.sh, docs/hong-kong-relay.md). Other sites go straight out from here.
+      # Domestic job sources go out through the forward proxy on the Hong Kong relay, which only lets this server in
+      # (deploy/hk-relay/setup-proxy.sh, docs/hong-kong-relay.md). Overseas sites (LinkedIn, 一亩三分地) go straight out
+      # from Singapore.
+      SITE_PROXY_BOSS: http://192.0.2.20:8888
       SITE_PROXY_MAIMAI: http://192.0.2.20:8888
-      # Careers sites that can't be reached from here, like 腾讯's, are read through the same proxy (app/net.py).
+      SITE_PROXY_XHS: http://192.0.2.20:8888
+      # HTTP/web fetches: domestic domains go via Hong Kong first, foreign domains straight from Singapore (app/net.py).
       HK_PROXY: http://192.0.2.20:8888
     depends_on:
       - browser

@@ -61,6 +61,7 @@ from .config import BACKEND_DIR, load_settings
 from .feishu import FeishuError
 from .feishu_sync import feishu_from_settings, push_jobs
 from .llm import GLMClient, LLMError, for_user
+from .net import web_client
 from .importer import extract_fields, import_items
 from .normalize import ago
 from .places import locate
@@ -1278,7 +1279,7 @@ def run_user_custom_source(cid: int, request: Request, conn=Depends(get_conn)) -
     row = custom_sources.get_custom_source_row(conn, uid, cid)
     if not row:
         raise HTTPException(404, "该自定义数据源不存在")
-    with httpx.Client(timeout=25) as http:
+    with web_client(load_settings()) as http:
         result = custom_sources.run_custom_source(conn, row, http)
     if result.get("new") and load_resumes(conn, uid):
         try:
@@ -1361,7 +1362,7 @@ async def browser_live(ws: WebSocket, site: str, mode: str = "login") -> None:
     base, context = None, None
     try:
         base = devtools_url(settings)
-        # 脉脉's pages go out through the Hong Kong relay (config.site_proxies); other sites straight from here.
+        # Domestic sites go out through the Hong Kong relay (config.site_proxies); overseas sites straight from Singapore.
         context = (await abrowser_call(base, "Target.createBrowserContext",
                                        context_params(settings.site_proxies.get(site))))["browserContextId"]
         saved = logins.cookies(conn, uid, site)

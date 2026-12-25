@@ -45,7 +45,7 @@ class Busy(Exception):
 
 class ServerBrowser:
     """The `browser` container, as the agent uses it: a context per look, with the account's login in it, going out
-    through the site's proxy when it has one (脉脉: the Hong Kong relay)."""
+    through the site's proxy when it has one (domestic sites: the Hong Kong relay; overseas sites: Singapore direct)."""
 
     def __init__(self, settings: Settings):
         self.base = devtools_url(settings)

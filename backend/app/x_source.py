@@ -22,6 +22,7 @@ from .config import Settings
 from .db import everyone_regions, now_iso
 from .importer import find_company
 from .llm import GLMClient, LLMError, LLMFormatError
+from .net import web_client
 from .normalize import regions_wanted
 from .pipeline import finish_run, start_run, store_postings
 from .places import PLACES, place
@@ -296,7 +297,7 @@ def start_x_in_background(settings: Settings) -> None:
         conn = db.connect(settings.db_path)
         try:
             prefs = user_settings(conn)
-            with httpx.Client(timeout=settings.http_timeout, follow_redirects=True) as http:
+            with web_client(settings) as http:
                 llm = GLMClient(settings, conn)
                 summary = run_x(conn, settings, prefs, http, llm)
                 if summary.get("stopped") or get_state(conn, "x")["stop"]:

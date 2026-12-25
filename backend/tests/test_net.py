@@ -1,5 +1,5 @@
-"""The way out to other companies' sites (app/net.py): straight from the server, and by Hong Kong for a site that can't
-be reached from there (腾讯's careers site only stands in mainland China)."""
+"""The way out to other companies' sites (app/net.py): domestic sources go by Hong Kong first, foreign sites go straight
+from Singapore (with Hong Kong as a fallback for an unlisted HTTPS site that can't be reached from Singapore)."""
 import httpx
 import pytest
 
@@ -39,17 +39,60 @@ def fails(error):
     return handle
 
 
+def test_a_domestic_host_goes_by_hong_kong_first_and_falls_back_to_direct_on_error():
+    calls = []
+    http = client(answers, answers, calls)
+    assert http.get("https://jobs.bytedance.com/list").status_code == 200
+    assert http.get("https://app.mokahr.com/apply/foo").status_code == 200
+    assert http.get("https://foo.jobs.feishu.cn/api").status_code == 200
+    assert calls == [("relay", "jobs.bytedance.com", 30), ("relay", "app.mokahr.com", 30),
+                     ("relay", "foo.jobs.feishu.cn", 30)]
+
+    fallback_calls = []
+    fallback_http = client(answers, fails(httpx.ProxyError), fallback_calls)
+    assert fallback_http.get("https://talent.alibaba.com/").status_code == 200
+    assert [way for way, *_ in fallback_calls] == ["relay", "direct"]
+
+    both_fail = []
+    with pytest.raises(httpx.ProxyError, match="500 Unable to connect"):
+        client(fails(httpx.ConnectTimeout), fails(httpx.ProxyError), both_fail).get("https://careers.tencent.com/")
+    assert [way for way, *_ in both_fail] == ["relay", "direct"]
+
+
+@pytest.mark.parametrize("host,expected", [
+    ("maimai.cn", True),
+    ("WWW.ZHIPIN.COM.", True),
+    ("foo.jobs.feishu.cn", True),
+    ("iqiyi.zhiye.com", True),
+    ("app.mokahr.com", True),
+    ("www.xiaohongshu.com", True),
+    ("careers.tencent.com", True),
+    ("talent.alibaba.com", True),
+    ("jobs.bytedance.com", True),
+    ("hr-jobs.sensetime.com", True),
+    ("jobs.kunlun.com", True),
+    ("www.linkedin.com", False),
+    ("www.1point3acres.com", False),
+    ("api.ashbyhq.com", False),
+    ("api.x.com", False),
+    ("notcn.example.com", False),
+    ("fakezhipin.com", False),
+])
+def test_domestic_host_classification(host, expected):
+    assert net.is_domestic_host(host) is expected
+
+
 def test_a_site_out_of_reach_is_read_by_hong_kong_and_goes_that_way_first_from_then_on():
     calls = []
     def only_abroad(request):
-        return fails(httpx.ConnectTimeout)(request) if request.url.host.endswith(".cn") else answers(request)
+        return fails(httpx.ConnectTimeout)(request) if request.url.host == "jobs.unlisted.example" else answers(request)
     http = client(only_abroad, answers, calls)
-    assert http.get("https://jobs.example.cn/list").text == "GET /list"
-    assert http.post("https://jobs.example.cn/search", json={"page": 1}).text == 'POST /search {"page":1}'
+    assert http.get("https://jobs.unlisted.example/list").text == "GET /list"
+    assert http.post("https://jobs.unlisted.example/search", json={"page": 1}).text == 'POST /search {"page":1}'
     assert http.get("https://jobs.example.com/").status_code == 200
     soon = net.CONNECT_SECONDS
-    assert calls == [("direct", "jobs.example.cn", soon), ("relay", "jobs.example.cn", 30),  # it isn't waited for long
-                     ("relay", "jobs.example.cn", 30), ("direct", "jobs.example.com", soon)]
+    assert calls == [("direct", "jobs.unlisted.example", soon), ("relay", "jobs.unlisted.example", 30),
+                     ("relay", "jobs.unlisted.example", 30), ("direct", "jobs.example.com", soon)]
 
 
 def test_when_neither_way_works_it_is_the_first_error_that_counts():
@@ -57,7 +100,7 @@ def test_when_neither_way_works_it_is_the_first_error_that_counts():
     http = client(fails(httpx.ConnectTimeout), fails(httpx.ProxyError), calls)
     for _ in range(2):  # and Hong Kong isn't taken for the better way
         with pytest.raises(httpx.ConnectTimeout, match="timed out"):
-            http.get("https://jobs.example.cn/list")
+            http.get("https://jobs.unlisted.example/list")
     assert [way for way, *_ in calls] == ["direct", "relay"] * 2
 
 
@@ -73,10 +116,10 @@ def test_a_site_that_was_reached_takes_no_detour():
 
 def test_the_direct_way_is_tried_again_when_hong_kong_stops_working():
     calls = []
-    net._by_hong_kong.add("jobs.example.cn")
+    net._by_hong_kong.add("jobs.unlisted.example")
     http = client(answers, fails(httpx.ReadTimeout), calls)
-    assert http.get("https://jobs.example.cn/list").status_code == 200
-    assert http.get("https://jobs.example.cn/list").status_code == 200
+    assert http.get("https://jobs.unlisted.example/list").status_code == 200
+    assert http.get("https://jobs.unlisted.example/list").status_code == 200
     assert [way for way, *_ in calls] == ["relay", "direct", "direct"]
 
 

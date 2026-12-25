@@ -9,8 +9,8 @@ from pathlib import Path
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 
-# A site's way out to the internet, when the server's own address can't reach it: 脉脉 only has servers in mainland
-# China, which this server's address can't reach, so its pages go through the Hong Kong relay (docs/hong-kong-relay.md).
+# A site's way out to the internet: domestic sites (BOSS直聘, 脉脉, 小红书) go through the Hong Kong relay
+# (docs/hong-kong-relay.md); overseas sites (LinkedIn, 一亩三分地) go straight out from Singapore.
 _PROXY = re.compile(r"^(?:http|socks5)://[A-Za-z0-9.-]+:\d{1,5}$")
 
 
@@ -61,7 +61,7 @@ class Settings:
     github_client_secret: str | None = None
     public_url: str | None = None  # e.g. https://example.com; otherwise taken from the request
     site_proxies: dict = field(default_factory=dict)  # site key -> proxy its browser contexts use (site_proxies())
-    hk_proxy: str | None = None  # http://host:port in Hong Kong, for careers sites this server can't reach (net.py)
+    hk_proxy: str | None = None  # http://host:port in Hong Kong, for domestic sites and unreachable careers hosts (net.py)
 
 
 def _http_proxy(value: str | None) -> str | None:

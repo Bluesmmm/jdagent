@@ -482,6 +482,18 @@ def test_custom_sources_crud_owner_isolation_and_run(tmp_path, monkeypatch):
     assert job is not None and job["owner_id"] == admin and job["title"] == "Research Scientist"
     conn.close()
 
+    # Manual API run uses web_client so domestic custom sources go via Hong Kong and foreign ones go direct.
+    used_web_client = []
+
+    def fake_web_client(_settings):
+        used_web_client.append(True)
+        return httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(200, text=rss_xml)))
+
+    monkeypatch.setattr(_api, "web_client", fake_web_client)
+    manual = admin_c.post(f"/api/custom-sources/{cid}/run")
+    assert manual.status_code == 200 and manual.json()["status"] == "ok"
+    assert used_web_client == [True]
+
 
 # ---------- 5. Places interleaving & DEMO_PLACES payload ----------
 def test_places_all_labels_and_board_demo_places_interleaved(tmp_path):
