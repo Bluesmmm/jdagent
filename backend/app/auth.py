@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 from .db import now_iso
 
 COOKIE = "board_session"
-SESSION_DAYS = 30
+SESSION_DAYS = 1  # 24-hour sign-in lifetime
 MIN_PASSWORD = 8
 MAX_FAILS = 5
 LOCK_SECONDS = 15 * 60
@@ -188,11 +188,13 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
 
 def new_session(conn: sqlite3.Connection, user_id: int) -> str:
     token = secrets.token_urlsafe(32)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    cutoff = (now - timedelta(days=SESSION_DAYS)).isoformat()
+    now_str = now.isoformat()
     conn.execute("INSERT INTO sessions (token_hash, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)",
-                 (_token_hash(token), user_id, now_iso(), (now + timedelta(days=SESSION_DAYS)).replace(microsecond=0).isoformat()))
-    conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now_iso(), user_id))
-    conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now_iso(),))
+                 (_token_hash(token), user_id, now_str, (now + timedelta(days=SESSION_DAYS)).isoformat()))
+    conn.execute("UPDATE users SET last_login_at = ? WHERE id = ?", (now_str, user_id))
+    conn.execute("DELETE FROM sessions WHERE expires_at <= ? OR created_at <= ?", (now_str, cutoff))
     conn.commit()
     return token
 
@@ -200,9 +202,12 @@ def new_session(conn: sqlite3.Connection, user_id: int) -> str:
 def session_user(conn: sqlite3.Connection, token: str | None) -> dict | None:
     if not token or len(token) > 100:
         return None
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    cutoff = (now - timedelta(days=SESSION_DAYS)).isoformat()
     row = conn.execute(
         """SELECT u.id, u.username, u.role, u.nickname FROM sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.token_hash = ? AND s.expires_at > ? AND u.status = 'active'""", (_token_hash(token), now_iso())).fetchone()
+           WHERE s.token_hash = ? AND s.expires_at > ? AND s.created_at > ? AND u.status = 'active'""",
+        (_token_hash(token), now.isoformat(), cutoff)).fetchone()
     return dict(row) if row else None
 
 

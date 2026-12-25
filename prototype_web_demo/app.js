@@ -512,6 +512,29 @@
     return visible.find(isPick) || visible[0];
   }
 
+  const HELLO_LINES = [
+    n => `今日有 <em>${n}</em> 个强烈建议投递的岗位`,
+    n => `今日为您精选 <em>${n}</em> 个高匹配岗位`,
+    n => `今天共有 <em>${n}</em> 个岗位值得优先关注`,
+    n => `为您锁定 <em>${n}</em> 个契合度较高的机会`,
+    n => `今日重点推荐 <em>${n}</em> 个岗位，不妨先看看`,
+    n => `综合评估后，有 <em>${n}</em> 个岗位值得优先投递`,
+    n => `今天筛选出 <em>${n}</em> 个最贴合您背景的机会`,
+    n => `眼下有 <em>${n}</em> 个岗位与您的目标最为接近`,
+  ];
+  const HELLO_PICK = (() => {
+    const total = HELLO_LINES.length;
+    let prev = -1;
+    try { prev = Number(sessionStorage.getItem("hello-idx") ?? -1); } catch (e) { prev = -1; }
+    let idx = Math.floor(Math.random() * total);
+    if (total > 1 && idx === prev) idx = (idx + 1 + Math.floor(Math.random() * (total - 1))) % total;
+    try { sessionStorage.setItem("hello-idx", String(idx)); } catch (e) { /* storage off */ }
+    return idx;
+  })();
+  function helloTitle(n) {
+    return n ? HELLO_LINES[HELLO_PICK % HELLO_LINES.length](n) : "今日暂无强烈建议投递的岗位";
+  }
+
   /* ---------- Board ---------- */
   function renderBoard() {
     const visible = visibleJobs();
@@ -527,7 +550,7 @@
     return `
       <main class="page ${anim ? "anim-page" : ""}">
         <header class="hello reveal" style="--i:0">
-          <h1 class="hello-title">今日有 <em>${main.length}</em> 个强烈建议投递的岗位</h1>
+          <h1 class="hello-title">${helloTitle(main.length)}</h1>
         </header>
         <section class="hero-row">
           ${spot ? renderSpotlight(spot, anim) : ""}
@@ -6481,7 +6504,7 @@
   const bound = new URLSearchParams(location.search).get("bound"); // back from binding GitHub in 设置
   if (state.view === "interview") render();
   else if (bound === "github") go("settings", "replace");
-  else go(API ? pageAt({ "#sources": "/sources", "#platform": "/platform" }[location.hash] || location.pathname) : "board", "replace"); // the hashes: links from before
+  else go("board", "replace"); // every load or refresh when signed in starts on 岗位
   window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
   tickClock();
   awaitNewCompanies();
