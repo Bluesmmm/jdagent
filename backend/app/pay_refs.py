@@ -41,7 +41,7 @@ def _grams(text: str) -> set[str]:
         h[i:i + 2] for h in han for i in range(len(h) - 1)}
 
 
-SOURCES = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "领英", "x": "X"}
+SOURCES = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "领英", "xhs": "小红书", "1p3a": "一亩三分地", "x": "X"}
 # Agencies post other companies' jobs: their name says nothing about whose job it is.
 AGENCY = re.compile(r"人力|人才(?:顾问|服务|科技|咨询|招聘)|猎头|猎聘|猎诚|高管招聘|管理(?:咨询|顾问)|科锐|翰德|外包|\b(?:recruit\w*|personnel|staffing|talent|"
                     r"headhunt\w*|executive search|manpower|employment|consultants?)\b|consultants", re.I)

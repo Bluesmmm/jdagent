@@ -163,7 +163,7 @@ def test_the_interview_asks_its_six_steps_then_drafts_and_applies_the_setup(env)
     assert any(e["type"] == "status" for e in events)
     card = agent_messages(events)[-1]["draft"]
     assert card["cities"] == ["香港", "新加坡"] and card["directions"]["优先"] == ["后训练", "强化学习"]
-    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "中国以外的岗位须由雇主提供工签"
+    assert card["salaryText"] == "80 万元/年" and card["visaText"] == "需提供工签"
     assert card["companies"] == ["Sea AI Lab"]
     assert all(r["resume"] is True for r in bridge.requests[1:])  # one Claude Code session for the whole interview
 

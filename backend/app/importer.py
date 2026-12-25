@@ -20,7 +20,7 @@ from .db import OWNER_ID
 from .normalize import regions_wanted
 from .pipeline import score_pending, store_postings, upsert_company
 
-SOURCES = {"boss", "maimai", "linkedin", "manual"}
+SOURCES = {"boss", "maimai", "linkedin", "xhs", "1p3a", "manual"}
 MAX_TEXT = 15000
 EXTRACT_PROMPT = """你从招聘网站的页面文字里认出一个岗位。页面里可能混着导航、推荐的其他岗位和广告，只认页面主体的那个岗位。
 只输出 JSON：{"company": "公司名称", "title": "岗位名称", "city": "工作城市，例如 北京、新加坡、东京，看不出就留空", "salary": "页面上的薪资原文，没有就留空", "jd_start": "岗位描述（职责、要求）开头的前 15 个字，从原文一字不差地复制", "jd_end": "岗位描述结尾的最后 15 个字，从原文一字不差地复制"}"""
@@ -83,6 +83,8 @@ _URL_IDS = [
     r"zhipin\.com/job_detail/([\w~-]+)",
     r"maimai\.cn/n/job/(?:geo|detail)/([\w-]+)",
     r"linkedin\.com/jobs/view/(?:[\w%-]*?-)?(\d{6,})",
+    r"xiaohongshu\.com/(?:explore|discovery/item|search_result)/([\da-f]+)",
+    r"1point3acres\.com/bbs/thread-(\d+)-\d+-\d+\.html",
     r"[?&]currentJobId=(\d+)",
     r"[?&](?:jid|ejid|job_id|jobId|positionId)=([\w-]+)",
 ]

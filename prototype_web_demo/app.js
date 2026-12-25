@@ -319,7 +319,17 @@
   const WEIGHT_HINTS = ["立即折叠", "降低权重", "默认权重", "提高权重"];
   const SMALL_TEAM_OPTS = [["keep", "正常"], ["downrank", "次要"], ["hide", "不考虑"]];
   const WLB_OPTS = [["any", "不限"], ["mid", "中等及以上"], ["good", "仅限良好"]];
-  const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn" };
+  const WLB_SCORES = { any: 0, mid: 60, good: 75 };
+  function wlbScoreOf(v) {
+    if (typeof v === "string" && v in WLB_SCORES) return WLB_SCORES[v];
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(100, Math.round(n))) : 0;
+  }
+  function wlbLabel(v) {
+    const n = wlbScoreOf(v);
+    return n > 0 ? `不低于 ${n} 分` : "不限";
+  }
+  const SOURCE_KEY = { "X 团队直招": "X 直招", "官网直采": "官网", "BOSS直聘": "BOSS直聘", "脉脉": "脉脉", "CUA / LinkedIn": "LinkedIn", "LinkedIn": "LinkedIn", "小红书": "小红书", "一亩三分地": "一亩三分地" };
 
   function cloneSettings(s) { return JSON.parse(JSON.stringify(s)); }
   // New settings, from the server or changed elsewhere: in an open 设置, what isn't edited follows them and what is stays.
@@ -384,8 +394,10 @@
     // Not knowing never hides a job: a posting that doesn't mention visas, a company whose WLB isn't looked up yet.
     // The server folds the same way (prefs.py); backend/tests/test_page_rules.py keeps the two in step.
     if (s.needVisa && needsVisa(j, s) && visaNo(j)) return false;
-    if (s.wlbMin === "good" && j.wlbLevel && j.wlbLevel !== "good") return false;
-    if (s.wlbMin === "mid" && j.wlbLevel === "warn") return false;
+    const wlbWanted = wlbScoreOf(s.wlbMin);
+    const rawWlb = j.analysis && j.analysis.freedom && typeof j.analysis.freedom.score === "number" ? j.analysis.freedom.score : null;
+    const wlbScore = rawWlb !== null ? rawWlb : (!API && j.wlbLevel ? ({ good: 75, mid: 60, warn: 50 }[j.wlbLevel] ?? null) : null);
+    if (wlbWanted > 0 && wlbScore !== null && wlbScore < wlbWanted) return false;
     const src = SOURCE_KEY[j.sourceType];
     if (src && s.sources[src] === false) return false;
     const pay = salaryCny(j);
@@ -415,7 +427,7 @@
 
   function applyEffect(effect, s) {
     Object.entries(effect || {}).forEach(([k, v]) => {
-      if (k === "penaltyAdd" || k === "blockedAdd" || k === "notesAdd") {
+      if (k === "blockedAdd" || k === "notesAdd") {
         const field = k.replace("Add", "");
         v.forEach(x => { if (!s[field].includes(x)) s[field].push(x); });
       } else if (v && typeof v === "object") {
@@ -443,13 +455,14 @@
     followB.filter(x => !followA.includes(x)).forEach(x => out.push(`关注 +「${x}」`));
     followA.filter(x => !followB.includes(x)).forEach(x => out.push(`关注 −「${x}」`));
     if (a.smallTeams !== b.smallTeams) out.push(`0–20 人团队：${SMALL_TEAM_OPTS.find(o => o[0] === b.smallTeams)[1]}`);
-    if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `薪资下限 ${salaryLabel(b)}` : "薪资不限");
-    if (a.wlbMin !== b.wlbMin) out.push(`自由度：${WLB_OPTS.find(o => o[0] === b.wlbMin)[1]}`);
+    if ((a.currentSalary || 0) !== (b.currentSalary || 0)) out.push(b.currentSalary ? `当前薪资 ${b.currentSalary.toLocaleString("en-US")} ${unitOf(b).label}` : "清除当前薪资");
+    if (a.salaryFloor !== b.salaryFloor || unitOf(a) !== unitOf(b)) out.push(b.salaryFloor ? `最低接受 ${salaryLabel(b)}` : "最低薪资不限");
+    if (wlbScoreOf(a.wlbMin) !== wlbScoreOf(b.wlbMin)) out.push(`自由度：${wlbLabel(b.wlbMin)}`);
     if ((a.homeCountry || "中国") !== (b.homeCountry || "中国")) out.push(`所在地：${b.homeCountry}`);
     if (a.needVisa !== b.needVisa) out.push(b.needVisa ? "需提供工签" : "不限工签");
     Object.keys(b.sources).forEach(k => { if (a.sources[k] !== b.sources[k]) out.push(b.sources[k] ? `启用${k}` : `停用${k}`); });
     if (a.agencyFilter !== b.agencyFilter) out.push(b.agencyFilter ? "过滤猎头" : "不过滤猎头");
-    [["blocked", "屏蔽"], ["penalty", "降低优先级"], ["notes", "备注"]].forEach(([field, label]) => {
+    [["blocked", "关键词屏蔽"], ["notes", "备注"]].forEach(([field, label]) => {
       b[field].filter(x => !a[field].includes(x)).forEach(x => out.push(`${label} +「${x}」`));
       a[field].filter(x => !b[field].includes(x)).forEach(x => out.push(`${label} −「${x}」`));
     });
@@ -458,9 +471,9 @@
 
   /* ---------- Filtering ---------- */
   // 筛选 has three dropdowns (城市, 来源, 条件) and the order (按匹配度 / 按时间).
-  const SOURCE_FILTERS = [["web", "公司官网"], ["x", "X 直招"], ["boss", "BOSS直聘"], ["maimai", "脉脉"], ["linkedin", "LinkedIn"], ["manual", "手动添加"]];
+  const SOURCE_FILTERS = [["web", "公司官网"], ["x", "X 直招"], ["boss", "BOSS直聘"], ["maimai", "脉脉"], ["linkedin", "LinkedIn"], ["xhs", "小红书"], ["1p3a", "一亩三分地"], ["manual", "手动添加"]];
   const COND_FILTERS = [["new", "新发现公司"], ["visa", "支持工签"]];
-  const SOURCE_OF_TYPE = { "官网直采": "web", "X 团队直招": "x", "BOSS直聘": "boss", "脉脉": "maimai", "LinkedIn": "linkedin", "CUA / LinkedIn": "linkedin", "手动添加": "manual" };
+  const SOURCE_OF_TYPE = { "官网直采": "web", "X 团队直招": "x", "BOSS直聘": "boss", "脉脉": "maimai", "LinkedIn": "linkedin", "CUA / LinkedIn": "linkedin", "小红书": "xhs", "一亩三分地": "1p3a", "手动添加": "manual" };
   function sourceKey(j) { return j.directKind ? "x" : SOURCE_OF_TYPE[j.sourceType] || "web"; }
   function visibleJobs() { return state.jobs.filter(j => !state.hidden.has(j.id) && prefVisible(j)); }
   function curatedJobs() { return visibleJobs().filter(j => j.dailyCurated).sort(byScore); }
@@ -860,7 +873,7 @@
   function factHint(job, key) {
     const a = job.analysis;
     const none = state.looking === job.id ? "正在查阅" : "";
-    if (key === "moves") return !a.moves ? none : a.moves[0] ? a.moves[0].text : "近期暂无动态";
+    if (key === "moves") return !a.moves ? none : a.moves[0] ? (a.moves[0].date ? `${a.moves[0].date} · ${a.moves[0].text}` : a.moves[0].text) : "近期暂无动态";
     if (key === "jd") return a.jd && a.jd[0] ? a.jd[0] : "";
     if (key === "jdText") {
       if (!API) return job.description ? "查看全文" : "暂无全文";
@@ -1376,6 +1389,8 @@
       login("boss", "BOSS直聘", "https://www.zhipin.com/web/geek/job", w => `https://www.zhipin.com/web/geek/job?query=${encodeURIComponent(w)}&city=101010100`, { pauseSeconds: 45, where: "北京" }),
       login("maimai", "脉脉", "https://maimai.cn/n/platform/homepage/jobs", w => `https://maimai.cn/web/search_center?type=job&query=${encodeURIComponent(w)}`, { pauseSeconds: 30 }),
       login("linkedin", "LinkedIn", "https://www.linkedin.com/jobs/", w => `https://www.linkedin.com/jobs/search/?keywords=${encodeURIComponent(w)}`, { pauseSeconds: 20, places: ["香港", "新加坡", "日本", "韩国", "马来西亚", "澳大利亚", "新西兰"] }),
+      login("xhs", "小红书", "https://www.xiaohongshu.com/explore", w => `https://www.xiaohongshu.com/search_result?keyword=${encodeURIComponent(w + " 招聘")}&type=51`, { pauseSeconds: 45 }),
+      login("1p3a", "一亩三分地", "https://www.1point3acres.com/bbs/", w => `https://www.1point3acres.com/bbs/search.php?mod=forum&srchtxt=${encodeURIComponent(w)}&searchsubmit=yes`, { pauseSeconds: 35 }),
       { key: "x", name: "X 直招", kind: "soon", enabled: false, schedule: "每日 9:30、15:30", onBoard: 0, week: [0, 0, 0, 0, 0, 0, 0], days, lastRun: null }
     ];
   }
@@ -1389,6 +1404,9 @@
     if (src.key === "linkedin") {
       if (!src.places.length) return "您的目标地区不含中国大陆以外的地区，暂无检索内容";
       return `${src.places.length > 3 ? `${src.places.length} 个地区轮流检索` : src.places.join("、")}（3 周内发布）`;
+    }
+    if (src.key === "xhs" || src.key === "1p3a") {
+      return src.searches.length ? src.searches.map(x => x.label).join("、") : "暂未设置检索关键词";
     }
     if (!src.searches.length) return "您的目标地区不含中国大陆，暂无检索内容";
     // 脉脉's lists are named after their place already: 人工智能 · 北京
@@ -1439,7 +1457,12 @@
     if (st.loggedIn === null) return { chip: ["登录待确认", "warn"], actions: [["login", "前往登录"]] };
     return { chip: ["已登录", "ok"], actions: [["run", "立即检索"], ["logout", "退出登录"]] };
   }
-  const SOURCE_MARKS = { boss: "B", maimai: "脉", linkedin: "in", x: "X" };
+  const SOURCE_MARKS = { boss: "B", maimai: "脉", linkedin: "in", xhs: "红", "1p3a": "地", x: "X" };
+  function xActive() {
+    if (!API) return true;
+    const bp = state.bloggerPick || {};
+    return bp.xReady === true && bp.xEnabled === true;
+  }
   function renderSourceRow(src) {
     const st = sourceState(src), on = !!src.enabled, run = st.running ? src.state : null;
     const idle = src.kind === "soon" || (!on && !src.onBoard); // nothing to count yet
@@ -1468,7 +1491,9 @@
       </article>`;
   }
   function renderSources() {
-    const list = state.sources, live = list.filter(x => x.kind !== "soon"), on = live.filter(x => x.enabled);
+    const list = state.sources.filter(x => x.key !== "x" || (x.kind !== "soon" && (ADMIN || x.enabled)));
+    const live = list.filter(x => x.kind !== "soon"), on = live.filter(x => x.enabled);
+    const hasX = list.some(x => x.key === "x" && x.enabled) || xActive();
     const sum = f => list.reduce((n, x) => n + f(x), 0);
     // What waits for the person: a site to log in to, or a verification to pass.
     const stuck = on.map(x => [x, sourceState(x).chip]).filter(([, c]) => c && (c[1] === "warn" || c[1] === "bad"));
@@ -1493,10 +1518,12 @@
             ${API ? `<button class="pill pill-light pill-sm" data-action="cs-modal-open">${icon("plug", 14, "", 2.1)}自定义数据源${(state.customSources || []).length ? `<span class="head-count">${(state.customSources || []).length}</span>` : ""}</button>` : ""}
           </div>
           <div class="src-table">
-            <div class="src-row src-th" aria-hidden="true"><span></span><span>来源</span><span>看板岗位</span><span>近 7 天新增</span><span>最近检索</span><span></span><span>启用</span></div>
-            <div class="src-scroll">${list.map(renderSourceRow).join("")}</div>
+            <div class="src-scroll">
+              <div class="src-row src-th" aria-hidden="true"><span></span><span>来源</span><span>看板岗位</span><span>近 7 天新增</span><span>最近检索</span><span></span><span>启用</span></div>
+              ${list.map(renderSourceRow).join("")}
+            </div>
           </div>
-          <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? `公司官网${esc(webSched)}更新一次；` : "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于${esc(loginSched)}自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
+          <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? `公司官网${esc(webSched)}更新一次；` : hasX ? "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。" : "公司官网由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于${esc(loginSched)}自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
         </section>
         ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}${ADMIN ? renderPlatformConfig() : ""}` : ""}
       </main>`;
@@ -1558,7 +1585,7 @@
       </article>`;
   }
   function renderBloggerPickModal() {
-    if (!API || !state.bloggerPickOpen) return "";
+    if (!API || !state.bloggerPickOpen || !xActive()) return "";
     const enter = state.enter === "dialog" ? "is-entering" : "";
     const list = state.bloggerSuggestions, p = state.bloggerPick || {};
     const note = visiblePickNote(list, p.note);
@@ -1603,6 +1630,7 @@
       </div>`;
   }
   function renderBloggers() {
+    if (API && !xActive()) return "";
     const mine = state.bloggers;
     const full = mine.length >= OWN_MAX.bloggers;
     const bp = state.bloggerPick || {};
@@ -2544,6 +2572,12 @@
         <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="nickname">修改昵称</button>
         <button class="pill pill-ghost pill-sm" data-action="acct-logout">退出登录</button>
       </span>`)];
+    const signInCount = (USER.email ? 1 : 0) + (USER.github ? 1 : 0) + (USER.hasPassword ? 1 : 0);
+    const unbindBtn = (kind, label) => {
+      const sure = state.sure === `acct-unbind ${kind}`;
+      const sole = signInCount <= 1;
+      return `<button class="pill ${sure ? "pill-dark" : "pill-ghost"} pill-sm" data-action="acct-unbind" data-key="${kind}" ${sole ? `disabled title="请先绑定其他登录方式或设置密码，再解绑当前${label}"` : ""}>${sure ? "确定解绑" : "解绑"}</button>`;
+    };
     const ways = [];
     if (SIGNIN.email || USER.email) {
       const step = state.emailStep;
@@ -2557,12 +2591,12 @@
           <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
         </div>` : `
         <span class="acct-name">${USER.email ? esc(USER.email) : `<span class="acct-meta">尚未绑定，绑定后可使用邮箱验证码登录</span>`}</span>
-        <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "更换" : "绑定"}</button>` : ""}</span>`));
+        <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "更换" : "绑定"}</button>` : ""}${USER.email ? unbindBtn("email", "邮箱") : ""}</span>`));
     }
     if (SIGNIN.github || USER.github) {
       ways.push(setRow("GitHub", `
         <span class="acct-name">${USER.github ? `${icon("github", 15, "acct-ic")}${esc(USER.github)}` : `<span class="acct-meta">尚未绑定，绑定后可使用 GitHub 登录</span>`}</span>
-        <span class="acct-acts">${SIGNIN.github && !USER.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">绑定</a>` : ""}</span>`));
+        <span class="acct-acts">${USER.github ? unbindBtn("github", "GitHub") : SIGNIN.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">绑定</a>` : ""}</span>`));
     }
     ways.push(setRow("密码", edit === "password" ? `
       <div class="acct-pw">
@@ -3159,8 +3193,7 @@
               : `<span class="chip">${esc(k)}</span>`;
           }).join("") + (isLast && !applied && (d.recommended || []).length ? `<span class="draft-note">点击可取消不感兴趣的公司，其余公司将一并关注</span>` : ""))}
           ${row("基本要求", `${floor} · 自由度：${esc(d.wlbMin)} · 0–20 人团队：${esc(d.smallTeams)}`)}
-          ${row("屏蔽", (d.blocked || []).map(esc).join("、"))}
-          ${row("降低优先级", (d.penalty || []).map(esc).join("、"))}
+          ${row("关键词屏蔽", (d.blocked || []).map(esc).join("、"))}
           ${row("关键词", (d.keywords || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
           ${row("关注重点", (d.concerns || []).map(k => `<span class="chip">${esc(k)}</span>`).join(""))}
         </div>
@@ -3660,11 +3693,23 @@
         <input class="tag-input" id="tag-${field}" data-tag-field="${field}" placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />
       </div>`;
   }
-  // The floor in your own unit: the number, then the unit as a small dropdown.
+  // Current salary sets the 0–100% range of the slider; salaryFloor is the minimum accepted within it.
+  function salaryReadout(cur, floor, u) {
+    if (cur > 0) {
+      if (!(floor > 0)) return "最低接受：不限（未公开薪资予以保留）";
+      const pct = Math.min(100, Math.round((floor / cur) * 100));
+      return `最低接受 ${pct}%（${floor.toLocaleString("en-US")} ${esc(u.label)}）`;
+    }
+    return floor > 0 ? `当前最低接受 ${floor.toLocaleString("en-US")} ${esc(u.label)}；填写当前薪资后可拖动滑块` : "填写当前薪资后可拖动滑块（0–100%）";
+  }
   function salaryCtrl(s) {
     const u = unitOf(s);
-    const v = Math.min(s.salaryFloor || 0, u.max);
-    const marks = [0, 1, 2, 3].map(i => (i ? moneyShort((u.max * i) / 3, u) : "不限"));
+    const cur = Math.max(0, Number(s.currentSalary) || 0);
+    const floor = Math.max(0, Number(s.salaryFloor) || 0);
+    const pct = cur > 0 ? Math.min(100, Math.round((floor / cur) * 100)) : 0;
+    const marks = cur > 0
+      ? ["0% 不限", `50%（${moneyShort(cur * 0.5, u)}）`, `100%（${moneyShort(cur, u)}）`]
+      : ["0%", "50%", "100%"];
     const unitPick = UNITS.length > 1 ? `
       <span class="unit-pick">
         <select data-select="salaryUnit" aria-label="薪资单位">${UNITS.map(x => `<option value="${x.key}" ${x.key === u.key ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>
@@ -3672,9 +3717,18 @@
       </span>` : `<span class="unit-pick">${esc(u.label)}</span>`;
     return `
       <div class="range">
-        <div class="range-top"><span class="range-val"><input type="number" class="salary-num" id="set-salary-num" min="0" step="any" inputmode="decimal" value="${s.salaryFloor ? s.salaryFloor : ""}" placeholder="不限" aria-label="薪资下限，${esc(u.label)}" />${unitPick}</span><span>未公开薪资的岗位将予以保留</span></div>
-        <input type="range" id="set-salary" min="0" max="${u.max}" step="${u.step}" value="${v}" style="--pct:${(v / u.max) * 100}%" aria-label="薪资下限滑块，${esc(u.label)}" />
-        <div class="range-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
+        <div class="range-top"><span class="range-val">当前薪资 <input type="number" class="salary-num" id="set-current-salary" min="0" step="any" inputmode="decimal" value="${cur ? cur : ""}" placeholder="未填写" aria-label="当前薪资，${esc(u.label)}" />${unitPick}</span><span id="set-salary-readout">${salaryReadout(cur, floor, u)}</span></div>
+        <input type="range" id="set-salary" min="0" max="100" step="1" value="${pct}" ${cur > 0 ? "" : "disabled"} style="--pct:${pct}%" aria-label="最低接受薪资比例（相对当前薪资 0–100%）" />
+        <div class="range-scale" id="set-salary-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
+      </div>`;
+  }
+  function wlbCtrl(s) {
+    const v = wlbScoreOf(s.wlbMin);
+    return `
+      <div class="range">
+        <div class="range-top"><b id="set-wlb-val">${esc(wlbLabel(v))}</b><span>暂无数据的岗位将予以保留</span></div>
+        <input type="range" id="set-wlb" min="0" max="100" step="1" value="${v}" style="--pct:${v}%" aria-label="自由度最低分（0–100）" />
+        <div class="range-scale"><span>0 不限</span><span>60 中等</span><span>75 良好</span><span>100</span></div>
       </div>`;
   }
   function homeCtrl(home) {
@@ -3736,13 +3790,12 @@
         setRow("方向", ownRow("directions", s, "添加方向")),
         setRow("公司类型", ownRow("companyTypes", s, "添加类型")),
         setRow("地区", ownRow("cities", s, "添加城市或国家")),
-        setRow("薪资下限", salaryCtrl(s)),
-        setRow("自由度", choiceCtrl("set-wlb", "wlbMin", WLB_OPTS, s.wlbMin) + `<span class="set-hint">暂无数据的岗位将予以保留</span>`),
-        switchRow("needVisa", "", s.needVisa, `${s.homeCountry || "中国"}以外的岗位须提供工签`)
+        setRow("薪资", salaryCtrl(s)),
+        setRow("自由度", wlbCtrl(s)),
+        switchRow("needVisa", "", s.needVisa, "是否提供工签")
       ], legend),
       out: setGroup("排除条件", [
-        setRow("屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
-        setRow("降低优先级", tagsCtrl("penalty", s.penalty, "添加关键词")),
+        setRow("关键词屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
         switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
       ]),
       hidden: renderHides(),
@@ -3764,7 +3817,7 @@
   }
 
   /* ---------- 添加岗位 ---------- */
-  const SOURCE_DETECT = ["BOSS 直聘", "脉脉", "X", "LinkedIn", "官网"];
+  const SOURCE_DETECT = ["BOSS 直聘", "脉脉", "X", "LinkedIn", "小红书", "一亩三分地", "官网"];
   function detectSource(url) {
     const u = String(url || "").trim().toLowerCase();
     if (!u) return null;
@@ -3772,6 +3825,8 @@
     if (u.includes("maimai.cn")) return "脉脉";
     if (/(^|\/\/|\.)(x|twitter)\.com/.test(u)) return "X";
     if (u.includes("linkedin.com")) return "LinkedIn";
+    if (u.includes("xiaohongshu.com") || u.includes("xhslink.com")) return "小红书";
+    if (u.includes("1point3acres.com")) return "一亩三分地";
     return "官网";
   }
   function draftValue(id) { return esc(state.drafts[id] || ""); }
@@ -4038,12 +4093,12 @@
       changes = regions.filter(c => cur.cities[c] !== next[c]).map(c => [c, cur.cities[c] ? "纳入" : "排除", next[c] ? "纳入" : "排除"]);
     } else if (/签证|visa|(^|[^a-z])ep([^a-z]|$)/.test(t)) {
       effect.needVisa = !/不需要|不用/.test(t);
-      title = effect.needVisa ? `${cur.homeCountry || "中国"}以外的岗位须提供工签` : "不限工签";
+      title = effect.needVisa ? "需要提供工签" : "不限工签";
       changes = [["工签", cur.needVisa ? "需要" : "不需要", effect.needVisa ? "需要" : "不需要"]];
     } else if (/wlb|加班|996|卷|work.?life/.test(t)) {
-      effect.wlbMin = /只看好|很好|必须好/.test(t) ? "good" : "mid";
-      title = effect.wlbMin === "good" ? "仅限自由度良好的公司" : "自由度须为中等及以上";
-      changes = [["自由度", optLabel(WLB_OPTS, cur.wlbMin), optLabel(WLB_OPTS, effect.wlbMin)]];
+      effect.wlbMin = /只看好|很好|必须好/.test(t) ? 75 : 60;
+      title = effect.wlbMin >= 75 ? "自由度不低于 75 分" : "自由度不低于 60 分";
+      changes = [["自由度", wlbLabel(cur.wlbMin), wlbLabel(effect.wlbMin)]];
     } else if (dirs.length) {
       const v = neg ? (soft ? 1 : 0) : 3;
       effect.directions = Object.fromEntries(dirs.map(d => [d, v]));
@@ -4053,8 +4108,8 @@
       const words = ["猎头", "中介", "外包"].filter(w => t.includes(w));
       effect.agencyFilter = true;
       effect.blockedAdd = words;
-      title = `屏蔽${words.join("、")}`;
-      changes = [["屏蔽", "", words.join("、")]];
+      title = `关键词屏蔽${words.join("、")}`;
+      changes = [["关键词屏蔽", "", words.join("、")]];
     } else {
       const note = text.replace(/^(请|帮我)?(记住|以后)[，,：:\s]*/, "").trim() || text.trim();
       effect.notesAdd = [note];
@@ -5042,8 +5097,7 @@
     if (!items.length) return "";
     return setGroup(`隐藏记录 · ${items.length}`, [
       avoid.length || thinking ? setRow("共同特征", `
-        <div class="tags">${avoid.map(t => `<span class="tag">${esc(t)}<button data-action="refuse-trait" data-val="${esc(t)}" title="与实际不符" aria-label="移除 ${esc(t)}">${icon("x", 12, "", 2.6)}</button></span>`).join("")}
-        ${thinking ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在归纳原因</span>` : ""}</div>`) : "",
+        <p class="hid-sum">${esc(avoid.join("、"))}${thinking ? `${avoid.length ? " · " : ""}<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>正在归纳原因</span>` : ""}</p>`) : "",
       `<div class="hid-list">${items.map(h => renderHide(h, days)).join("")}</div>`
     ], `<span class="hid-note">单个隐藏岗位保留 ${days} 天（到期后移出隐藏，仍在招的岗位会重新回到看板）；整家公司隐藏持续保留，直至恢复。推荐与评分也会据此避开同类公司。</span>`);
   }
@@ -5380,6 +5434,7 @@
         const name = sourceSwitch(src);
         if (src.kind === "auto") {
           const on = !src.enabled;
+          if (src.key === "x" && state.bloggerPick) state.bloggerPick = { ...state.bloggerPick, xEnabled: on };
           saveSources({ ...state.settings.sources, [name]: on }, on ? `已启用${src.name}` : `已停用${src.name}：停止检索，相关岗位不再显示`).catch(() => {});
           if (src.key === "x" && !on && src.state && src.state.running) api("POST", "/api/x/stop").catch(() => {});
         } else if (!src.enabled) {
@@ -5404,6 +5459,7 @@
         break;
       case "source-xdisable": {
         const src = state.sources.find(x => x.key === "x");
+        if (state.bloggerPick) state.bloggerPick = { ...state.bloggerPick, xEnabled: false };
         saveSources({ ...state.settings.sources, "X 直招": false }, "已停用 X 直招：停止检索，相关岗位不再显示").catch(() => {});
         if (src && src.state && src.state.running) api("POST", "/api/x/stop").catch(() => {});
         break;
@@ -5482,6 +5538,7 @@
         render();
         break;
       case "blg-pick-open":
+        if (API && !xActive()) break;
         state.bloggerPickOpen = true;
         state.enter = "dialog";
         render();
@@ -5582,6 +5639,18 @@
       case "bind-email-verify":
         bindEmailVerify();
         break;
+      case "acct-unbind": {
+        const kind = el.dataset.key;
+        if ((kind !== "email" && kind !== "github") || !pressedTwice(el)) break;
+        const label = kind === "email" ? "邮箱" : "GitHub";
+        api("DELETE", `/api/me/${kind}`).then(() => {
+          USER[kind] = null;
+          if (kind === "email") state.emailStep = null;
+          render();
+          toast(`已解绑${label}`);
+        }).catch(err => toast(err.message));
+        break;
+      }
       case "feedback-send":
         sendFeedback();
         break;
@@ -6087,28 +6156,50 @@
     if (t.dataset && "draft" in t.dataset) state.drafts[t.id] = t.value;
     if (t.id === "chat-input") autoGrow(t);
     if (t.id === "set-salary") {
-      const v = Number(t.value);
+      const pct = Math.max(0, Math.min(100, Number(t.value) || 0));
       const d = editDraft();
+      const cur = Math.max(0, Number(d.currentSalary) || 0);
+      const v = cur > 0 && pct > 0 ? Math.round((cur * pct) / 100 * 10) / 10 : 0;
       d.salaryFloor = v;
-      t.style.setProperty("--pct", `${(v / unitOf(d).max) * 100}%`);
-      const num = document.getElementById("set-salary-num");
-      if (num) num.value = v ? String(v) : "";
+      t.style.setProperty("--pct", `${pct}%`);
+      const readout = document.getElementById("set-salary-readout");
+      if (readout) readout.innerHTML = salaryReadout(cur, v, unitOf(d));
       paintSetFoot();
       return;
     }
-    if (t.id === "set-salary-num") {
+    if (t.id === "set-current-salary") {
       const raw = t.value.trim();
       const parsed = raw === "" ? 0 : Number(raw);
       const v = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 1e9) : 0;
       const d = editDraft();
-      d.salaryFloor = Number.isInteger(v) ? v : Math.round(v * 10) / 10;
+      const cur = Number.isInteger(v) ? v : Math.round(v * 10) / 10;
+      d.currentSalary = cur;
+      const u = unitOf(d);
+      const floor = Math.max(0, Number(d.salaryFloor) || 0);
+      const pct = cur > 0 ? Math.min(100, Math.round((floor / cur) * 100)) : 0;
       const slider = document.getElementById("set-salary");
       if (slider) {
-        const uMax = unitOf(d).max;
-        const clamped = Math.min(d.salaryFloor, uMax);
-        slider.value = String(clamped);
-        slider.style.setProperty("--pct", `${(clamped / uMax) * 100}%`);
+        slider.disabled = !(cur > 0);
+        slider.value = String(pct);
+        slider.style.setProperty("--pct", `${pct}%`);
       }
+      const readout = document.getElementById("set-salary-readout");
+      if (readout) readout.innerHTML = salaryReadout(cur, floor, u);
+      const scale = document.getElementById("set-salary-scale");
+      if (scale) {
+        const marks = cur > 0 ? ["0% 不限", `50%（${moneyShort(cur * 0.5, u)}）`, `100%（${moneyShort(cur, u)}）`] : ["0%", "50%", "100%"];
+        scale.innerHTML = marks.map(m => `<span>${m}</span>`).join("");
+      }
+      paintSetFoot();
+      return;
+    }
+    if (t.id === "set-wlb") {
+      const v = wlbScoreOf(t.value);
+      const d = editDraft();
+      d.wlbMin = v;
+      t.style.setProperty("--pct", `${v}%`);
+      const label = document.getElementById("set-wlb-val");
+      if (label) label.textContent = wlbLabel(v);
       paintSetFoot();
       return;
     }
@@ -6136,10 +6227,23 @@
       state.platformCfgFlags[t.dataset.platFlag] = !!t.checked;
       return;
     }
-    if (t && t.id === "set-salary-num") {
+    if (t && t.id === "set-current-salary") {
       const d = editDraft();
-      const v = d.salaryFloor || 0;
-      t.value = v ? String(v) : "";
+      const cur = Math.max(0, Number(d.currentSalary) || 0);
+      d.currentSalary = cur;
+      if (cur > 0 && (d.salaryFloor || 0) > cur) d.salaryFloor = cur;
+      t.value = cur ? String(cur) : "";
+      const u = unitOf(d);
+      const pct = cur > 0 ? Math.min(100, Math.round(((d.salaryFloor || 0) / cur) * 100)) : 0;
+      const slider = document.getElementById("set-salary");
+      if (slider) {
+        slider.disabled = !(cur > 0);
+        slider.value = String(pct);
+        slider.style.setProperty("--pct", `${pct}%`);
+      }
+      const readout = document.getElementById("set-salary-readout");
+      if (readout) readout.innerHTML = salaryReadout(cur, Math.max(0, Number(d.salaryFloor) || 0), u);
+      paintSetFoot();
       return;
     }
     const sel = t.closest && t.closest("select[data-select]");
@@ -6149,13 +6253,20 @@
       state.manualCity = sel.value || null;
       return;
     }
-    if (key === "salaryUnit") { // keep about the same floor in the new unit
+    if (key === "salaryUnit") { // keep about the same amounts in the new unit
       const d = editDraft();
       const from = unitOf(d);
       const to = UNITS.find(u => u.key === sel.value) || from;
-      const cny = (d.salaryFloor || 0) * from.cnyYear;
+      const convert = val => {
+        const cny = (val || 0) * from.cnyYear;
+        if (!cny) return 0;
+        const scaled = cny / to.cnyYear;
+        return to.step >= 10 ? Math.round(scaled) : Math.round(scaled * 10) / 10;
+      };
       d.salaryUnit = to.key;
-      d.salaryFloor = cny ? Math.min(to.max, Math.max(to.step, Math.round(cny / to.cnyYear / to.step) * to.step)) : 0;
+      d.currentSalary = convert(d.currentSalary);
+      d.salaryFloor = convert(d.salaryFloor);
+      if (d.currentSalary > 0 && d.salaryFloor > d.currentSalary) d.salaryFloor = d.currentSalary;
       render();
       return;
     }

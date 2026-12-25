@@ -308,7 +308,7 @@ def _not_yours(row, user_id: int) -> str | None:
 
 
 BLOGGER_KIND = "博主推荐"  # jobs.direct_kind of a job an X blogger recommended (jobs.via is the blogger)
-NOT_CAREERS = {"manual", "x", "boss", "maimai", "linkedin"}  # sources that aren't a company's careers site
+NOT_CAREERS = {"manual", "x", "boss", "maimai", "linkedin", "xhs", "1p3a"}  # sources that aren't a company's careers site
 
 
 def your_lists(conn: sqlite3.Connection, user_id: int) -> tuple[set[int], set[str], frozenset[str]]:

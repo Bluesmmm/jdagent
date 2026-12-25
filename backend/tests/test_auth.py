@@ -56,7 +56,7 @@ def test_members_change_their_own_board_but_not_the_boards_sources(board):
     resp = board.put("/api/preferences", json={"settings": {"sources": {"BOSS直聘": True, "官网": False}}})
     assert resp.status_code == 200
     rows = {r["key"]: r for r in board.get("/api/sources").json()}
-    assert list(rows) == ["boss", "maimai", "linkedin"] and rows["boss"]["enabled"] is True
+    assert list(rows) == ["boss", "maimai", "linkedin", "xhs", "1p3a"] and rows["boss"]["enabled"] is True
     assert "先登录" in board.post("/api/agent/boss/run").json()["detail"]  # their own login, not the admin's
     for method, path, body in (("post", "/api/feishu/push", {"ids": ["job-1"]}), ("post", "/api/x/run", None),
                                ("get", "/api/site-wishes", None), ("get", "/api/accounts", None),
@@ -188,3 +188,38 @@ def test_an_account_without_a_nickname_picks_one_as_it_signs_in(board, tmp_path)
     assert board.get("/login?step=nickname", follow_redirects=False).headers["location"] == "/"
     again = TestClient(api.app).post("/api/auth/login", json={"username": "Boss", "password": "admin-password-1"})
     assert again.json()["pickNickname"] is False
+
+
+def test_unbind_email_and_github_guard_last_sign_in_method(board, tmp_path):
+    from app.auth import NO_PASSWORD
+
+    conn = db.connect(tmp_path / "auth.db")
+    conn.execute("UPDATE users SET email = 'u@example.com', github_id = '12345', github_login = 'octo' WHERE username = 'viewer'")
+    conn.commit()
+    conn.close()
+
+    login(board, "viewer", "member-password-1")
+    # Password + email + GitHub -> unbinding email and GitHub succeeds.
+    assert board.delete("/api/me/email").status_code == 200
+    assert board.delete("/api/me/email").json() == {"ok": True}  # idempotent when already unbound
+    assert board.delete("/api/me/github").status_code == 200
+    conn = db.connect(tmp_path / "auth.db")
+    row = conn.execute("SELECT email, github_id, github_login FROM users WHERE username = 'viewer'").fetchone()
+    conn.close()
+    assert (row["email"], row["github_id"], row["github_login"]) == (None, None, None)
+
+    # Only email left -> HTTP 409 prevents lockout.
+    conn = db.connect(tmp_path / "auth.db")
+    conn.execute("UPDATE users SET email = 'only@example.com', password_hash = ? WHERE username = 'viewer'", (NO_PASSWORD,))
+    conn.commit()
+    conn.close()
+    resp = board.delete("/api/me/email")
+    assert resp.status_code == 409 and "请先绑定其他登录方式" in resp.json()["detail"]
+
+    # Only GitHub left -> HTTP 409 prevents lockout.
+    conn = db.connect(tmp_path / "auth.db")
+    conn.execute("UPDATE users SET email = NULL, github_id = '67890', github_login = 'octo2' WHERE username = 'viewer'")
+    conn.commit()
+    conn.close()
+    resp = board.delete("/api/me/github")
+    assert resp.status_code == 409 and "请先绑定其他登录方式" in resp.json()["detail"]

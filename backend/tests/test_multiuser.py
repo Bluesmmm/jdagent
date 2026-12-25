@@ -74,7 +74,7 @@ def test_sources_are_the_boards_and_actions_are_yours(two, monkeypatch):
 
     assert state(m)["bookmarked"] == [f"job-{job_id}"] and state(a)["bookmarked"] == []
     member_data = board_data(conn, {"id": member, "role": "member"})
-    assert [r["key"] for r in member_data["DEMO_SOURCES"]] == ["boss", "maimai", "linkedin"]  # only their own logins
+    assert [r["key"] for r in member_data["DEMO_SOURCES"]] == ["boss", "maimai", "linkedin", "xhs", "1p3a"]  # only their own logins
     assert member_data["DEMO_SITE_WISHES"] == [] and member_data["DEMO_PROFILE"]["onboarded"] is True
     assert member_data["DEMO_PREFS"]["settings"]["cities"]["北京"] is False
     assert [r["id"] for r in member_data["DEMO_RESUMES"]] == [f"u{member}-main"]

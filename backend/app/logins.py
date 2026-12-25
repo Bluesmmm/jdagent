@@ -1,4 +1,4 @@
-"""Each account's own logins on BOSS直聘, 脉脉 and LinkedIn.
+"""Each account's own logins on BOSS直聘, 脉脉, LinkedIn, 小红书 and 一亩三分地.
 
 A login is the site's cookies after you logged in, kept per account and encrypted with AES-GCM. The key is COOKIE_KEY
 in /root/app.env, so a copy of the database or a backup alone gives nobody a session. The server has one browser, and
@@ -17,7 +17,7 @@ import sqlite3
 from .db import now_iso
 
 KEY_ENV = "COOKIE_KEY"
-NAMES = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "LinkedIn"}  # site key -> its 数据源 switch
+NAMES = {"boss": "BOSS直聘", "maimai": "脉脉", "linkedin": "LinkedIn", "xhs": "小红书", "1p3a": "一亩三分地"}  # site key -> its 数据源 switch
 
 
 class LoginError(Exception):

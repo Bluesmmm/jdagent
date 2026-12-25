@@ -36,13 +36,14 @@ def js_function(name):
 
 def shown_on_page(jobs, settings):
     """The titles the page would show, from its own code."""
-    names = [n for n in ("countryOf", "regionMatch", "needsVisa", "visaNo", "salaryCny", "unitOf", "floorCny", "prefVisibleWith")
+    names = [n for n in ("countryOf", "regionMatch", "needsVisa", "visaNo", "salaryCny", "unitOf", "floorCny", "wlbScoreOf", "prefVisibleWith")
              if f"function {n}(" in APP_JS]
     source_key = re.search(r"const SOURCE_KEY = \{.*?\};", APP_JS, re.S).group(0)
+    wlb_scores = re.search(r"const WLB_SCORES = \{.*?\};", APP_JS, re.S).group(0)
     data = {"places": [{"label": p.label, "country": p.country, "en": p.en} for p in PLACES.values()],
             "units": salary_units(), "jobs": jobs, "settings": settings}
     script = ("const API = true; const D = JSON.parse(require('fs').readFileSync(0, 'utf8'));\n"
-              "const PLACES = D.places, UNITS = D.units;\n" + source_key + "\n" + "\n".join(map(js_function, names)) +
+              "const PLACES = D.places, UNITS = D.units;\n" + source_key + "\n" + wlb_scores + "\n" + "\n".join(map(js_function, names)) +
               "\nconsole.log(JSON.stringify(D.jobs.filter(j => prefVisibleWith(j, D.settings)).map(j => j.title)));")
     out = subprocess.run([NODE, "-e", script], input=json.dumps(data), capture_output=True, text=True)
     assert out.returncode == 0, out.stderr[-600:]
@@ -98,7 +99,9 @@ def test_what_is_too_busy_for_its_person_is_folded_on_the_page_which_says_how_ma
     everyone = {"Calm visa-yes", "Fair visa-yes", "Busy visa-yes", "Unknown visa-yes"}
     db.save_preferences(conn, {**default_settings(), "wlbMin": "any"}, "test", uid)
     score_pending(conn, Model(), user_settings(conn, uid), "m", user_id=uid)
-    for wanted, shown in (("any", everyone), ("mid", everyone - {"Busy visa-yes"}), ("good", {"Calm visa-yes", "Unknown visa-yes"})):
+    for wanted, shown in (("any", everyone), ("mid", everyone - {"Busy visa-yes"}), ("good", {"Calm visa-yes", "Unknown visa-yes"}),
+                          (0, everyone), (60, everyone - {"Busy visa-yes"}), (70, {"Calm visa-yes", "Unknown visa-yes"}),
+                          (80, {"Unknown visa-yes"})):
         db.save_preferences(conn, {**default_settings(), "wlbMin": wanted}, "test", uid)
         settings = user_settings(conn, uid)
         refresh_filters(conn, settings, uid)

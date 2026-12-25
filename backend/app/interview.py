@@ -52,8 +52,8 @@ STEPS = [
      "suggest": "3–4 个选项：两三个薪资下限，用他要去的地方通常的说法和币种（比如「年薪不低于 40 万」「月薪不低于 6000 新币」），"
                 "再加一个他这个行业常见的底线（比如「不接受 996」「不接受夜班」）",
      "ask": "您有哪些不可妥协的条件？例如薪资下限、自由度，或不考虑的公司与岗位类型。",
-     "fields": '{"salaryFloor": 数字（0 表示不限）, "salaryUnit": "' + UNITS + '", "wlbMin": "any|mid|good", '
-               '"blocked": ["屏蔽的关键词或公司"], "penalty": ["降低优先级的关键词"]}。salaryUnit 选他说的币种和年薪/月薪'},
+     "fields": '{"salaryFloor": 数字（0 表示不限）, "salaryUnit": "' + UNITS + '", "wlbMin": 0-100 的整数（0 表示不限）, '
+               '"blocked": ["关键词屏蔽（公司或岗位关键词）"]}。salaryUnit 选他说的币种和年薪/月薪'},
     {"key": "concerns", "title": "关注重点", "upload": False, "multi": True, "always": [],
      "fallback": ["团队氛围", "发展空间", "工作生活平衡", "稳定性", "薪酬福利"],
      "suggest": "5–7 个做这类工作的人通常在意的点（比如 团队氛围、发展空间、工作生活平衡、稳定性、通勤、住宿）",
@@ -140,7 +140,7 @@ FINAL_PROMPT = """问询结束了。根据整个问询里用户说的和简历�
  "recommend": ["推荐给他的 10–15 家公司：在他想去的地区、确实会招他这类岗位、规模和口碑靠谱的雇主，用官方名称（中文或英文），不要和 companies 重复，不确定存在的不要写"],
  "settings": {"directions": {"方向": 0-3}, "companyTypes": {"类型": 0-3}, "cities": {"地区": true},
               "homeCountry": "他现在所在的国家或地区", "smallTeams": "keep|downrank|hide", "salaryFloor": 0,
-              "salaryUnit": """" + UNITS + """", "wlbMin": "any|mid|good", "needVisa": false, "blocked": [], "penalty": []},
+              "salaryUnit": """" + UNITS + """", "wlbMin": 0, "needVisa": false, "blocked": []},
  "resume": "用户没有上传简历时：根据问询写一份简短的简历摘要（经历、技能、年限），用来给岗位打分；上传了就写空字符串"}
 >>>
 方向写 4–10 个、公司类型写 3–8 个，都用他的行业里的叫法，3 优先、2 可接受、1 次要、0 不考虑；地区写城市或国家/地区的中文名；
@@ -181,7 +181,7 @@ def home_of(value) -> str | None:
 def clean_settings(raw) -> dict:
     """The drafted settings, in the board's shape. A new account gets its own lists (nothing of the first account's
     AI directions, company types, regions or keywords), and a salary unit that fits where it wants to work."""
-    from .askme import SMALL, WLB, _words
+    from .askme import SMALL, WLB, _words, wlb_min_score
 
     s = json.loads(json.dumps(DEFAULT_SETTINGS))
     raw = raw if isinstance(raw, dict) else {}
@@ -191,8 +191,9 @@ def clean_settings(raw) -> dict:
     s["homeCountry"] = home_of(raw.get("homeCountry")) or "中国"
     if raw.get("smallTeams") in SMALL:
         s["smallTeams"] = raw["smallTeams"]
-    if raw.get("wlbMin") in WLB:
-        s["wlbMin"] = raw["wlbMin"]
+    raw_wlb = raw.get("wlbMin")
+    if raw_wlb in WLB or (isinstance(raw_wlb, (int, float)) and not isinstance(raw_wlb, bool) and 0 <= raw_wlb <= 100):
+        s["wlbMin"] = wlb_min_score(raw_wlb)
     if isinstance(raw.get("needVisa"), bool):
         s["needVisa"] = raw["needVisa"]
     first_wanted = next((place(k).country for k, on in s["cities"].items() if on and place(k)), None)
@@ -205,7 +206,7 @@ def clean_settings(raw) -> dict:
     s["salaryFloor"] = int(floor) if floor == int(floor) else round(floor, 1)
     s["salaryFloor"] = max(0, min(s["salaryFloor"], 10 ** 9))
     s["blocked"] = _words(raw.get("blocked"), 20)
-    s["penalty"] = _words(raw.get("penalty"), 20)
+    s["penalty"] = []
     s["notes"] = []
     s.pop("sources", None)
     return s
@@ -235,7 +236,7 @@ def clean_draft(raw: dict | None, interview: dict) -> dict | None:
 
 
 def draft_card(draft: dict) -> dict:
-    from .askme import SMALL, WEIGHTS, WLB
+    from .askme import SMALL, WEIGHTS, wlb_text
 
     s = draft["settings"]
     by_weight = lambda d: {label: [k for k, v in d.items() if v == w] for w, label in WEIGHTS.items()}  # noqa: E731
@@ -245,9 +246,9 @@ def draft_card(draft: dict) -> dict:
         "directions": {k: v for k, v in by_weight(s["directions"]).items() if v},
         "companyTypes": {k: v for k, v in by_weight(s["companyTypes"]).items() if v},
         "cities": [c for c, on in s["cities"].items() if on], "needVisa": s["needVisa"],
-        "visaText": f"{s['homeCountry']}以外的岗位须由雇主提供工签" if s["needVisa"] else "",
+        "visaText": "需提供工签" if s["needVisa"] else "",
         "smallTeams": SMALL[s["smallTeams"]], "salaryFloor": s["salaryFloor"], "salaryText": salary_text(s),
-        "wlbMin": WLB[s["wlbMin"]], "blocked": s["blocked"], "penalty": s["penalty"], "status": None,
+        "wlbMin": wlb_text(s["wlbMin"]), "blocked": s["blocked"], "status": None,
     }}
 
 

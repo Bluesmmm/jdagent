@@ -19,13 +19,18 @@ from . import db
 from .db import now_iso
 from .names import keys_of
 from .places import place_label
-from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text
+from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text, wlb_min_score
 
 SOCKET = os.environ.get("ASKME_SOCKET", "/askme/askme.sock")
 WEIGHTS = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
 SMALL = {"keep": "正常", "downrank": "次要", "hide": "不考虑"}
 WLB = {"any": "不限", "mid": "中等及以上", "good": "仅限良好"}
-LIST_FIELDS = {"blocked": "屏蔽", "penalty": "降低优先级", "keywords": "关键词", "concerns": "关注重点"}
+LIST_FIELDS = {"blocked": "关键词屏蔽", "keywords": "关键词", "concerns": "关注重点"}
+
+
+def wlb_text(value) -> str:
+    score = wlb_min_score(value)
+    return "不限" if score <= 0 else f"不低于 {score} 分"
 MEMBER_DAILY_MESSAGES = 80
 MEMBER_DAILY_FILES = 20  # every upload is read by GLM-OCR and a model pass
 MAX_FILE_CHARS_IN_PROMPT = 30000
@@ -376,9 +381,10 @@ def describe_settings(s: dict) -> str:
     return "\n".join([
         f"- 方向：{dirs}", f"- 公司类型：{types}", f"- 地区：{cities}" + (f"（排除：{off}）" if off else ""),
         f"- 0–20 人团队：{SMALL.get(s['smallTeams'], s['smallTeams'])}",
-        f"- 薪资下限：{salary_text(s)}（单位 {s.get('salaryUnit') or 'CNY-year'}）",
-        f"- 自由度：{WLB.get(s['wlbMin'], s['wlbMin'])}", f"- 所在地：{home}；{home}以外的岗位须提供工签：{'是' if s.get('needVisa') else '否'}",
-        f"- 屏蔽：{'、'.join(s.get('blocked') or []) or '无'}", f"- 降低优先级：{'、'.join(s.get('penalty') or []) or '无'}",
+        f"- 薪资下限：{salary_text(s)}（单位 {s.get('salaryUnit') or 'CNY-year'}）"
+        + (f"（当前薪资：{s['currentSalary']:g}）" if (s.get("currentSalary") or 0) > 0 else ""),
+        f"- 自由度：{wlb_text(s.get('wlbMin'))}", f"- 所在地：{home}；是否提供工签：{'是' if s.get('needVisa') else '否'}",
+        f"- 关键词屏蔽：{'、'.join(s.get('blocked') or []) or '无'}",
         f"- 匹配评分低于 {s.get('minScore', 80)} 分的岗位不显示；每日推荐 {s.get('dailyCount', 8)} 个岗位",
     ])
 
@@ -426,13 +432,12 @@ effect 可以有：
 - "homeCountry": 所在地，即他目前所在的国家或地区（其他地区的岗位需要工签）
 - "smallTeams": "keep" | "downrank" | "hide"（0–20 人团队：正常、次要、不考虑）
 - "salaryFloor": 薪资下限的数字，0 表示不限；"salaryUnit": 单位，只能是 {"、".join(SALARY_UNITS)}（比如 万元/年 写 CNY-year 和 40，月薪 6000 新币写 SGD-month 和 6000）
-- "wlbMin": "any" | "mid" | "good"（自由度：工作时间弹性、远程办公、加班强度；暂无数据的岗位都会保留）
+- "wlbMin": 0–100 的整数，0 表示不限（自由度：工作时间弹性、远程办公、加班强度；暂无数据的岗位都会保留）
 - "needVisa": true 或 false
 - "companiesAdd" / "companiesRemove": 关注的公司（系统将同步其招聘页面的岗位）
 - "minScore": 50–95 的整数，低于该评分的岗位不显示
 - "dailyCount": 3–20 的整数，每日推荐的岗位数量
-- "blockedAdd" / "blockedRemove"：屏蔽的关键词或公司
-- "penaltyAdd" / "penaltyRemove"：降低优先级的关键词
+- "blockedAdd" / "blockedRemove"：关键词屏蔽（公司名或岗位关键词）
 - "keywordsAdd" / "keywordsRemove"：想找的岗位关键词
 - "concernsAdd" / "concernsRemove"：关注重点
 - "summary": 新的求职画像，一两句话
@@ -442,7 +447,7 @@ effect 可以有：
 - "resumeFile": 附件编号（用户上传了新简历，并且同意用它替换现在的简历）
 一次回答最多一个改动块；用户只是问问题时不要附。"""
 
-WISH_GUIDE = """记下想要的招聘网站：看板现在的岗位来自各公司官网、X 上的招聘帖，以及用户自己登录的 BOSS直聘、脉脉、LinkedIn。
+WISH_GUIDE = """记下想要的招聘网站：看板现在的岗位来自各公司官网、X 上的招聘帖，以及用户自己登录的 BOSS直聘、脉脉、LinkedIn、小红书、一亩三分地。
 用户提到想让看板去看别的招聘网站，或者他的职业在这些来源里很难找到岗位（比如看板上对口的岗位很少）时，礼貌询问他通常使用哪些招聘网站。
 他说了以后，告知需求已记录、后续将评估接入（目前暂不支持），并在回答的最后附上需求块：
 <<<需求
@@ -561,8 +566,9 @@ def clean_effect(conn: sqlite3.Connection, user: dict, effect) -> dict:
         out["salaryUnit"] = effect["salaryUnit"]
     if effect.get("smallTeams") in SMALL:
         out["smallTeams"] = effect["smallTeams"]
-    if effect.get("wlbMin") in WLB:
-        out["wlbMin"] = effect["wlbMin"]
+    raw_wlb = effect.get("wlbMin")
+    if raw_wlb in WLB or (isinstance(raw_wlb, (int, float)) and not isinstance(raw_wlb, bool) and 0 <= raw_wlb <= 100):
+        out["wlbMin"] = wlb_min_score(raw_wlb)
     if isinstance(effect.get("needVisa"), bool):
         out["needVisa"] = effect["needVisa"]
     for key, low, high in (("salaryFloor", 0, 10 ** 9), ("minScore", 50, 95), ("dailyCount", 3, 20)):
@@ -635,7 +641,7 @@ def describe_effect(conn: sqlite3.Connection, user: dict, effect: dict) -> list[
     if "smallTeams" in effect:
         rows.append(["0–20 人团队", SMALL.get(s["smallTeams"], ""), SMALL[effect["smallTeams"]]])
     if "wlbMin" in effect:
-        rows.append(["自由度", WLB.get(s["wlbMin"], ""), WLB[effect["wlbMin"]]])
+        rows.append(["自由度", wlb_text(s.get("wlbMin")), wlb_text(effect["wlbMin"])])
     if "needVisa" in effect:
         rows.append(["工签", "需要" if s.get("needVisa") else "不需要", "需要" if effect["needVisa"] else "不需要"])
     if "salaryFloor" in effect or "salaryUnit" in effect:
@@ -675,7 +681,7 @@ def new_settings(current: dict, effect: dict) -> dict:
     for key in ("smallTeams", "wlbMin", "needVisa", "salaryFloor", "salaryUnit", "homeCountry", "minScore", "dailyCount"):
         if key in effect:
             s[key] = effect[key]
-    for field in ("blocked", "penalty"):
+    for field in ("blocked",):
         words = list(s.get(field) or [])
         words += [w for w in effect.get(field + "Add", []) if w not in words]
         s[field] = [w for w in words if w not in effect.get(field + "Remove", [])]

@@ -422,13 +422,15 @@ _lock = threading.Lock()
 
 def about(conn: sqlite3.Connection, user_id: int) -> str:
     """The person, for the prompt: what they look for, and what they ruled out in 设置."""
+    from .prefs import wlb_min_score
     from .userprefs import get_profile, user_settings
 
     prefs = user_settings(conn, user_id)
-    free = {"mid": "自由度须为中等及以上", "good": "只看自由度良好的公司"}.get(prefs.get("wlbMin"), "")
+    min_wlb = wlb_min_score(prefs.get("wlbMin"))
+    free = f"自由度不低于 {min_wlb} 分" if min_wlb > 0 else ""
     blocked = "、".join(prefs.get("blocked") or [])
     return "。".join(filter(None, [get_profile(conn, user_id)["summary"], "想做" + "、".join(d for d, w in prefs["directions"].items() if w >= 2) if prefs["directions"] else "",
-                                  free, f"屏蔽：{blocked}" if blocked else ""]))
+                                  free, f"关键词屏蔽：{blocked}" if blocked else ""]))
 
 
 def start(settings, user_id: int, wait: float = WAIT) -> None:
