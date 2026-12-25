@@ -269,9 +269,14 @@ def _run_x(conn: sqlite3.Connection, settings: Settings, http: httpx.Client, llm
         for label, newest_id in newest.items():  # only after everything was stored, so a failed day is fetched again
             _remember(conn, label, newest_id)
         from .bloggers import read as read_bloggers
+        from .x_enrich import enrich_x_jobs
 
         summary["bloggers"] = read_bloggers(conn, settings, http, llm)
         summary["new"] += summary["bloggers"].get("new", 0)
+        if not stopped():
+            enriched = enrich_x_jobs(conn, http)
+            summary["enriched"] = enriched["updated"]
+            summary["enrich"] = {k: v for k, v in enriched.items() if k != "updated_ids"}
         mark_ran(conn, "x")
         finish_run(conn, run_id, True, summary)
     except (XError, httpx.HTTPError, LLMError, ValueError) as exc:

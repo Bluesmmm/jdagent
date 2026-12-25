@@ -167,6 +167,21 @@ def cmd_prune(conn, args, settings) -> None:
     print(f"超过 {args.days} 天的岗位{verb} {out['deleted']} 个，其中 {out['were_on_board']} 个在看板上")
 
 
+def cmd_enrich_x(conn, args, settings) -> None:
+    from .pipeline import scoring_users
+    from .x_enrich import enrich_x_jobs
+
+    with web_client(settings) as http:
+        out = enrich_x_jobs(conn, http, limit=args.limit, force=args.force)
+    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if args.score and out["updated_ids"]:
+        llm = GLMClient(settings, conn)
+        for uid in scoring_users(conn):
+            scored = score_pending(conn, llm, user_settings(conn, uid), settings.score_model,
+                                   job_ids=out["updated_ids"], workers=settings.score_workers, user_id=uid)
+            print(f"user {uid} score:", json.dumps(scored, ensure_ascii=False))
+
+
 def cmd_import_jobs(conn, args, settings) -> None:
     from .importer import import_items
 
@@ -222,6 +237,10 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("prune", help="delete jobs older than three weeks")
     p.add_argument("--days", type=int, default=MAX_AGE_DAYS)
     p.add_argument("--dry-run", action="store_true", help="only count")
+    p = sub.add_parser("enrich-x", help="fetch external JD links for X jobs and optionally re-score them")
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--force", action="store_true", help="re-fetch even if already attempted or enriched")
+    p.add_argument("--score", action="store_true", help="re-score enriched jobs for all active accounts")
     p = sub.add_parser("import-jobs", help="import jobs gathered by the browser agent (JSON list)")
     p.add_argument("--file", required=True, help="path to a JSON file, or - for stdin")
     sub.add_parser("sync-companies", help="read the target company list from Feishu")
@@ -235,7 +254,9 @@ def main(argv: list[str] | None = None) -> int:
     conn = db.connect(settings.db_path)
     try:
         {"init": cmd_init, "collect": cmd_collect, "score": cmd_score, "show": cmd_show, "cost": cmd_cost,
-         "add": cmd_add, "sync-companies": cmd_sync_companies, "import-jobs": cmd_import_jobs, "prune": cmd_prune, "add-user": cmd_add_user, "reset-password": cmd_reset_password, "make-admin": cmd_make_admin, "add-companies": cmd_add_companies}[args.cmd](conn, args, settings)
+         "add": cmd_add, "sync-companies": cmd_sync_companies, "import-jobs": cmd_import_jobs, "prune": cmd_prune,
+         "enrich-x": cmd_enrich_x, "add-user": cmd_add_user, "reset-password": cmd_reset_password,
+         "make-admin": cmd_make_admin, "add-companies": cmd_add_companies}[args.cmd](conn, args, settings)
     finally:
         conn.close()
     return 0

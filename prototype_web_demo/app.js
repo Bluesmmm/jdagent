@@ -140,6 +140,7 @@
     bloggerPick: window.DEMO_BLOGGER_PICK || { items: (window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })), looking: "", note: "" },
     bloggerSuggestions: ((window.DEMO_BLOGGER_PICK && window.DEMO_BLOGGER_PICK.items) || window.DEMO_BLOGGER_SUGGESTIONS || []).map(b => ({ ...b })),
     bloggerKind: "curator",
+    bloggerPickOpen: false,
     addingBlogger: false,
     draftDropped: new Set(), // recommended companies unticked on the interview's card
     sources: (window.DEMO_SOURCES || demoSources()).map(s => ({ ...s })),
@@ -152,7 +153,9 @@
     customRunning: new Set(),
     platformCfg: null,
     platformOpen: false,
+    platformAdvOpen: false,
     platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false },
+    openSelect: null,
     platformCfgSaving: false,
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
     live: null, // the server browser's page shown in that popup: {key, mode, ws, frame, status, message}
@@ -511,7 +514,7 @@
     return `
       <main class="page ${anim ? "anim-page" : ""}">
         <header class="hello reveal" style="--i:0">
-          <h1 class="hello-title">今日有 <em>${main.length}</em> 个高度匹配岗位</h1>
+          <h1 class="hello-title">今日有 <em>${main.length}</em> 个强烈建议投递的岗位</h1>
         </header>
         <section class="hero-row">
           ${spot ? renderSpotlight(spot, anim) : ""}
@@ -596,6 +599,30 @@
       </div>`;
   }
 
+  // Shared custom dropdown matching the board's floating menu style.
+  function customSelect({ key, id, value, options, ariaLabel, disabled = false, cls = "" }) {
+    const open = state.openSelect === key && !disabled;
+    const active = options.find(([v]) => v === value) || options[0] || ["", "", null];
+    const [, activeText, activeMeta] = active;
+    return `
+      <div class="csel-wrap ${cls} ${open ? "is-open" : ""}">
+        <button type="button" class="field csel-btn" ${id ? `id="${esc(id)}"` : ""} data-action="csel-toggle" data-key="${esc(key)}" aria-haspopup="listbox" aria-expanded="${open}" aria-label="${esc(ariaLabel)}" ${disabled ? "disabled" : ""}>
+          <span class="csel-text">${esc(activeText)}</span>
+          ${activeMeta != null && activeMeta !== "" ? `<span class="csel-meta">${esc(activeMeta)}</span>` : ""}
+          ${icon("chevronDown", 15, `select-caret csel-caret ${open ? "is-open" : ""}`, 2.2)}
+        </button>
+        ${open ? `<div class="csel-menu" role="listbox" aria-label="${esc(ariaLabel)}">
+          ${options.map(([val, text, meta]) => {
+            const on = val === value;
+            return `<button type="button" class="csel-opt ${on ? "is-on" : ""}" role="option" aria-selected="${on}" data-action="csel-pick" data-key="${esc(key)}" data-val="${esc(val)}">
+              <span class="csel-opt-text">${esc(text)}</span>
+              <span class="csel-opt-tail">${meta != null && meta !== "" ? `<span class="csel-opt-meta">${esc(meta)}</span>` : ""}${on ? icon("check", 14, "csel-check", 2.4) : ""}</span>
+            </button>`;
+          }).join("")}
+        </div>` : ""}
+      </div>`;
+  }
+
   // A dropdown of the 筛选 popover. Each option says how many jobs it would show; empty ones are left out.
   function filterSelect(key, label, all, options) {
     const pool = state.jobs.filter(j => matches(j, key));
@@ -603,16 +630,15 @@
       : val === "new" ? j.companyDiscovery === "新发现" : !!j.visa).length;
     const shown = options.map(([val, text]) => [val, text, count(val)]).filter(([val, , n]) => n || state[key] === val);
     return `
-      <label class="pop-row">
+      <div class="pop-row">
         <span class="pop-label">${label}</span>
-        <span class="select-wrap">
-          <select class="field select" data-select="${key}" aria-label="${label}">
-            <option value="">${all} · ${pool.length}</option>
-            ${shown.map(([val, text, n]) => `<option value="${esc(val)}" ${state[key] === val ? "selected" : ""}>${esc(text)} · ${n}</option>`).join("")}
-          </select>
-          ${icon("chevronDown", 15, "select-caret", 2.2)}
-        </span>
-      </label>`;
+        ${customSelect({
+          key,
+          value: state[key],
+          ariaLabel: label,
+          options: [["", all, pool.length], ...shown.map(([val, text, n]) => [val, text, n])]
+        })}
+      </div>`;
   }
   // The regions your jobs are in, most jobs first.
   function cityOptions() {
@@ -1128,18 +1154,21 @@
 
   // 推荐新公司: what the companies on your list have in common, then new ones like them, a batch at a time.
   const PICK_POLL_MS = 4000;
-  const PICK_MAX_WAIT_MS = 5 * 60 * 1000;
+  const COMPANY_PICK_MAX_WAIT_MS = 13 * 60 * 1000;
+  const BLOGGER_PICK_MAX_WAIT_MS = 5 * 60 * 1000;
   const PICK_MAX_ERRORS = 5;
   const isPickErr = note => /超时|失败|异常/.test(note || "");
   const isPickRetry = note => /超时|失败|异常|未找到/.test(note || "");
+  const visiblePickNote = (list, note) => (list.length && /超时/.test(note || "")) ? "" : (note || "");
   function renderCompanySuggestions() {
     if (!API) return "";
     const list = state.companySuggestions, p = state.companyPick;
-    const retry = !list.length && isPickRetry(p.note);
+    const note = visiblePickNote(list, p.note);
+    const retry = !list.length && isPickRetry(note);
     const next = p.looking
       ? `<span class="pick-wait" role="status"><i class="fdot is-new" aria-hidden="true"></i>${esc(p.looking)}</span>`
       : `<button class="pill pill-light pill-sm" data-action="next-companies">${icon("rotate", 14)}${list.length ? "换一批" : retry ? "重新获取" : "获取推荐"}</button>`;
-    const hint = p.looking ? (list.length ? "" : "预计需要两至三分钟，您可先浏览其他内容") : p.note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
+    const hint = p.looking ? (list.length ? "" : "预计需要数分钟，您可先浏览其他内容") : note || (list.length ? "" : p.listed >= 3 ? "系统将根据您名单中的公司，推荐同类型的优质企业" : "关注 3 家及以上公司后，系统将根据其共同特征为您推荐");
     const basis = [
       (p.traits || []).length && ["推荐依据", `您名单中 ${p.listed} 家公司的共同特征：${esc(p.traits.join("、"))}`],
       (state.hides.avoid || []).length && ["避开特征", `您隐藏的 ${state.hides.items.length} 家公司的共同特征：${esc(state.hides.avoid.join("、"))} <button class="link-btn" data-action="open-hides">查看记录</button>`],
@@ -1149,7 +1178,7 @@
       <section class="rp-sec">
         <div class="pick-head"><h2 class="rp-h2">推荐新公司${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
         ${basis.length ? `<dl class="pick-basis">${basis.map(([dt, dd]) => `<div><dt>${dt}</dt><dd>${dd}</dd></div>`).join("")}</dl>` : ""}
-        ${hint ? `<p class="pick-hint${!p.looking && isPickErr(p.note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
+        ${hint ? `<p class="pick-hint${!p.looking && isPickErr(note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
         <div class="co-grid">
           ${p.looking && !list.length ? [0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("") : list.map(renderCompanyCard).join("")}
         </div>
@@ -1199,7 +1228,6 @@
       }
       render();
       awaitNewCompanies();
-  awaitNewBloggers();
     }).catch(err => {
       pickPollStarted = 0;
       pickPollErrors = 0;
@@ -1229,7 +1257,7 @@
       return;
     }
     if (!pickPollStarted) pickPollStarted = Date.now();
-    if (Date.now() - pickPollStarted >= PICK_MAX_WAIT_MS) {
+    if (Date.now() - pickPollStarted >= COMPANY_PICK_MAX_WAIT_MS) {
       stopPickPolling("加载超时，暂未获取到推荐结果，请稍后重试");
       return;
     }
@@ -1248,7 +1276,6 @@
           renderWhenIdle();
         }
         awaitNewCompanies();
-  awaitNewBloggers();
       }).catch(() => {
         pickPollErrors += 1;
         if (pickPollErrors >= PICK_MAX_ERRORS) {
@@ -1256,7 +1283,6 @@
           return;
         }
         awaitNewCompanies();
-  awaitNewBloggers();
       });
     }, PICK_POLL_MS);
   }
@@ -1462,14 +1488,17 @@
           ${kpi("待您处理", stuck.length, stuck.length ? stuck.map(([x, c]) => `${esc(x.name)}${esc(c[0])}`).join("、") : "各来源运行正常", stuck.length ? "is-accent" : "")}
         </section>
         <section class="rp-sec reveal" style="--i:2">
-          <h2 class="rp-h2">岗位来源</h2>
+          <div class="pick-head">
+            <h2 class="rp-h2">岗位来源</h2>
+            ${API ? `<button class="pill pill-light pill-sm" data-action="cs-modal-open">${icon("plug", 14, "", 2.1)}自定义数据源${(state.customSources || []).length ? `<span class="head-count">${(state.customSources || []).length}</span>` : ""}</button>` : ""}
+          </div>
           <div class="src-table">
             <div class="src-row src-th" aria-hidden="true"><span></span><span>来源</span><span>看板岗位</span><span>近 7 天新增</span><span>最近检索</span><span></span><span>启用</span></div>
-            ${list.map(renderSourceRow).join("")}
+            <div class="src-scroll">${list.map(renderSourceRow).join("")}</div>
           </div>
           <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? `公司官网${esc(webSched)}更新一次；` : "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于${esc(loginSched)}自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
         </section>
-        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}${renderCustomSources()}${ADMIN ? renderPlatformConfig() : ""}` : ""}
+        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}${ADMIN ? renderPlatformConfig() : ""}` : ""}
       </main>`;
   }
 
@@ -1528,11 +1557,13 @@
         </div>
       </article>`;
   }
-  function renderBloggerSuggestions() {
-    if (!API) return "";
+  function renderBloggerPickModal() {
+    if (!API || !state.bloggerPickOpen) return "";
+    const enter = state.enter === "dialog" ? "is-entering" : "";
     const list = state.bloggerSuggestions, p = state.bloggerPick || {};
+    const note = visiblePickNote(list, p.note);
     const xReady = p.xReady !== false;
-    const retry = !list.length && isPickRetry(p.note);
+    const retry = !list.length && isPickRetry(note);
     const curators = list.filter(b => b.kind !== "hiring");
     const hiring = list.filter(b => b.kind === "hiring");
     const next = p.looking
@@ -1542,28 +1573,40 @@
       ? (list.length ? "" : "正在从 X 检索行业汇总博主与活跃招聘的团队负责人、Staff 及公司 HR，预计需要一分钟")
       : !xReady
         ? "X 尚未接入，暂无法推荐博主"
-        : p.note || (list.length ? "" : "系统将根据您的求职方向与画像，拆分为「行业汇总博主」与「活跃招聘的团队负责人 / Staff」（含公司 HR）两类进行推荐");
+        : note || (list.length ? "" : "系统将根据您的求职方向与画像，拆分为「行业汇总博主」与「活跃招聘的团队负责人 / Staff」（含公司 HR）两类进行推荐");
     const renderGroup = (title, sub, items, emptyText) => `
       <div class="blg-group">
         <div class="blg-group-head"><h3>${title}<small>${items.length}</small></h3>${sub ? `<span>${sub}</span>` : ""}</div>
         ${items.length ? `<div class="co-grid">${items.map(renderBloggerCard).join("")}</div>` : `<p class="blg-group-empty">${emptyText}</p>`}
       </div>`;
     return `
-      <section class="rp-sec reveal" style="--i:5">
-        <div class="pick-head" id="blogger-pick-head"><h2 class="rp-h2">推荐 X 博主${list.length ? `<small>${list.length}</small>` : ""}</h2>${next}</div>
-        ${hint ? `<p class="pick-hint${!p.looking && isPickErr(p.note) ? " is-err" : ""}">${esc(hint)}</p>` : ""}
-        ${p.looking && !list.length
-          ? `<div class="co-grid">${[0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("")}</div>`
-          : list.length
-            ? renderGroup("行业汇总博主", "持续整理并转发多公司岗位机会", curators, "本批暂未筛出符合条件的行业汇总博主")
-              + renderGroup("活跃招聘的团队负责人 / Staff", "含团队负责人、核心成员及公司 HR / 招聘专员", hiring, "本批暂未筛出活跃招聘的团队负责人、Staff 或公司 HR")
-            : ""}
-        ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-bloggers" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
-      </section>`;
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="blg-pick-close">
+        <div class="dialog dialog-src is-wide blg-pick-dialog ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="blogger-pick-head">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("target", 20, "", 2.1)}</span>
+            <div><h2 id="blogger-pick-head">推荐 X 博主${list.length ? `<small>${list.length}</small>` : ""}</h2><p>按「行业汇总博主」与「活跃招聘的团队负责人 / Staff」两类推荐</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="blg-pick-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="modal-subbar">
+            ${hint ? `<p class="pick-hint${!p.looking && isPickErr(note) ? " is-err" : ""}">${esc(hint)}</p>` : `<span></span>`}
+            ${next}
+          </div>
+          ${p.looking && !list.length
+            ? `<div class="co-grid">${[0, 1, 2, 3].map(k => `<div class="co-card is-coming" style="--k:${k}" aria-hidden="true"><i></i><i></i><i></i></div>`).join("")}</div>`
+            : list.length
+              ? renderGroup("行业汇总博主", "持续整理并转发多公司岗位机会", curators, "本批暂未筛出符合条件的行业汇总博主")
+                + renderGroup("活跃招聘的团队负责人 / Staff", "含团队负责人、核心成员及公司 HR / 招聘专员", hiring, "本批暂未筛出活跃招聘的团队负责人、Staff 或公司 HR")
+              : ""}
+          ${list.length > 2 && !p.looking ? `<button class="pill pill-light pick-end" data-action="next-bloggers" data-val="end">${icon("rotate", 15)}换一批</button>` : ""}
+        </div>
+      </div>`;
   }
   function renderBloggers() {
     const mine = state.bloggers;
     const full = mine.length >= OWN_MAX.bloggers;
+    const bp = state.bloggerPick || {};
+    const blgPickCount = (state.bloggerSuggestions || []).length;
     const row = (b, name, sub, note, acts) => `
       <div class="blg-row">
         <span class="co-mark is-plain" aria-hidden="true"><b>${esc(((name || b.username).match(/[\p{L}\p{N}]/u) || ["X"])[0].toUpperCase())}</b></span>
@@ -1573,21 +1616,33 @@
       </div>`;
     return `
       <section class="rp-sec reveal" style="--i:4">
-        <div class="pick-head"><h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2>${full ? `<span class="blg-limit">已达上限 ${OWN_MAX.bloggers} 个</span>` : ""}</div>
+        <div class="pick-head">
+          <h2 class="rp-h2">X 博主${mine.length ? `<small>${mine.length}</small>` : ""}</h2>
+          <div class="pick-head-acts">
+            ${full ? `<span class="blg-limit">已达上限 ${OWN_MAX.bloggers} 个</span>` : ""}
+            ${API ? `<button class="pill pill-light pill-sm" data-action="blg-pick-open">${icon("target", 14, "", 2.1)}推荐 X 博主${bp.looking ? `<i class="fdot is-new" aria-hidden="true"></i>` : blgPickCount ? `<span class="head-count">${blgPickCount}</span>` : ""}</button>` : ""}
+          </div>
+        </div>
         <div class="src-table">
           <div class="blg-add">
-            <select class="field blg-kind-sel" id="blogger-kind" data-select="bloggerKind" aria-label="博主类别" ${full || state.addingBlogger ? "disabled" : ""}>
-              <option value="curator" ${state.bloggerKind !== "hiring" ? "selected" : ""}>行业汇总</option>
-              <option value="hiring" ${state.bloggerKind === "hiring" ? "selected" : ""}>团队/HR直招</option>
-            </select>
+            ${customSelect({
+              key: "bloggerKind",
+              id: "blogger-kind",
+              value: state.bloggerKind === "hiring" ? "hiring" : "curator",
+              options: [["curator", "行业汇总"], ["hiring", "团队/HR直招"]],
+              ariaLabel: "博主类别",
+              disabled: full || state.addingBlogger,
+              cls: "is-blg-kind"
+            })}
             <input class="field blg-input" id="blogger-input" data-draft value="${esc(state.drafts["blogger-input"] || "")}" placeholder="输入 @账号 或 X 主页链接，例如 @ai_jobs" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="120" aria-label="X 博主账号" ${full || state.addingBlogger ? "disabled" : ""} />
             <button class="pill pill-dark pill-sm" data-action="add-blogger" ${full || state.addingBlogger ? "disabled" : ""}>${state.addingBlogger ? `${icon("loader", 14, "spin")}添加中` : `${icon("plus", 14, "", 2.4)}添加`}</button>
           </div>
-          ${mine.map(b => row(b, b.name, esc(b.description || "已关注"), b.jobs ? `${b.jobs} 个岗位` : "暂无岗位", delButton("del-blogger", b.username, `@${b.username}`))).join("")}
-          ${!mine.length ? `<p class="blg-empty">暂未关注 X 博主。添加后，系统将定期读取其最新内容并同步相关招聘信息。</p>` : ""}
+          <div class="blg-scroll">
+            ${mine.map(b => row(b, b.name, esc(b.description || "已关注"), b.jobs ? `${b.jobs} 个岗位` : "暂无岗位", delButton("del-blogger", b.username, `@${b.username}`))).join("")}
+            ${!mine.length ? `<p class="blg-empty">暂未关注 X 博主。添加后，系统将定期读取其最新内容并同步相关招聘信息。</p>` : ""}
+          </div>
         </div>
-      </section>
-      ${renderBloggerSuggestions()}`;
+      </section>`;
   }
   function setBloggerPick(out) {
     if (!out || !Array.isArray(out.items)) return;
@@ -1599,7 +1654,11 @@
     bloggerPollErrors = 0;
     state.bloggerPick = { ...(state.bloggerPick || {}), looking: "正在检索 X 帖子", note: "" };
     render();
-    if (fromTheEnd) document.getElementById("blogger-pick-head")?.scrollIntoView({ block: "start" });
+    if (fromTheEnd) {
+      const dlg = document.querySelector(".blg-pick-dialog");
+      if (dlg) dlg.scrollTop = 0;
+      else document.getElementById("blogger-pick-head")?.scrollIntoView({ block: "start" });
+    }
     api("POST", "/api/blogger-suggestions/next").then(out => {
       setBloggerPick(out);
       if (!(state.bloggerPick && state.bloggerPick.looking)) {
@@ -1637,7 +1696,7 @@
       return;
     }
     if (!bloggerPollStarted) bloggerPollStarted = Date.now();
-    if (Date.now() - bloggerPollStarted >= PICK_MAX_WAIT_MS) {
+    if (Date.now() - bloggerPollStarted >= BLOGGER_PICK_MAX_WAIT_MS) {
       stopBloggerPolling("加载超时，暂未获取到推荐结果，请稍后重试");
       return;
     }
@@ -2069,23 +2128,23 @@
       render();
     });
   }
-  function renderCustomSources() {
+  function renderCustomSourcesModal() {
+    if (!API || !state.customOpen) return "";
+    const enter = state.enter === "dialog" ? "is-entering" : "";
     const list = state.customSources || [];
     const F = state.customForm;
-    const open = state.customOpen;
     const enabledCount = list.filter(s => s.enabled).length;
-    const summary = list.length ? `已启用 ${enabledCount} / ${list.length}` : "点击展开添加";
+    const summary = list.length ? `已启用 ${enabledCount} / ${list.length}` : "支持公开网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口";
     return `
-      <section class="rp-sec reveal" style="--i:6">
-        <div class="pick-head cs-head">
-          <button type="button" class="cs-toggle ${open ? "is-open" : ""}" data-action="cs-fold" aria-expanded="${open}" aria-controls="cs-panel">
-            ${icon("chevronDown", 15, "cs-chev", 2.4)}
-            <h2 class="rp-h2">自定义数据源${list.length ? `<small>${list.length}</small>` : ""}</h2>
-            ${open ? "" : `<span class="cs-summary">${esc(summary)}</span>`}
-          </button>
-          ${F ? "" : `<button class="pill pill-dark pill-sm" data-action="cs-new">${icon("plus", 14, "", 2.4)}新增数据源</button>`}
-        </div>
-        ${open ? `<div class="src-table" id="cs-panel">
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="cs-modal-close">
+        <div class="dialog dialog-src is-wide ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="cs-modal-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("plug", 20, "", 2.1)}</span>
+            <div><h2 id="cs-modal-title">自定义数据源${list.length ? `<small>${list.length}</small>` : ""}</h2><p>${esc(list.length ? `支持公开网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口 · ${summary}` : summary)}</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="cs-modal-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          ${F ? "" : `<div class="modal-subbar"><span class="pick-hint">修改后将按各自刷新间隔自动抓取，也可点击「立即抓取」马上更新</span><button class="pill pill-dark pill-sm" data-action="cs-new">${icon("plus", 14, "", 2.4)}新增数据源</button></div>`}
           ${F ? `
             <div class="cs-form form">
               <div class="form-3">
@@ -2114,30 +2173,32 @@
                 <button class="pill pill-ghost pill-sm" data-action="cs-cancel">取消</button>
               </div>
             </div>` : ""}
-          ${list.map(s => {
-            const running = state.customRunning.has(s.id);
-            const statusText = s.lastStatus === "ok"
-              ? `上次抓取 ${s.lastCount || 0} 条`
-              : s.lastStatus === "error"
-                ? (s.lastError || "抓取失败")
-                : "尚未抓取";
-            return `
-              <div class="cs-row ${s.enabled ? "is-on" : ""}">
-                <div class="cs-main">
-                  <div class="src-head"><b>${esc(s.name)}</b><span class="src-chip">${esc(CUSTOM_KIND_LABEL[s.kind] || s.kind)}</span><span class="src-chip ${s.lastStatus === "error" ? "bad" : s.lastStatus === "ok" ? "ok" : ""}">${esc(statusText)}</span></div>
-                  <span>${esc(s.url)} · 每 ${s.intervalHours} 小时${s.companyName ? ` · ${esc(s.companyName)}` : ""}${s.city ? ` · ${esc(s.city)}` : ""}</span>
-                </div>
-                <div class="cs-acts">
-                  <button class="pill pill-light pill-sm" data-action="cs-run" data-id="${s.id}" ${running ? "disabled" : ""}>${running ? `${icon("rotate", 13, "spin", 2.2)}抓取中` : "立即抓取"}</button>
-                  <button class="link-btn" data-action="cs-edit" data-id="${s.id}">编辑</button>
-                  ${delButton("cs-del", s.id, s.name)}
-                </div>
-                <button class="src-switch" role="switch" aria-checked="${!!s.enabled}" aria-label="${esc(s.name)}" data-action="cs-toggle" data-id="${s.id}"><span class="switch ${s.enabled ? "is-on" : ""}" aria-hidden="true"></span></button>
-              </div>`;
-          }).join("")}
-          ${!list.length && !F ? `<p class="blg-empty">暂未添加自定义数据源。支持接入公开招聘网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口，系统将定期抓取并归入您的看板。</p>` : ""}
-        </div>` : ""}
-      </section>`;
+          <div class="cs-modal-list">
+            ${list.map(s => {
+              const running = state.customRunning.has(s.id);
+              const statusText = s.lastStatus === "ok"
+                ? `上次抓取 ${s.lastCount || 0} 条`
+                : s.lastStatus === "error"
+                  ? (s.lastError || "抓取失败")
+                  : "尚未抓取";
+              return `
+                <div class="cs-row ${s.enabled ? "is-on" : ""}">
+                  <div class="cs-main">
+                    <div class="src-head"><b>${esc(s.name)}</b><span class="src-chip">${esc(CUSTOM_KIND_LABEL[s.kind] || s.kind)}</span><span class="src-chip ${s.lastStatus === "error" ? "bad" : s.lastStatus === "ok" ? "ok" : ""}">${esc(statusText)}</span></div>
+                    <span>${esc(s.url)} · 每 ${s.intervalHours} 小时${s.companyName ? ` · ${esc(s.companyName)}` : ""}${s.city ? ` · ${esc(s.city)}` : ""}</span>
+                  </div>
+                  <div class="cs-acts">
+                    <button class="pill pill-light pill-sm" data-action="cs-run" data-id="${s.id}" ${running ? "disabled" : ""}>${running ? `${icon("rotate", 13, "spin", 2.2)}抓取中` : "立即抓取"}</button>
+                    <button class="link-btn" data-action="cs-edit" data-id="${s.id}">编辑</button>
+                    ${delButton("cs-del", s.id, s.name)}
+                  </div>
+                  <button class="src-switch" role="switch" aria-checked="${!!s.enabled}" aria-label="${esc(s.name)}" data-action="cs-toggle" data-id="${s.id}"><span class="switch ${s.enabled ? "is-on" : ""}" aria-hidden="true"></span></button>
+                </div>`;
+            }).join("")}
+            ${!list.length && !F ? `<p class="blg-empty">暂未添加自定义数据源。支持接入公开招聘网页（HTML / JSON-LD）、RSS / Atom 订阅或 JSON 接口，系统将定期抓取并归入您的看板。</p>` : ""}
+          </div>
+        </div>
+      </div>`;
   }
   function savePlatformConfig() {
     if (!ADMIN || state.platformCfgSaving) return;
@@ -2178,9 +2239,14 @@
     const cfg = state.platformCfg;
     const flags = state.platformCfgFlags || {};
     const open = state.platformOpen;
+    const advOpen = state.platformAdvOpen;
     const summary = cfg
       ? `官网每 ${cfg.careersIntervalHours} 小时 · X 每 ${cfg.xIntervalHours} 小时 · 隐藏保留 ${cfg.hideRetentionDays} 天`
       : "点击展开配置";
+    const feishuTok = cfg && cfg.secrets && cfg.secrets.feishuToken;
+    const xTok = cfg && cfg.secrets && cfg.secrets.xBearerToken;
+    const feishuReady = !!(cfg && cfg.feishuApp && cfg.feishuTable && feishuTok && feishuTok.configured);
+    const xReady = !!(xTok && xTok.configured);
     const secretPlaceholder = s => s && s.configured ? `已配置（${s.source === "db" ? "数据库" : "环境变量"} ${s.masked || "***"}），留空保留原值` : "未配置，输入新密钥";
     return `
       <section class="rp-sec reveal" style="--i:7">
@@ -2190,44 +2256,64 @@
             <h2 class="rp-h2">平台级配置</h2>
             ${open ? "" : `<span class="cs-summary">${esc(summary)}</span>`}
           </button>
-          <span class="blg-limit">仅管理员可见 · 密钥仅写入、不回显明文</span>
+          <span class="blg-limit">仅管理员可见</span>
         </div>
         ${open ? `<div class="src-table plat-cfg" id="plat-cfg-panel">
           ${!cfg ? `<p class="blg-empty">正在加载平台配置…</p>` : `
-            <div class="form">
+            <div class="plat-status" aria-label="外部服务连接状态">
+              <div class="plat-status-item"><span>飞书推送</span><span class="src-chip ${feishuReady ? "ok" : ""}">${feishuReady ? "已连接" : "未配置完整"}</span></div>
+              <div class="plat-status-item"><span>X 检索</span><span class="src-chip ${xReady ? "ok" : ""}">${xReady ? "已连接" : "未连接"}</span></div>
+            </div>
+            <div class="plat-group">
+              <div class="plat-group-head"><h3>更新频率</h3><p>控制各渠道多久检查一次新岗位，以及每次自动浏览多少条招聘网站岗位。</p></div>
               <div class="form-2">
-                <label class="form-row"><span>飞书多维表格 App Token</span><input class="field" id="plat-feishu-app" data-draft value="${esc(draftOr("plat-feishu-app", cfg.feishuApp))}" placeholder="留空则使用环境变量" /></label>
-                <label class="form-row"><span>飞书多维表格 Table ID</span><input class="field" id="plat-feishu-table" data-draft value="${esc(draftOr("plat-feishu-table", cfg.feishuTable))}" placeholder="留空则使用环境变量" /></label>
-              </div>
-              <div class="form-2">
-                <div class="form-row">
-                  <span>飞书 Bearer Token</span>
-                  <input class="field" id="plat-feishu-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-feishu-token", ""))}" placeholder="${esc(secretPlaceholder(cfg.secrets && cfg.secrets.feishuToken))}" />
-                  <label class="cfg-check"><input type="checkbox" data-plat-flag="clearFeishuToken" ${flags.clearFeishuToken ? "checked" : ""} /><span>清除数据库中保存的飞书 Token</span></label>
-                </div>
-                <div class="form-row">
-                  <span>X Bearer Token</span>
-                  <input class="field" id="plat-x-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-x-token", ""))}" placeholder="${esc(secretPlaceholder(cfg.secrets && cfg.secrets.xBearerToken))}" />
-                  <label class="cfg-check"><input type="checkbox" data-plat-flag="clearXBearerToken" ${flags.clearXBearerToken ? "checked" : ""} /><span>清除数据库中保存的 X Token</span></label>
-                </div>
-              </div>
-              <div class="form-3">
-                <label class="form-row"><span>X 每次查询条数</span><input class="field" id="plat-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("plat-x-max", cfg.xMaxPerQuery))}" /></label>
-                <label class="form-row"><span>X 检索间隔（小时）</span><input class="field" id="plat-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-x-interval", cfg.xIntervalHours))}" /></label>
                 <label class="form-row"><span>官网检索间隔（小时）</span><input class="field" id="plat-web-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-web-interval", cfg.careersIntervalHours))}" /></label>
+                <label class="form-row"><span>X 检索间隔（小时）</span><input class="field" id="plat-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-x-interval", cfg.xIntervalHours))}" /></label>
               </div>
-              <div class="form-3">
-                <label class="form-row"><span>招聘站执行时间（HH:MM）</span><input class="field" id="plat-agent-times" data-draft value="${esc(draftOr("plat-agent-times", (cfg.agentTimes || []).join(", ")))}" placeholder="09:30, 15:30" /></label>
+              <div class="form-2">
+                <label class="form-row"><span>招聘站每天更新时刻</span><input class="field" id="plat-agent-times" data-draft value="${esc(draftOr("plat-agent-times", (cfg.agentTimes || []).join(", ")))}" placeholder="09:30, 15:30" /></label>
                 <label class="form-row"><span>招聘站默认每次浏览数</span><input class="field" id="plat-agent-max" type="number" min="1" max="30" data-draft value="${esc(draftOr("plat-agent-max", cfg.agentDefaultMaxOpen))}" /></label>
-                <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
               </div>
-              <div class="form-3">
+            </div>
+            <div class="plat-group">
+              <div class="plat-group-head"><h3>内容保留</h3><p>决定您隐藏的岗位保留多久，以及过期岗位多久后自动清理。</p></div>
+              <div class="form-2">
+                <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
                 <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="plat-job-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("plat-job-age", cfg.jobMaxAgeDays))}" /></label>
               </div>
-              <div class="plat-cfg-foot">
+            </div>
+            <div class="plat-group">
+              <button type="button" class="plat-adv-toggle ${advOpen ? "is-open" : ""}" data-action="plat-adv-fold" aria-expanded="${advOpen}" aria-controls="plat-adv-panel">
+                ${icon("chevronDown", 15, "cs-chev", 2.4)}
+                <b>高级连接设置</b>
+                <span class="cs-summary">飞书表格与 X 接入凭证（仅写入，不回显明文）</span>
+              </button>
+              ${advOpen ? `<div class="plat-adv-body" id="plat-adv-panel">
+                <div class="form-2">
+                  <label class="form-row"><span>飞书多维表格 App Token</span><input class="field" id="plat-feishu-app" data-draft value="${esc(draftOr("plat-feishu-app", cfg.feishuApp))}" placeholder="留空则使用环境变量" /></label>
+                  <label class="form-row"><span>飞书多维表格 Table ID</span><input class="field" id="plat-feishu-table" data-draft value="${esc(draftOr("plat-feishu-table", cfg.feishuTable))}" placeholder="留空则使用环境变量" /></label>
+                </div>
+                <div class="form-2">
+                  <div class="form-row">
+                    <span>飞书 Bearer Token</span>
+                    <input class="field" id="plat-feishu-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-feishu-token", ""))}" placeholder="${esc(secretPlaceholder(feishuTok))}" />
+                    <label class="cfg-check"><input type="checkbox" data-plat-flag="clearFeishuToken" ${flags.clearFeishuToken ? "checked" : ""} /><span>清除数据库中保存的飞书 Token</span></label>
+                  </div>
+                  <div class="form-row">
+                    <span>X Bearer Token</span>
+                    <input class="field" id="plat-x-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-x-token", ""))}" placeholder="${esc(secretPlaceholder(xTok))}" />
+                    <label class="cfg-check"><input type="checkbox" data-plat-flag="clearXBearerToken" ${flags.clearXBearerToken ? "checked" : ""} /><span>清除数据库中保存的 X Token</span></label>
+                  </div>
+                </div>
+                <div class="form-2">
+                  <label class="form-row"><span>X 每次查询条数</span><input class="field" id="plat-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("plat-x-max", cfg.xMaxPerQuery))}" /></label>
+                </div>
                 <p class="pick-hint">${esc(cfg.cronNote || "后台定时任务由系统 cron 触发；调整间隔用于节流或跳过未到期的唤醒。")}</p>
-                <button class="pill pill-dark pill-sm" data-action="plat-cfg-save" ${state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
-              </div>
+              </div>` : ""}
+            </div>
+            <div class="plat-cfg-foot">
+              <p class="pick-hint">保存后立即生效，下次自动更新将按新设置执行。</p>
+              <button class="pill pill-dark pill-sm" data-action="plat-cfg-save" ${state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
             </div>`}
         </div>` : ""}
       </section>`;
@@ -4168,7 +4254,6 @@
               <button class="pill pill-light" data-action="open-report" title="查看求职日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
               <button class="pill pill-light" data-action="open-add" title="添加岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>` : ""}
             <button class="icon-btn icon-btn-lg" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${icon(state.theme === "dark" ? "sun" : "moon", 18)}</button>
-            ${ADMIN && state.view === "board" ? `<button class="pill pill-dark" data-action="open-feishu-batch" title="将收藏岗位推送至飞书">${icon("send", 15, "", 2.2)}<span class="hide-sm">推送飞书</span><span class="pill-count">${state.bookmarked.size}</span></button>` : ""}
           </div>
         </div>
       </header>`;
@@ -4336,7 +4421,7 @@
     let caret = null;
     try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
 
-    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.privacy);
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.bloggerPickOpen || state.privacy);
     document.documentElement.dataset.theme = state.theme;
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
@@ -4347,6 +4432,8 @@
       ${renderAddDialog()}
       ${renderLoginDialog()}
       ${renderSourceModal()}
+      ${renderCustomSourcesModal()}
+      ${renderBloggerPickModal()}
       ${renderFeishu()}
       ${renderPrivacyDialog()}
       ${renderWhy()}
@@ -5175,6 +5262,11 @@
     // Clicking anywhere outside the filter popover closes it.
     if (state.filterOpen && !e.target.closest(".filter-pop, .filter-btn")) {
       state.filterOpen = false;
+      state.openSelect = null;
+      render();
+    }
+    if (state.openSelect && !e.target.closest(".csel-wrap")) {
+      state.openSelect = null;
       render();
     }
     if (state.weightMenu && !e.target.closest(".wmenu, [data-action='set-weight']")) {
@@ -5219,8 +5311,30 @@
       case "toggle-filter":
         state.filterOpen = !state.filterOpen;
         if (state.filterOpen) state.enter = "pop";
+        else state.openSelect = null;
         render();
         break;
+      case "csel-toggle": {
+        const key = el.dataset.key;
+        state.openSelect = state.openSelect === key ? null : key;
+        render();
+        break;
+      }
+      case "csel-pick": {
+        const key = el.dataset.key;
+        const val = el.dataset.val ?? "";
+        state.openSelect = null;
+        if (key === "bloggerKind") {
+          state.bloggerKind = val === "hiring" ? "hiring" : "curator";
+          render();
+        } else if (key === "fCity" || key === "fSource" || key === "fCond") {
+          state[key] = val;
+          relayout();
+        } else {
+          render();
+        }
+        break;
+      }
       case "reset-filters":
         state.seg = "all";
         state.fCity = "";
@@ -5355,8 +5469,34 @@
         state.customOpen = !state.customOpen;
         render();
         break;
+      case "cs-modal-open":
+        state.customOpen = true;
+        state.enter = "dialog";
+        render();
+        break;
+      case "cs-modal-close":
+        state.customOpen = false;
+        state.customForm = null;
+        state.sure = null;
+        clearDraftPrefix("cs-");
+        render();
+        break;
+      case "blg-pick-open":
+        state.bloggerPickOpen = true;
+        state.enter = "dialog";
+        render();
+        if (state.bloggerPick && state.bloggerPick.looking) awaitNewBloggers();
+        break;
+      case "blg-pick-close":
+        state.bloggerPickOpen = false;
+        render();
+        break;
       case "plat-fold":
         state.platformOpen = !state.platformOpen;
+        render();
+        break;
+      case "plat-adv-fold":
+        state.platformAdvOpen = !state.platformAdvOpen;
         render();
         break;
       case "cs-new":
@@ -6099,6 +6239,15 @@
         closeLogin();
       } else if (state.sourceModal) {
         closeSourceModal();
+      } else if (state.customOpen) {
+        state.customOpen = false;
+        state.customForm = null;
+        state.sure = null;
+        clearDraftPrefix("cs-");
+        render();
+      } else if (state.bloggerPickOpen) {
+        state.bloggerPickOpen = false;
+        render();
       } else if (state.addOpen) {
         state.addOpen = false;
         render();
@@ -6107,6 +6256,9 @@
         render();
       } else if (state.drawerJobId || state.sheet) {
         closeDrawer();
+      } else if (state.openSelect) {
+        state.openSelect = null;
+        render();
       } else if (state.weightMenu) {
         state.weightMenu = null;
         render();
