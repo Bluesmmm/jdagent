@@ -1528,7 +1528,10 @@
     const kpi = (label, n, note, cls = "") => `<div class="kpi"><span>${label}</span><b>${n}</b><em class="${cls}">${note}</em></div>`;
     return `
       <main class="page src-page ${state.animPage ? "anim-page" : ""}">
-        <header class="hello reveal" style="--i:0"><h1 class="hello-title">数据源</h1></header>
+        <header class="hello src-page-head reveal" style="--i:0">
+          <h1 class="hello-title">数据源</h1>
+          ${API && ADMIN ? `<button class="pill pill-light pill-sm" data-action="plat-modal-open">${icon("sliders", 14, "", 2.1)}平台级配置</button>` : ""}
+        </header>
         <section class="kpis reveal" style="--i:1">
           ${kpi("看板岗位", sum(x => x.onBoard || 0), "当前在招且符合您的偏好")}
           ${kpi("近 7 天新增", sum(x => x.week.reduce((p, q) => p + q, 0)), `今日 ${sum(x => x.week[x.week.length - 1] || 0)} 个`)}
@@ -1548,7 +1551,7 @@
           </div>
           <p class="src-foot">${icon("shieldCheck", 14)}<span>${ADMIN ? `公司官网${esc(webSched)}更新一次；` : hasX ? "公司官网与 X 直招由管理员统一管理，相关岗位已同步至您的看板。" : "公司官网由管理员统一管理，相关岗位已同步至您的看板。"}招聘网站于${esc(loginSched)}自动检索，每次最多浏览 ${looks} 个岗位。检索使用您的个人账号，登录信息加密保存，仅供您本人使用。</span></p>
         </section>
-        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}${ADMIN ? renderPlatformConfig() : ""}` : ""}
+        ${API ? `<div class="reveal" style="--i:3">${renderCompanySuggestions()}</div>${renderBloggers()}` : ""}
       </main>`;
   }
 
@@ -1846,6 +1849,18 @@
   function draftOr(id, fallback) {
     return Object.prototype.hasOwnProperty.call(state.drafts, id) ? state.drafts[id] : String(fallback ?? "");
   }
+  function loadPlatformConfig(onError) {
+    if (!API || !ADMIN) return;
+    api("GET", "/api/admin/platform-config").then(cfg => {
+      if (cfg && typeof cfg === "object") {
+        state.platformCfg = cfg;
+        seedPlatformDrafts(cfg);
+        renderWhenIdle();
+      }
+    }).catch(err => {
+      if (onError) onError(err);
+    });
+  }
   function loadSourcesExtras() {
     if (!API) return;
     api("GET", "/api/custom-sources").then(list => {
@@ -1854,15 +1869,7 @@
         renderWhenIdle();
       }
     }).catch(() => {});
-    if (ADMIN) {
-      api("GET", "/api/admin/platform-config").then(cfg => {
-        if (cfg && typeof cfg === "object") {
-          state.platformCfg = cfg;
-          seedPlatformDrafts(cfg);
-          renderWhenIdle();
-        }
-      }).catch(() => {});
-    }
+    loadPlatformConfig();
   }
   function seedPlatformDrafts(cfg) {
     const set = (id, v) => { state.drafts[id] = v == null ? "" : String(v); };
@@ -2069,7 +2076,7 @@
       const cfg = M.data || {};
       body = `
         <div class="form">
-          <p class="pick-hint">X Bearer Token 状态：<b>${cfg.tokenConfigured ? "已配置" : "未配置"}</b>（可在下方「平台级配置」中管理密钥）。</p>
+          <p class="pick-hint">X Bearer Token 状态：<b>${cfg.tokenConfigured ? "已配置" : "未配置"}</b>（可在数据源页右上角的「平台级配置」中管理密钥）。</p>
           <div class="form-2">
             <label class="form-row"><span>每次查询条数（10–100）</span><input class="field" id="src-cfg-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("src-cfg-x-max", 50))}" /></label>
             <label class="form-row"><span>检索间隔（小时，1–72）</span><input class="field" id="src-cfg-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("src-cfg-x-interval", 24))}" /></label>
@@ -2251,6 +2258,12 @@
         </div>
       </div>`;
   }
+  function closePlatformModal() {
+    state.platformOpen = false;
+    state.platformAdvOpen = false;
+    if (state.platformCfg) seedPlatformDrafts(state.platformCfg);
+    render();
+  }
   function savePlatformConfig() {
     if (!ADMIN || state.platformCfgSaving) return;
     const num = (id, fallback) => {
@@ -2278,6 +2291,8 @@
     api("PUT", "/api/admin/platform-config", body).then(cfg => {
       state.platformCfg = cfg;
       seedPlatformDrafts(cfg);
+      state.platformOpen = false;
+      state.platformAdvOpen = false;
       toast("已保存平台级配置");
       refreshSources(false);
       refreshHides();
@@ -2286,88 +2301,92 @@
       render();
     });
   }
-  function renderPlatformConfig() {
+  function renderPlatformConfigModal() {
+    if (!API || !ADMIN || !state.platformOpen) return "";
+    const enter = state.enter === "dialog" ? "is-entering" : "";
     const cfg = state.platformCfg;
     const flags = state.platformCfgFlags || {};
-    const open = state.platformOpen;
     const advOpen = state.platformAdvOpen;
-    const summary = cfg
-      ? `官网每 ${cfg.careersIntervalHours} 小时 · X 每 ${cfg.xIntervalHours} 小时 · 隐藏保留 ${cfg.hideRetentionDays} 天`
-      : "点击展开配置";
+    const sub = cfg
+      ? `仅管理员可见 · 官网每 ${cfg.careersIntervalHours} 小时 · X 每 ${cfg.xIntervalHours} 小时 · 隐藏保留 ${cfg.hideRetentionDays} 天`
+      : "仅管理员可见 · 控制更新频率、内容保留与外部服务凭证";
     const feishuTok = cfg && cfg.secrets && cfg.secrets.feishuToken;
     const xTok = cfg && cfg.secrets && cfg.secrets.xBearerToken;
     const feishuReady = !!(cfg && cfg.feishuApp && cfg.feishuTable && feishuTok && feishuTok.configured);
     const xReady = !!(xTok && xTok.configured);
     const secretPlaceholder = s => s && s.configured ? `已配置（${s.source === "db" ? "数据库" : "环境变量"} ${s.masked || "***"}），留空保留原值` : "未配置，输入新密钥";
     return `
-      <section class="rp-sec reveal" style="--i:7">
-        <div class="pick-head cs-head">
-          <button type="button" class="cs-toggle ${open ? "is-open" : ""}" data-action="plat-fold" aria-expanded="${open}" aria-controls="plat-cfg-panel">
-            ${icon("chevronDown", 15, "cs-chev", 2.4)}
-            <h2 class="rp-h2">平台级配置</h2>
-            ${open ? "" : `<span class="cs-summary">${esc(summary)}</span>`}
-          </button>
-          <span class="blg-limit">仅管理员可见</span>
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="plat-modal-close">
+        <div class="dialog dialog-src is-wide ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="plat-modal-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("sliders", 20, "", 2.1)}</span>
+            <div><h2 id="plat-modal-title">平台级配置</h2><p>${esc(sub)}</p></div>
+            <button class="icon-btn icon-btn-lg" data-action="plat-modal-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="plat-cfg-body">
+            ${!cfg ? `<p class="blg-empty">正在加载平台配置…</p>` : `
+              <div class="plat-status" aria-label="外部服务连接状态">
+                <div class="plat-status-item"><span>飞书推送</span><span class="src-chip ${feishuReady ? "ok" : ""}">${feishuReady ? "已连接" : "未配置完整"}</span></div>
+                <div class="plat-status-item"><span>X 检索</span><span class="src-chip ${xReady ? "ok" : ""}">${xReady ? "已连接" : "未连接"}</span></div>
+              </div>
+              <div class="plat-group">
+                <div class="plat-group-head"><h3>更新频率</h3><p>控制各渠道多久检查一次新岗位，以及每次自动浏览多少条招聘网站岗位。</p></div>
+                <div class="form-2">
+                  <label class="form-row"><span>官网检索间隔（小时）</span><input class="field" id="plat-web-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-web-interval", cfg.careersIntervalHours))}" /></label>
+                  <label class="form-row"><span>X 检索间隔（小时）</span><input class="field" id="plat-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-x-interval", cfg.xIntervalHours))}" /></label>
+                </div>
+                <div class="form-2">
+                  <label class="form-row"><span>招聘站每天更新时刻</span><input class="field" id="plat-agent-times" data-draft value="${esc(draftOr("plat-agent-times", (cfg.agentTimes || []).join(", ")))}" placeholder="09:30, 15:30" /></label>
+                  <label class="form-row"><span>招聘站默认每次浏览数</span><input class="field" id="plat-agent-max" type="number" min="1" max="30" data-draft value="${esc(draftOr("plat-agent-max", cfg.agentDefaultMaxOpen))}" /></label>
+                </div>
+              </div>
+              <div class="plat-group">
+                <div class="plat-group-head"><h3>内容保留</h3><p>决定您隐藏的岗位保留多久，以及过期岗位多久后自动清理。</p></div>
+                <div class="form-2">
+                  <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
+                  <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="plat-job-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("plat-job-age", cfg.jobMaxAgeDays))}" /></label>
+                </div>
+              </div>
+              <div class="plat-group">
+                <button type="button" class="plat-adv-toggle ${advOpen ? "is-open" : ""}" data-action="plat-adv-fold" aria-expanded="${advOpen}" aria-controls="plat-adv-panel">
+                  ${icon("chevronDown", 15, "cs-chev", 2.4)}
+                  <b>高级连接设置</b>
+                  <span class="cs-summary">飞书表格与 X 接入凭证（仅写入，不回显明文）</span>
+                </button>
+                ${advOpen ? `<div class="plat-adv-body" id="plat-adv-panel">
+                  <div class="form-2">
+                    <label class="form-row"><span>飞书多维表格 App Token</span><input class="field" id="plat-feishu-app" data-draft value="${esc(draftOr("plat-feishu-app", cfg.feishuApp))}" placeholder="留空则使用环境变量" /></label>
+                    <label class="form-row"><span>飞书多维表格 Table ID</span><input class="field" id="plat-feishu-table" data-draft value="${esc(draftOr("plat-feishu-table", cfg.feishuTable))}" placeholder="留空则使用环境变量" /></label>
+                  </div>
+                  <div class="form-2">
+                    <div class="form-row">
+                      <span>飞书 Bearer Token</span>
+                      <input class="field" id="plat-feishu-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-feishu-token", ""))}" placeholder="${esc(secretPlaceholder(feishuTok))}" />
+                      <label class="cfg-check"><input type="checkbox" data-plat-flag="clearFeishuToken" ${flags.clearFeishuToken ? "checked" : ""} /><span>清除数据库中保存的飞书 Token</span></label>
+                    </div>
+                    <div class="form-row">
+                      <span>X Bearer Token</span>
+                      <input class="field" id="plat-x-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-x-token", ""))}" placeholder="${esc(secretPlaceholder(xTok))}" />
+                      <label class="cfg-check"><input type="checkbox" data-plat-flag="clearXBearerToken" ${flags.clearXBearerToken ? "checked" : ""} /><span>清除数据库中保存的 X Token</span></label>
+                    </div>
+                  </div>
+                  <div class="form-2">
+                    <label class="form-row"><span>X 每次查询条数</span><input class="field" id="plat-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("plat-x-max", cfg.xMaxPerQuery))}" /></label>
+                  </div>
+                  <p class="pick-hint">${esc(cfg.cronNote || "后台定时任务由系统 cron 触发；调整间隔用于节流或跳过未到期的唤醒。")}</p>
+                </div>` : ""}
+              </div>`}
+          </div>
+          <div class="dialog-foot plat-cfg-foot">
+            <p class="pick-hint">保存后立即生效，下次自动更新将按新设置执行。</p>
+            <div class="plat-cfg-acts">
+              <button class="pill pill-light" data-action="plat-modal-close">取消</button>
+              <button class="pill pill-dark" data-action="plat-cfg-save" ${!cfg || state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
+            </div>
+          </div>
         </div>
-        ${open ? `<div class="src-table plat-cfg" id="plat-cfg-panel">
-          ${!cfg ? `<p class="blg-empty">正在加载平台配置…</p>` : `
-            <div class="plat-status" aria-label="外部服务连接状态">
-              <div class="plat-status-item"><span>飞书推送</span><span class="src-chip ${feishuReady ? "ok" : ""}">${feishuReady ? "已连接" : "未配置完整"}</span></div>
-              <div class="plat-status-item"><span>X 检索</span><span class="src-chip ${xReady ? "ok" : ""}">${xReady ? "已连接" : "未连接"}</span></div>
-            </div>
-            <div class="plat-group">
-              <div class="plat-group-head"><h3>更新频率</h3><p>控制各渠道多久检查一次新岗位，以及每次自动浏览多少条招聘网站岗位。</p></div>
-              <div class="form-2">
-                <label class="form-row"><span>官网检索间隔（小时）</span><input class="field" id="plat-web-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-web-interval", cfg.careersIntervalHours))}" /></label>
-                <label class="form-row"><span>X 检索间隔（小时）</span><input class="field" id="plat-x-interval" type="number" min="1" max="72" data-draft value="${esc(draftOr("plat-x-interval", cfg.xIntervalHours))}" /></label>
-              </div>
-              <div class="form-2">
-                <label class="form-row"><span>招聘站每天更新时刻</span><input class="field" id="plat-agent-times" data-draft value="${esc(draftOr("plat-agent-times", (cfg.agentTimes || []).join(", ")))}" placeholder="09:30, 15:30" /></label>
-                <label class="form-row"><span>招聘站默认每次浏览数</span><input class="field" id="plat-agent-max" type="number" min="1" max="30" data-draft value="${esc(draftOr("plat-agent-max", cfg.agentDefaultMaxOpen))}" /></label>
-              </div>
-            </div>
-            <div class="plat-group">
-              <div class="plat-group-head"><h3>内容保留</h3><p>决定您隐藏的岗位保留多久，以及过期岗位多久后自动清理。</p></div>
-              <div class="form-2">
-                <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
-                <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="plat-job-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("plat-job-age", cfg.jobMaxAgeDays))}" /></label>
-              </div>
-            </div>
-            <div class="plat-group">
-              <button type="button" class="plat-adv-toggle ${advOpen ? "is-open" : ""}" data-action="plat-adv-fold" aria-expanded="${advOpen}" aria-controls="plat-adv-panel">
-                ${icon("chevronDown", 15, "cs-chev", 2.4)}
-                <b>高级连接设置</b>
-                <span class="cs-summary">飞书表格与 X 接入凭证（仅写入，不回显明文）</span>
-              </button>
-              ${advOpen ? `<div class="plat-adv-body" id="plat-adv-panel">
-                <div class="form-2">
-                  <label class="form-row"><span>飞书多维表格 App Token</span><input class="field" id="plat-feishu-app" data-draft value="${esc(draftOr("plat-feishu-app", cfg.feishuApp))}" placeholder="留空则使用环境变量" /></label>
-                  <label class="form-row"><span>飞书多维表格 Table ID</span><input class="field" id="plat-feishu-table" data-draft value="${esc(draftOr("plat-feishu-table", cfg.feishuTable))}" placeholder="留空则使用环境变量" /></label>
-                </div>
-                <div class="form-2">
-                  <div class="form-row">
-                    <span>飞书 Bearer Token</span>
-                    <input class="field" id="plat-feishu-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-feishu-token", ""))}" placeholder="${esc(secretPlaceholder(feishuTok))}" />
-                    <label class="cfg-check"><input type="checkbox" data-plat-flag="clearFeishuToken" ${flags.clearFeishuToken ? "checked" : ""} /><span>清除数据库中保存的飞书 Token</span></label>
-                  </div>
-                  <div class="form-row">
-                    <span>X Bearer Token</span>
-                    <input class="field" id="plat-x-token" type="password" autocomplete="new-password" data-draft value="${esc(draftOr("plat-x-token", ""))}" placeholder="${esc(secretPlaceholder(xTok))}" />
-                    <label class="cfg-check"><input type="checkbox" data-plat-flag="clearXBearerToken" ${flags.clearXBearerToken ? "checked" : ""} /><span>清除数据库中保存的 X Token</span></label>
-                  </div>
-                </div>
-                <div class="form-2">
-                  <label class="form-row"><span>X 每次查询条数</span><input class="field" id="plat-x-max" type="number" min="10" max="100" data-draft value="${esc(draftOr("plat-x-max", cfg.xMaxPerQuery))}" /></label>
-                </div>
-                <p class="pick-hint">${esc(cfg.cronNote || "后台定时任务由系统 cron 触发；调整间隔用于节流或跳过未到期的唤醒。")}</p>
-              </div>` : ""}
-            </div>
-            <div class="plat-cfg-foot">
-              <p class="pick-hint">保存后立即生效，下次自动更新将按新设置执行。</p>
-              <button class="pill pill-dark pill-sm" data-action="plat-cfg-save" ${state.platformCfgSaving ? "disabled" : ""}>${state.platformCfgSaving ? "保存中…" : "保存平台配置"}</button>
-            </div>`}
-        </div>` : ""}
-      </section>`;
+      </div>`;
   }
 
   // 登录 popup. Asks first; 去登录 shows the site's login page right here, live from the server's browser, and passes
@@ -4190,7 +4209,7 @@
   }
 
   function renderChat() {
-    const modal = state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.privacy;
+    const modal = state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.platformOpen || state.privacy;
     const left = state.bubble.side === "left";
     if (!state.chatOpen) {
       if (modal) return "";
@@ -4499,7 +4518,7 @@
     let caret = null;
     try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
 
-    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.bloggerPickOpen || state.privacy);
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.platformOpen || state.bloggerPickOpen || state.privacy);
     document.documentElement.dataset.theme = state.theme;
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
@@ -4511,6 +4530,7 @@
       ${renderLoginDialog()}
       ${renderSourceModal()}
       ${renderCustomSourcesModal()}
+      ${renderPlatformConfigModal()}
       ${renderBloggerPickModal()}
       ${renderFeishu()}
       ${renderPrivacyDialog()}
@@ -5571,9 +5591,16 @@
         state.bloggerPickOpen = false;
         render();
         break;
-      case "plat-fold":
-        state.platformOpen = !state.platformOpen;
+      case "plat-modal-open":
+        if (!API || !ADMIN) break;
+        state.platformOpen = true;
+        state.enter = "dialog";
+        if (state.platformCfg) seedPlatformDrafts(state.platformCfg);
+        else loadPlatformConfig(err => toast(err.message || "加载平台配置失败"));
         render();
+        break;
+      case "plat-modal-close":
+        closePlatformModal();
         break;
       case "plat-adv-fold":
         state.platformAdvOpen = !state.platformAdvOpen;
@@ -6379,6 +6406,8 @@
         state.sure = null;
         clearDraftPrefix("cs-");
         render();
+      } else if (state.platformOpen) {
+        closePlatformModal();
       } else if (state.bloggerPickOpen) {
         state.bloggerPickOpen = false;
         render();
