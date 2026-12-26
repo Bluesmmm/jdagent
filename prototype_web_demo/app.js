@@ -3735,23 +3735,41 @@
         <input class="tag-input" id="tag-${field}" data-tag-field="${field}" placeholder="${placeholder}" autocomplete="off" aria-label="${placeholder}" />
       </div>`;
   }
-  // Current salary sets the 0–100% range of the slider; salaryFloor is the minimum accepted within it.
+  // Slider position 0–100 maps piecewise-linearly around currentSalary at the midpoint (50):
+  //   0 -> 50% of current (-50%), 50 -> 100% of current (0%), 100 -> 200% of current (+100%).
+  function salaryRatioFromPos(pos) {
+    const p = Math.max(0, Math.min(100, Number(pos) || 0));
+    return p <= 50 ? 0.5 + p / 100 : p / 50;
+  }
+  function salaryPosFromFloor(cur, floor) {
+    if (!(cur > 0) || !(floor > 0)) return 0;
+    const ratio = floor / cur;
+    if (ratio <= 0.5) return 0;
+    if (ratio >= 2) return 100;
+    return Math.round(ratio <= 1 ? (ratio - 0.5) * 100 : ratio * 50);
+  }
+  function salaryDeltaText(cur, floor) {
+    const delta = Math.round((floor / cur - 1) * 100);
+    return delta > 0 ? `+${delta}%` : `${delta}%`;
+  }
+  function salaryScaleMarks(cur, u) {
+    return cur > 0
+      ? [`-50%（${moneyShort(cur * 0.5, u)}）`, `0%（${moneyShort(cur, u)}）`, `+100%（${moneyShort(cur * 2, u)}）`]
+      : ["-50%", "0%", "+100%"];
+  }
   function salaryReadout(cur, floor, u) {
     if (cur > 0) {
       if (!(floor > 0)) return "最低接受：不限（未公开薪资予以保留）";
-      const pct = Math.min(100, Math.round((floor / cur) * 100));
-      return `最低接受 ${pct}%（${floor.toLocaleString("en-US")} ${esc(u.label)}）`;
+      return `最低接受 ${floor.toLocaleString("en-US")} ${esc(u.label)}（涨幅 ${salaryDeltaText(cur, floor)}）<button type="button" class="link-btn" data-action="clear-salary-floor">设为不限</button>`;
     }
-    return floor > 0 ? `当前最低接受 ${floor.toLocaleString("en-US")} ${esc(u.label)}；填写当前薪资后可拖动滑块` : "填写当前薪资后可拖动滑块（0–100%）";
+    return floor > 0 ? `当前最低接受 ${floor.toLocaleString("en-US")} ${esc(u.label)}；填写当前薪资后可拖动滑块` : "填写当前薪资后可拖动滑块（涨幅 -50% 至 +100%）";
   }
   function salaryCtrl(s) {
     const u = unitOf(s);
     const cur = Math.max(0, Number(s.currentSalary) || 0);
     const floor = Math.max(0, Number(s.salaryFloor) || 0);
-    const pct = cur > 0 ? Math.min(100, Math.round((floor / cur) * 100)) : 0;
-    const marks = cur > 0
-      ? ["0% 不限", `50%（${moneyShort(cur * 0.5, u)}）`, `100%（${moneyShort(cur, u)}）`]
-      : ["0%", "50%", "100%"];
+    const pct = salaryPosFromFloor(cur, floor);
+    const marks = salaryScaleMarks(cur, u);
     const unitPick = UNITS.length > 1 ? `
       <span class="unit-pick">
         <select data-select="salaryUnit" aria-label="薪资单位">${UNITS.map(x => `<option value="${x.key}" ${x.key === u.key ? "selected" : ""}>${esc(x.label)}</option>`).join("")}</select>
@@ -3760,8 +3778,8 @@
     return `
       <div class="range">
         <div class="range-top"><span class="range-val">当前薪资 <input type="number" class="salary-num" id="set-current-salary" min="0" step="any" inputmode="decimal" value="${cur ? cur : ""}" placeholder="未填写" aria-label="当前薪资，${esc(u.label)}" />${unitPick}</span><span id="set-salary-readout">${salaryReadout(cur, floor, u)}</span></div>
-        <input type="range" id="set-salary" min="0" max="100" step="1" value="${pct}" ${cur > 0 ? "" : "disabled"} style="--pct:${pct}%" aria-label="最低接受薪资比例（相对当前薪资 0–100%）" />
-        <div class="range-scale" id="set-salary-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
+        <input type="range" id="set-salary" min="0" max="100" step="1" value="${pct}" ${cur > 0 ? "" : "disabled"} style="--pct:${pct}%" aria-label="最低接受薪资（相对当前薪资涨幅 -50% 至 +100%，中点为当前薪资）" />
+        <div class="range-scale range-scale-mid" id="set-salary-scale">${marks.map(m => `<span>${m}</span>`).join("")}</div>
       </div>`;
   }
   function wlbCtrl(s) {
@@ -5968,6 +5986,20 @@
         render();
         break;
       }
+      case "clear-salary-floor": {
+        const d = editDraft();
+        d.salaryFloor = 0;
+        const cur = Math.max(0, Number(d.currentSalary) || 0);
+        const slider = document.getElementById("set-salary");
+        if (slider) {
+          slider.value = "0";
+          slider.style.setProperty("--pct", "0%");
+        }
+        const readout = document.getElementById("set-salary-readout");
+        if (readout) readout.innerHTML = salaryReadout(cur, 0, unitOf(d));
+        paintSetFoot();
+        break;
+      }
       case "reset-settings":
         state.settingsDraft = cloneSettings(state.settings);
         state.weightMenu = null;
@@ -6209,7 +6241,7 @@
       const pct = Math.max(0, Math.min(100, Number(t.value) || 0));
       const d = editDraft();
       const cur = Math.max(0, Number(d.currentSalary) || 0);
-      const v = cur > 0 && pct > 0 ? Math.round((cur * pct) / 100 * 10) / 10 : 0;
+      const v = cur > 0 ? Math.round(cur * salaryRatioFromPos(pct) * 10) / 10 : 0;
       d.salaryFloor = v;
       t.style.setProperty("--pct", `${pct}%`);
       const readout = document.getElementById("set-salary-readout");
@@ -6226,7 +6258,7 @@
       d.currentSalary = cur;
       const u = unitOf(d);
       const floor = Math.max(0, Number(d.salaryFloor) || 0);
-      const pct = cur > 0 ? Math.min(100, Math.round((floor / cur) * 100)) : 0;
+      const pct = salaryPosFromFloor(cur, floor);
       const slider = document.getElementById("set-salary");
       if (slider) {
         slider.disabled = !(cur > 0);
@@ -6236,10 +6268,7 @@
       const readout = document.getElementById("set-salary-readout");
       if (readout) readout.innerHTML = salaryReadout(cur, floor, u);
       const scale = document.getElementById("set-salary-scale");
-      if (scale) {
-        const marks = cur > 0 ? ["0% 不限", `50%（${moneyShort(cur * 0.5, u)}）`, `100%（${moneyShort(cur, u)}）`] : ["0%", "50%", "100%"];
-        scale.innerHTML = marks.map(m => `<span>${m}</span>`).join("");
-      }
+      if (scale) scale.innerHTML = salaryScaleMarks(cur, u).map(m => `<span>${m}</span>`).join("");
       paintSetFoot();
       return;
     }
@@ -6281,10 +6310,11 @@
       const d = editDraft();
       const cur = Math.max(0, Number(d.currentSalary) || 0);
       d.currentSalary = cur;
-      if (cur > 0 && (d.salaryFloor || 0) > cur) d.salaryFloor = cur;
+      if (cur > 0 && (d.salaryFloor || 0) > cur * 2) d.salaryFloor = Math.round(cur * 2 * 10) / 10;
       t.value = cur ? String(cur) : "";
       const u = unitOf(d);
-      const pct = cur > 0 ? Math.min(100, Math.round(((d.salaryFloor || 0) / cur) * 100)) : 0;
+      const floor = Math.max(0, Number(d.salaryFloor) || 0);
+      const pct = salaryPosFromFloor(cur, floor);
       const slider = document.getElementById("set-salary");
       if (slider) {
         slider.disabled = !(cur > 0);
@@ -6292,7 +6322,9 @@
         slider.style.setProperty("--pct", `${pct}%`);
       }
       const readout = document.getElementById("set-salary-readout");
-      if (readout) readout.innerHTML = salaryReadout(cur, Math.max(0, Number(d.salaryFloor) || 0), u);
+      if (readout) readout.innerHTML = salaryReadout(cur, floor, u);
+      const scale = document.getElementById("set-salary-scale");
+      if (scale) scale.innerHTML = salaryScaleMarks(cur, u).map(m => `<span>${m}</span>`).join("");
       paintSetFoot();
       return;
     }
@@ -6316,7 +6348,7 @@
       d.salaryUnit = to.key;
       d.currentSalary = convert(d.currentSalary);
       d.salaryFloor = convert(d.salaryFloor);
-      if (d.currentSalary > 0 && d.salaryFloor > d.currentSalary) d.salaryFloor = d.currentSalary;
+      if (d.currentSalary > 0 && d.salaryFloor > d.currentSalary * 2) d.salaryFloor = Math.round(d.currentSalary * 2 * 10) / 10;
       render();
       return;
     }

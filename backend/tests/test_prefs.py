@@ -125,8 +125,10 @@ def test_wlb_min_score_and_current_salary_clamp():
 
     assert wlb_min_score("any") == 0 and wlb_min_score("mid") == 60 and wlb_min_score("good") == 75
     assert wlb_min_score(0) == 0 and wlb_min_score(72) == 72 and wlb_min_score(100) == 100
-    assert clean_input({"currentSalary": 100, "salaryFloor": 120}) == {"currentSalary": 100, "salaryFloor": 100}
+    assert clean_input({"currentSalary": 100, "salaryFloor": 120}) == {"currentSalary": 100, "salaryFloor": 120}
+    assert clean_input({"currentSalary": 100, "salaryFloor": 250}) == {"currentSalary": 100, "salaryFloor": 200}
     assert clean_input({"currentSalary": 80.5, "salaryFloor": 40}) == {"currentSalary": 80.5, "salaryFloor": 40}
+    assert clean_input({"currentSalary": 80.5, "salaryFloor": 200}) == {"currentSalary": 80.5, "salaryFloor": 161}
     assert clean_input({"wlbMin": 72}) == {"wlbMin": 72}
     assert clean_input({"wlbMin": "good"}) == {"wlbMin": 75}
     assert clean_input({"wlbMin": 120}) == {}

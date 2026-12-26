@@ -196,7 +196,9 @@ def clean_input(changes: dict) -> dict:
     if isinstance(floor, (int, float)) and not isinstance(floor, bool) and 0 <= floor <= 10 ** 9:
         out["salaryFloor"] = int(floor) if float(floor).is_integer() else round(float(floor), 1)
     if "currentSalary" in out and "salaryFloor" in out and out["currentSalary"] > 0:
-        out["salaryFloor"] = min(out["salaryFloor"], out["currentSalary"])
+        cap = out["currentSalary"] * 2
+        if out["salaryFloor"] > cap:
+            out["salaryFloor"] = int(cap) if float(cap).is_integer() else round(float(cap), 1)
     if isinstance(changes.get("homeCountry"), str):
         home = country_of(place_label(changes["homeCountry"]))
         if home:
