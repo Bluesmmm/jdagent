@@ -746,6 +746,7 @@ button.rp-note:hover { transform: translateX(2px); }
 /* 数据源: one table, a column for each thing; on a phone the same cells stack up under the name */
 .src-page { display: grid; gap: 34px; }
 .src-page > .hello { margin-bottom: -10px; }
+.src-page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; }
 .src-page .rp-sec { gap: 12px; }
 .src-page .co-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .src-page .pick-basis dd { max-width: 860px; }
@@ -1754,7 +1755,7 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .cs-main > span { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
 .cs-acts { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 
-.plat-cfg { padding: 18px 20px; display: grid; gap: 18px; }
+.plat-cfg-body { display: grid; gap: 18px; }
 .plat-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
 .plat-status-item { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-2); font-size: 13px; font-weight: 600; }
 .plat-group { padding-top: 16px; display: grid; gap: 12px; border-top: 1px solid var(--line); }
@@ -1766,8 +1767,9 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .plat-adv-toggle > b { font-size: 14px; font-weight: 700; }
 .plat-adv-toggle.is-open .cs-chev { transform: rotate(0deg); }
 .plat-adv-body { display: grid; gap: 12px; }
-.plat-cfg-foot { padding-top: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); }
+.plat-cfg-foot { padding-top: 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 14px; border-top: 1px solid var(--line); }
 .plat-cfg-foot .pick-hint { flex: 1; min-width: 220px; }
+.plat-cfg-acts { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 
 @media (max-width: 860px) {
   .form-3, .co-admin-form { grid-template-columns: minmax(0, 1fr); }
@@ -1781,7 +1783,6 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
   .blg-kind-sel { min-width: 108px; }
   .blg-input { flex: 1 1 180px; }
   .src-scroll, .blg-scroll { margin: 0 -10px; padding: 0 12px 0 10px; }
-  .plat-cfg { padding: 16px; }
   .co-admin-row { flex-direction: column; align-items: flex-start; }
   .co-admin-acts { align-self: flex-end; }
 }
