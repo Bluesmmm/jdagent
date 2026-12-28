@@ -2715,9 +2715,9 @@
           : "";
       rows.push(setRow("偏好记忆", `
         ${memMeta}
-        <span class="acct-acts mem-acct-acts">
+        <span class="acct-acts">
           ${mem.pendingConflicts > 0 ? `<button type="button" class="pill pill-light pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
-          <button type="button" class="pill pill-light pill-sm mem-switch-inline" role="switch" aria-checked="${memOn}" ${memDisabled ? "disabled" : ""} data-action="mem-switch"><span>开启记忆</span><span class="switch ${memOn ? "is-on" : ""}" aria-hidden="true"></span></button>
+          <button type="button" class="pill pill-light pill-sm" ${memDisabled ? "disabled" : ""} data-action="mem-switch">${memOn ? "关闭记忆" : "开启记忆"}</button>
           <button type="button" class="pill pill-light pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
         </span>`));
     }
