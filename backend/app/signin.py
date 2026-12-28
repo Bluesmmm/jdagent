@@ -127,9 +127,12 @@ def github_ready(settings: Settings) -> bool:
     return bool(settings.github_client_id and settings.github_client_secret)
 
 
-def github_authorize_url(settings: Settings, state: str, redirect_uri: str) -> str:
-    return GITHUB_AUTHORIZE + "?" + urlencode({"client_id": settings.github_client_id, "redirect_uri": redirect_uri,
-                                               "scope": "read:user user:email", "state": state, "allow_signup": "true"})
+def github_authorize_url(settings: Settings, state: str, redirect_uri: str, *, select_account: bool = False) -> str:
+    params = {"client_id": settings.github_client_id, "redirect_uri": redirect_uri,
+              "scope": "read:user user:email", "state": state, "allow_signup": "true"}
+    if select_account:
+        params["prompt"] = "select_account"
+    return GITHUB_AUTHORIZE + "?" + urlencode(params)
 
 
 def github_identity(settings: Settings, code: str, redirect_uri: str, http: httpx.Client | None = None) -> dict:

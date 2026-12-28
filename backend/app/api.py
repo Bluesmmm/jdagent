@@ -334,7 +334,8 @@ def github_start(request: Request, link: int = 0) -> Response:
     if link and not _user_for(request.cookies.get(COOKIE)):
         return _to_login("signed-out")
     state = secrets.token_urlsafe(24)
-    url = signin.github_authorize_url(settings, state, _public_base(request) + "/api/auth/github/callback")
+    url = signin.github_authorize_url(settings, state, _public_base(request) + "/api/auth/github/callback",
+                                      select_account=bool(link))
     resp = RedirectResponse(url, status_code=303)
     resp.set_cookie(GITHUB_STATE, f"{state}:{'link' if link else 'in'}", max_age=600, path="/api/auth/github",
                     httponly=True, samesite="lax", secure=request.url.scheme == "https")

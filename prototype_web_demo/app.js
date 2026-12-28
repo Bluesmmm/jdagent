@@ -2682,7 +2682,7 @@
     if (SIGNIN.github || USER.github) {
       ways.push(setRow("GitHub", `
         <span class="acct-name">${USER.github ? `${icon("github", 15, "acct-ic")}${esc(USER.github)}` : `<span class="acct-meta">尚未绑定，绑定后可使用 GitHub 登录</span>`}</span>
-        <span class="acct-acts">${USER.github ? unbindBtn("github", "GitHub") : SIGNIN.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">绑定</a>` : ""}</span>`));
+        <span class="acct-acts">${SIGNIN.github ? `<a class="pill pill-light pill-sm" href="/api/auth/github/start?link=1">${USER.github ? "更换" : "绑定"}</a>` : ""}${USER.github ? unbindBtn("github", "GitHub") : ""}</span>`));
     }
     ways.push(setRow("密码", edit === "password" ? `
       <div class="acct-pw">
@@ -6931,7 +6931,7 @@
   state.view = initialView();
   const bound = new URLSearchParams(location.search).get("bound"); // back from binding GitHub in 设置
   if (state.view === "interview") render();
-  else if (bound === "github") go("settings", "replace");
+  else if (bound === "github" || bound === "github-taken") go("settings", "replace");
   else go("board", "replace"); // every load or refresh when signed in starts on 岗位
   window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
   tickClock();

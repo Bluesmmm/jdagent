@@ -220,6 +220,27 @@ def test_binding_github_needs_you_signed_in(site):
     assert resp.headers["location"] == "/login?from=github&result=signed-out"
 
 
+def test_replacing_github_account_prompts_picker_and_checks_conflict(site, monkeypatch):
+    client, _, path = site
+    boss = admin()
+    conn = db.connect(path)
+    create_user(conn, "other", "other-password-1", github_id="99", github_login="taken-gh")
+    # Plain sign-in does not force account picker; linking/replacing does.
+    plain_q = parse_qs(urlparse(client.get("/api/auth/github/start", follow_redirects=False).headers["location"]).query)
+    assert "prompt" not in plain_q
+    link_q = parse_qs(urlparse(boss.get("/api/auth/github/start?link=1", follow_redirects=False).headers["location"]).query)
+    assert link_q.get("prompt") == ["select_account"]
+    # Initial bind, then replace with a different account, then conflict rejected.
+    resp = github_round(boss, monkeypatch, {"id": "77", "login": "boss-gh", "name": "", "email": None}, link=True)
+    assert resp.headers["location"] == "/?bound=github"
+    resp = github_round(boss, monkeypatch, {"id": "88", "login": "boss-gh-2", "name": "", "email": None}, link=True)
+    assert resp.headers["location"] == "/?bound=github"
+    assert '"github": "boss-gh-2"' in boss.get("/data.js").text
+    resp = github_round(boss, monkeypatch, {"id": "99", "login": "taken-gh", "name": "", "email": None}, link=True)
+    assert resp.headers["location"] == "/?bound=github-taken"
+    assert '"github": "boss-gh-2"' in boss.get("/data.js").text
+
+
 def test_nicknames_are_checked_and_can_be_changed(site):
     client, _, path = site
     boss = admin()
