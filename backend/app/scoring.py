@@ -15,7 +15,7 @@ RUBRIC_VERSION = "v3"
 LEVELS = ["初级", "中级", "高级", "专家", "不确定"]
 VISA_VALUES = ["yes", "no", "unknown"]
 WEIGHT_LABEL = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
-MAX_JD_CHARS = 12000
+MAX_JD_CHARS = 30000
 
 
 def own_lists(settings: dict) -> tuple[list[str], list[str]]:

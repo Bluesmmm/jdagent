@@ -415,7 +415,7 @@ def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
     return (f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
             f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '尚未评分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
             + (f"公开资料（引用时说明来源）：\n{known}\n" if known else "") +
-            f"JD：\n{(row['description'] or '')[:6000]}")
+            f"JD：\n{(row['description'] or '')[:30000]}")
 
 
 MAX_NAME_HINT = "不超过 20 个字"

@@ -155,7 +155,7 @@ def _posting(source: str, user_id: int, url: str, company: str, title: str, city
             title=title[:300],
             url=url[:500] if url else None,
             location_raw=city[:120],
-            description=description[:12000],
+            description=description[:60000],
             salary_raw=salary[:120] or None,
             posted_at=posted_at or None,
         ),

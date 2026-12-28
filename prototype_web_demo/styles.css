@@ -970,6 +970,15 @@ button.rp-note:hover { transform: translateX(2px); }
 .range input[type="range"]::-moz-range-progress { height: 6px; border-radius: 999px; background: var(--accent); }
 .range input[type="range"]::-moz-range-thumb { width: 20px; height: 20px; border: 0; border-radius: 50%; background: var(--tile); box-shadow: 0 0 0 2px var(--accent), 0 2px 6px rgba(20, 20, 19, 0.18); }
 .range-scale { display: flex; justify-content: space-between; color: var(--faint); font-size: 11.5px; font-weight: 500; }
+.range-scale-at { position: relative; display: block; height: 26px; padding-top: 8px; }
+.range-scale-at > span { position: absolute; top: 8px; left: calc(10px + (100% - 20px) * var(--at)); transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.range-scale-at > span::before { content: ""; position: absolute; top: -7px; left: 50%; width: 1px; height: 4px; background: var(--line-strong); transform: translateX(-50%); }
+.range-scale-at > .is-start { left: 0; transform: none; }
+.range-scale-at > .is-start::before { left: 10px; transform: none; }
+.range-scale-at > .is-end { left: auto; right: 0; transform: none; }
+.range-scale-at > .is-end::before { left: auto; right: 10px; transform: none; }
+.range-scale-at .range-tag { font-style: normal; }
+@media (max-width: 520px) { .range-scale-at .range-tag { display: none; } }
 .range-scale-mid { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; }
 .range-scale-mid > :last-child { text-align: right; }
 .tags { width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

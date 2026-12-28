@@ -3833,7 +3833,12 @@
       <div class="range">
         <div class="range-top"><b id="set-wlb-val">${esc(wlbLabel(v))}</b><span>暂无数据的岗位将予以保留</span></div>
         <input type="range" id="set-wlb" min="0" max="100" step="1" value="${v}" style="--pct:${v}%" aria-label="自由度最低分（0–100）" />
-        <div class="range-scale"><span>0 不限</span><span>60 中等</span><span>75 良好</span><span>100</span></div>
+        <div class="range-scale range-scale-at">
+          <span class="is-start" style="--at:0">0 不限</span>
+          <span style="--at:0.6">60<em class="range-tag"> 中等</em></span>
+          <span style="--at:0.75">75<em class="range-tag"> 良好</em></span>
+          <span class="is-end" style="--at:1">100</span>
+        </div>
       </div>`;
   }
   function homeCtrl(home) {

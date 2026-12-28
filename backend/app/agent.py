@@ -148,7 +148,7 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, na
   const verifyText = new RegExp(verifyTextSrc, "i");
   if (!list) {
     if (!out.blocked && text.length < 1500 && verifyText.test(text)) out.blocked = "verify";
-    out.text = text.slice(0, 20000);
+    out.text = text.slice(0, 60000);
     // What the page tells search engines about its job (schema.org JobPosting), when it does.
     for (const s of document.querySelectorAll('script[type="application/ld+json"]')) {
       try {
@@ -159,7 +159,7 @@ function (jobSrc, canonical, loginSrc, verifySrc, verifyTextSrc, list, idSrc, na
         out.about = { title: p.title, company: p.hiringOrganization && p.hiringOrganization.name, posted: p.datePosted,
           logo: typeof (p.hiringOrganization && p.hiringOrganization.logo) === "string" ? p.hiringOrganization.logo : "",
           city: typeof a === "string" ? a : a ? [a.addressLocality, a.addressRegion, a.addressCountry].filter(x => typeof x === "string").join(", ") : "",
-          description: String(p.description || "").slice(0, 20000) };
+          description: String(p.description || "").slice(0, 60000) };
       } catch (e) { /* not JSON */ }
     }
     // The company's picture beside the job: square, small, and in a block that says it is about the company. People's

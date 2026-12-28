@@ -171,3 +171,35 @@ def test_jd_endpoint_translates_caches_invalidates_and_retries(tmp_path, monkeyp
     assert delete_account(conn, bob) is True
     assert conn.execute("SELECT 1 FROM job_translations WHERE job_id = ?", (priv_id,)).fetchone() is None
     conn.close()
+
+
+def test_translate_text_chunks_long_jds_without_truncation(monkeypatch):
+    monkeypatch.delenv("GLM_API_KEY", raising=False)
+    settings = load_settings()
+
+    paras = [f"Paragraph {i}: " + ("We build reliable distributed ML systems. " * 40) for i in range(15)]
+    single_huge = "HugeBlock: " + ("Evaluate frontier models thoroughly. " * 140)
+    tail_marker = "TAIL_BENEFITS_MARKER_2026"
+    long_text = "\n\n".join(paras + [single_huge, f"Benefits: {tail_marker}"])
+    assert len(long_text) > 25000
+
+    seen: list[tuple[int, str]] = []
+
+    class ChunkLLM:
+        def chat_json(self, *, purpose, model, messages, reasoning_effort="low", max_tokens=4096):
+            user_msg = messages[-1]["content"]
+            seen.append((max_tokens, user_msg))
+            body = user_msg.split("：\n\n", 1)[1]
+            return {"translation": f"[ZH]{body}"}
+
+    out, model = translate.translate_text(ChunkLLM(), settings, long_text, "en")
+    assert model == settings.analysis_model
+    assert len(seen) > 1
+    assert all(tok == 8192 for tok, _ in seen)
+    assert "已截断" not in out
+    assert "Paragraph 0:" in out
+    assert "HugeBlock:" in out
+    assert tail_marker in out
+    # Confirm chunking did not drop any paragraph boundary or content.
+    assert out.count("Paragraph ") == 15
+    assert "第 1/" in seen[0][1] and f"第 {len(seen)}/{len(seen)}" in seen[-1][1]

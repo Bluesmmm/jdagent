@@ -318,3 +318,39 @@ def test_run_x_enriches_external_apply_link(env, monkeypatch):
     assert summary["enriched"] == 1
     row = conn.execute("SELECT description FROM jobs WHERE source = 'x' AND external_id = '1001'").fetchone()
     assert MARKER in row["description"] and "model alignment experiments" in row["description"]
+
+
+def test_x_enrich_preserves_long_linked_jd_over_8000_chars(env, monkeypatch):
+    from app.x_enrich import MARKER, enrich_x_jobs
+
+    conn, _ = env
+    _fake_public_dns(monkeypatch)
+    long_tail = "LONG_JD_TAIL_9988"
+    long_body = ("Build scalable distributed inference and evaluation infrastructure. " * 220) + long_tail
+    assert len(long_body) > 14000
+    ld = json.dumps({
+        "@context": "https://schema.org",
+        "@type": "JobPosting",
+        "title": "Systems Engineer",
+        "description": f"<p>{long_body}</p>",
+        "jobLocation": {"@type": "Place", "address": {"addressLocality": "Singapore", "addressCountry": "SG"}},
+    })
+    html = f"<html><head><script type='application/ld+json'>{ld}</script></head><body>short</body></html>"
+    conn.execute("INSERT INTO companies (id, name, short_name, created_at) VALUES (1, 'Acme', 'Acme', '2026-12-20T00:00:00Z')")
+    conn.execute(
+        """INSERT INTO jobs (dedupe_key, company_id, source, external_id, title, city, country, location_raw, remote,
+                             apply_url, description, posted_at, first_seen_at, last_seen_at, content_hash)
+           VALUES ('k-long', 1, 'x', 'x-long', 'Systems Engineer', '新加坡', '新加坡', 'Singapore', 0,
+                   'https://careers.acme.example/jobs/long', 'Hiring now!',
+                   '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', '2026-12-20T00:00:00Z', 'oldhash')"""
+    )
+    conn.commit()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, text=html)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        out = enrich_x_jobs(conn, http)
+    assert out["updated"] == 1
+    desc = conn.execute("SELECT description FROM jobs WHERE external_id = 'x-long'").fetchone()["description"]
+    assert MARKER in desc and len(desc) > 14000 and long_tail in desc

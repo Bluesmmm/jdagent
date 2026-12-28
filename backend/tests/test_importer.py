@@ -102,3 +102,24 @@ def test_the_description_is_found_even_when_the_model_copies_whitespace_or_punct
     cut = _jd_slice(page, "岗位职责: 1.负责大模型的 S", "有顶会论文优先.")
     assert cut.startswith("岗位职责") and cut.endswith("优先。") and "前端" not in cut
     assert _jd_slice(page, "完全不存在的开头文字", "优先。") == page  # nothing matches: keep the whole page
+
+
+def test_long_pasted_jd_over_15000_chars_is_preserved(conn):
+    tail = "IMPORTER_LONG_TAIL_2026"
+    body = "岗位职责：负责大模型训练、评测与推理优化。\n" + ("详细要求与职责说明。Build scalable ML systems. " * 600) + tail
+    long_page = f"导航\n{body}\n看过该职位的人还看了：前端开发"
+    assert 20000 < len(long_page) < 60000
+    extracted = {
+        "company": "北京智谱华章科技有限公司",
+        "title": "长 JD 测试岗位",
+        "city": "北京",
+        "salary": "",
+        "jd_start": "岗位职责：负责大模型训练、评测",
+        "jd_end": tail,
+    }
+    out = import_items(conn, FakeLLM(extracted, model_output()),
+                       [{"source": "boss", "url": "https://www.zhipin.com/job_detail/longjd123.html", "text": long_page}],
+                       settings=boss_on(), model="glm-5.3-flash")
+    assert out["new"] == 1 and out["failed"] == []
+    desc = conn.execute("SELECT description FROM jobs WHERE title = '长 JD 测试岗位'").fetchone()["description"]
+    assert len(desc) > 20000 and desc.endswith(tail) and "前端开发" not in desc

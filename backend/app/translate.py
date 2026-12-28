@@ -12,8 +12,8 @@ from .db import now_iso
 from .llm import GLMClient, LLMError, LLMFormatError, for_user
 
 LOOK_TIMEOUT_SECONDS = 300
-MAX_CHARS = 24000
-LONG_THRESHOLD = 3500
+CHUNK_CHARS = 3500
+LONG_THRESHOLD = 1500
 LANG_LABELS = {"zh": "中文", "en": "英文", "ja": "日文", "ko": "韩文", "other": "外文"}
 
 _KANA_RE = re.compile(r"[\u3040-\u309f\u30a0-\u30ff]")
@@ -92,29 +92,68 @@ def detect_lang(text: str) -> str:
     return "zh"
 
 
-def _clip(text: str) -> tuple[str, bool]:
+def _split_long_block(block: str, limit: int) -> list[str]:
+    """Split a single paragraph that exceeds `limit` on newlines, sentence breaks, or whitespace."""
+    parts: list[str] = []
+    remaining = block.strip()
+    while len(remaining) > limit:
+        cut = -1
+        for sep in ("\n", "。", "！", "？", ". ", "! ", "? ", "; ", "；", " "):
+            pos = remaining.rfind(sep, limit // 2, limit)
+            if pos >= 0:
+                cut = pos + len(sep)
+                break
+        if cut <= 0:
+            cut = limit
+        piece = remaining[:cut].strip()
+        if piece:
+            parts.append(piece)
+        remaining = remaining[cut:].strip()
+    if remaining:
+        parts.append(remaining)
+    return parts
+
+
+def _split_chunks(text: str, limit: int = CHUNK_CHARS) -> list[str]:
+    """Split a JD along paragraph boundaries so long descriptions are translated completely without truncation."""
     cleaned = re.sub(r"\n{3,}", "\n\n", text.strip())
-    if len(cleaned) <= MAX_CHARS:
-        return cleaned, False
-    cut = cleaned.rfind("\n", 0, MAX_CHARS)
-    if cut < MAX_CHARS // 2:
-        cut = MAX_CHARS
-    return cleaned[:cut].rstrip(), True
+    if not cleaned:
+        return []
+    if len(cleaned) <= limit:
+        return [cleaned]
+    units: list[str] = []
+    for para in cleaned.split("\n\n"):
+        para = para.strip()
+        if not para:
+            continue
+        if len(para) <= limit:
+            units.append(para)
+        else:
+            units.extend(_split_long_block(para, limit))
+    chunks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for unit in units:
+        add_len = len(unit) + (2 if cur else 0)
+        if cur and cur_len + add_len > limit:
+            chunks.append("\n\n".join(cur))
+            cur = [unit]
+            cur_len = len(unit)
+        else:
+            cur.append(unit)
+            cur_len += add_len
+    if cur:
+        chunks.append("\n\n".join(cur))
+    return chunks
 
 
-def translate_text(llm: GLMClient, settings: Settings, text: str, src_lang: str) -> tuple[str, str]:
-    """Translate `text` into Simplified Chinese using the platform model. Returns (translated, model)."""
-    clipped, truncated = _clip(text)
-    lang_label = LANG_LABELS.get(src_lang, "外文")
+def _translate_chunk(llm: GLMClient, models: list[str], chunk: str, lang_label: str,
+                     part_hint: str = "") -> tuple[str, str]:
     messages = [
         {"role": "system", "content": _SYSTEM_PROMPT},
-        {"role": "user", "content": f"源语言：{lang_label}\n\n请将以下职位描述完整翻译为简体中文：\n\n{clipped}"},
+        {"role": "user", "content": f"源语言：{lang_label}\n\n请将以下职位描述完整翻译为简体中文{part_hint}：\n\n{chunk}"},
     ]
-    max_tokens = 8192 if len(clipped) > LONG_THRESHOLD else 4096
-    models = [settings.analysis_model]
-    if settings.analysis_fallback_model and settings.analysis_fallback_model != settings.analysis_model:
-        models.append(settings.analysis_fallback_model)
-
+    max_tokens = 8192 if len(chunk) > LONG_THRESHOLD else 4096
     last_exc: Exception | None = None
     for model in models:
         try:
@@ -128,13 +167,32 @@ def translate_text(llm: GLMClient, settings: Settings, text: str, src_lang: str)
             translated = data.get("translation") if isinstance(data, dict) else None
             if not isinstance(translated, str) or not translated.strip():
                 raise LLMFormatError("模型未返回有效的中文译文", str(data)[:200])
-            out = translated.strip()
-            if truncated:
-                out += "\n\n（原文较长，已截断前部内容进行翻译，完整内容请切换至原文查看）"
-            return out, model
+            return translated.strip(), model
         except LLMError as exc:
             last_exc = exc
     raise last_exc or LLMError("模型翻译失败")
+
+
+def translate_text(llm: GLMClient, settings: Settings, text: str, src_lang: str) -> tuple[str, str]:
+    """Translate `text` into Simplified Chinese using the platform model. Returns (translated, model)."""
+    chunks = _split_chunks(text)
+    if not chunks:
+        return "", settings.analysis_model
+    lang_label = LANG_LABELS.get(src_lang, "外文")
+    models = [settings.analysis_model]
+    if settings.analysis_fallback_model and settings.analysis_fallback_model != settings.analysis_model:
+        models.append(settings.analysis_fallback_model)
+
+    total = len(chunks)
+    if total == 1:
+        return _translate_chunk(llm, models, chunks[0], lang_label)
+    parts: list[str] = []
+    used_model = models[0]
+    for idx, chunk in enumerate(chunks, 1):
+        hint = f"（第 {idx}/{total} 段，请仅翻译本段内容并保留原有结构）"
+        out, used_model = _translate_chunk(llm, models, chunk, lang_label, part_hint=hint)
+        parts.append(out)
+    return "\n\n".join(parts), used_model
 
 
 def _expire_stale(key: tuple[int, str]) -> None:
