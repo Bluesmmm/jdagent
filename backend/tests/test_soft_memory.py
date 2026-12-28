@@ -508,24 +508,42 @@ def test_memory_api_auth_isolation_validation_and_admin_config(env, monkeypatch)
     anon = TestClient(api.app)
     assert anon.get("/api/memory").status_code == 401
 
+    # Seed hidden memory markdown on disk and ensure user HTTP API never exposes it.
+    soft_memory.save_file_text(conn, cfg, alice_id, "## 长期偏好\n- 重视工程文化与代码质量\n")
+    nkey = soft_memory.item_norm_key("长期偏好", "重视工程文化与代码质量")
+
     alice = _login(monkeypatch, "alice", "alice-password")
     ov = alice.get("/api/memory")
-    assert ov.status_code == 200 and ov.json()["memoryFile"] == "alice_memory.md"
+    assert ov.status_code == 200
+    ov_data = ov.json()
+    ov_text = ov.text
+    for forbidden_key in ("memoryFile", "markdown", "sections", "sectionOrder", "usage", "limits"):
+        assert forbidden_key not in ov_data
+    assert ".md" not in ov_text and "工程文化" not in ov_text
+    assert "记忆文件" not in ov_text and "使用对话记忆" not in ov_text and "自动提炼对话偏好" not in ov_text
+    assert ov_data["enabled"] is True and set(ov_data["impacts"].keys()) >= {"memoryOff", "memoryOn", "platformOff", "platformOn"}
 
-    # Toggle switches
-    upd = alice.put("/api/memory/settings", json={"useMemory": False, "generateMemory": True})
-    assert upd.status_code == 200 and upd.json()["useMemory"] is False and upd.json()["generateMemory"] is True
+    # Merged switch: toggling enabled or mixed legacy flags keeps both DB flags in sync.
+    upd = alice.put("/api/memory/settings", json={"enabled": False})
+    assert upd.status_code == 200
+    assert upd.json()["enabled"] is False and upd.json()["useMemory"] is False and upd.json()["generateMemory"] is False
+    upd2 = alice.put("/api/memory/settings", json={"useMemory": False, "generateMemory": True})
+    assert upd2.status_code == 200
+    assert upd2.json()["enabled"] is False and upd2.json()["useMemory"] is False and upd2.json()["generateMemory"] is False
+    upd3 = alice.put("/api/memory/settings", json={"enabled": True})
+    assert upd3.status_code == 200
+    assert upd3.json()["enabled"] is True and upd3.json()["useMemory"] is True and upd3.json()["generateMemory"] is True
 
-    # Save valid markdown and reject overflow with 422
-    saved = alice.put("/api/memory/file", json={"content": "## 长期偏好\n- 重视工程文化与代码质量\n"})
-    assert saved.status_code == 200 and "工程文化" in saved.json()["markdown"]
-    bad_file = alice.put("/api/memory/file", json={"content": "## 长期偏好\n" + "\n".join(f"- 条目 {i}" for i in range(205))})
-    assert bad_file.status_code == 422
+    # Raw markdown file endpoint and per-item delete/probe endpoint are removed for users.
+    assert alice.get("/api/memory/file").status_code == 404
+    assert alice.put("/api/memory/file", json={"content": "## 长期偏好\n- 覆盖\n"}).status_code in (404, 405)
+    assert alice.delete("/api/memory/items/doesnotexist").status_code in (404, 405)
+    assert alice.delete(f"/api/memory/items/{nkey}").status_code in (404, 405)
 
-    # Missing item -> 404; valid item delete -> 200
-    assert alice.delete("/api/memory/items/doesnotexist").status_code == 404
-    nkey = soft_memory.item_norm_key("长期偏好", "重视工程文化与代码质量")
-    assert alice.delete(f"/api/memory/items/{nkey}").status_code == 200
+    # Clear-all still works and returns redacted state.
+    cleared = alice.delete("/api/memory/items")
+    assert cleared.status_code == 200 and cleared.json()["ok"] is True
+    assert "markdown" not in cleared.json()["memory"] and "memoryFile" not in cleared.json()["memory"]
 
     # Tenant isolation on conflicts & validation on decision
     assert alice.get("/api/memory/conflicts").json()["items"] == []

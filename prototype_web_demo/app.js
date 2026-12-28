@@ -161,8 +161,7 @@
     memory: null,
     memoryLoading: false,
     memorySaving: false,
-    memoryRawOpen: false,
-    memoryConfirm: null, // {kind: "use"|"generate"|"clear"|"platform", nextVal}
+    memoryConfirm: null, // {kind: "memory"|"clear"|"platform", nextVal}
     memoryConflicts: [],
     memoryConflictOpen: false,
     memoryConflictIdx: 0,
@@ -5206,69 +5205,44 @@
   }
 
   /* ---------- 偏好记忆 (soft_memory.py) ---------- */
-  const MEM_TEXT_ENC = typeof TextEncoder === "function" ? new TextEncoder() : null;
   const DEFAULT_MEM_IMPACTS = {
-    useMemoryOff: {
-      title: "关闭「使用对话记忆」？",
+    memoryOff: {
+      title: "关闭「开启记忆」？",
       effects: [
-        "Ask Me、岗位打分和推荐新公司将停止参考个人记忆文件。",
-        "隐藏记录归纳（共同特征）与关注公司共同点也将停止注入下游提示词。"
+        "Ask Me、岗位打分和推荐新公司将停止参考对话偏好与隐藏/关注归纳。",
+        "停止在对话静默 5 分钟后或每日补漏时提炼新偏好、更新隐藏归纳与关注公司共同点，并暂停检测设置冲突。"
       ],
-      retained: "个人记忆文件不会被删除；求职设置、简历、关注公司和整家屏蔽继续生效。",
-      cost: "不会增加额外费用。"
-    },
-    useMemoryOn: {
-      title: "开启「使用对话记忆」？",
-      effects: [
-        "Ask Me 将读取个人记忆文件（剔除过期短期项）；岗位打分与推荐新公司将注入相关分区摘要。",
-        "隐藏记录归纳与关注公司共同点将恢复注入下游。"
-      ],
-      retained: "不会自动改写您的硬性求职设置，也不会触发历史岗位全量重评。",
-      cost: "仅在 Ask Me、打分与推荐公司请求中增加少量输入 token。"
-    },
-    generateMemoryOff: {
-      title: "关闭「自动提炼对话偏好」？",
-      effects: [
-        "停止在对话静默 5 分钟后或每日补漏时提炼新偏好与检测设置冲突。",
-        "同步停止更新隐藏记录原因猜测与关注公司共同点。"
-      ],
-      retained: "已有记忆文件仍保留，您可继续查看、手动编辑或删除；已记录的隐藏与关注操作照常生效。",
+      retained: "已有偏好记录不会被删除；求职设置、简历、关注公司和整家屏蔽继续生效。",
       cost: "后台将不再产生相应的记忆提炼与归纳模型费用。"
     },
-    generateMemoryOn: {
-      title: "开启「自动提炼对话偏好」？",
+    memoryOn: {
+      title: "开启「开启记忆」？",
       effects: [
-        "对话静默 5 分钟后及每日补漏时，将自动提取偏好并检测与硬设置或权重的冲突。",
-        "同步恢复隐藏记录原因猜测与关注公司共同点更新。"
+        "Ask Me、岗位打分和推荐新公司将参考对话偏好以及隐藏/关注归纳。",
+        "对话静默 5 分钟后及每日补漏时，将自动提取偏好并检测与硬设置或权重的冲突。"
       ],
-      retained: "遇到与硬设置或权重冲突的偏好时不会静默改写设置，而是弹窗请您确认。",
-      cost: "将使用轻量模型（默认 glm-5.3-flash）处理未完成对话，产生少量模型调用费用。"
+      retained: "不会自动改写您的硬性求职设置，遇到冲突会弹窗请您确认，也不会触发历史岗位全量重评。",
+      cost: "将使用轻量模型处理未完成对话，并在相关请求中增加少量输入 token。"
     },
     platformOff: {
       title: "关闭全站偏好记忆？",
       effects: [
-        "所有账号的对话软记忆读取、后台提炼、隐藏归纳与关注公司共同点注入将同时停止。",
-        "用户端两个记忆开关将置灰不可修改。"
+        "所有账号的偏好记忆读取、后台提炼、隐藏归纳与关注公司共同点注入将同时停止。",
+        "用户端记忆开关将置灰不可修改。"
       ],
-      retained: "各账号的记忆文件与硬性求职设置均会保留。",
+      retained: "各账号已有偏好记录与硬性求职设置均会保留。",
       cost: "全站停止产生后台记忆提炼与归纳模型费用。"
     },
     platformOn: {
       title: "开启全站偏好记忆？",
-      effects: ["恢复所有账号按各自开关读取与提炼偏好记忆（含隐藏归纳与公司口味）。"],
+      effects: ["恢复所有账号按各自开关使用和提炼偏好记忆（含隐藏归纳与公司共同点）。"],
       retained: "此前关闭期间未处理的对话可在下一次定时补漏时逐步处理。",
       cost: "将恢复相应轻量模型调用费用。"
     }
   };
-  function memLineCount(text) {
-    const s = String(text || "");
-    if (!s) return 0;
-    const norm = s.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n$/, "");
-    return norm ? norm.split("\n").length : 0;
-  }
-  function memByteCount(text) {
-    const s = String(text || "");
-    return MEM_TEXT_ENC ? MEM_TEXT_ENC.encode(s).length : s.length;
+  function memoryIsOn(m) {
+    if (!m) return false;
+    return typeof m.enabled === "boolean" ? m.enabled : !!(m.useMemory || m.generateMemory);
   }
   function memConfirmSpec(confirm) {
     const impacts = (state.memory && state.memory.impacts) || DEFAULT_MEM_IMPACTS;
@@ -5276,7 +5250,7 @@
       return {
         title: "清空全部偏好记忆？",
         effects: [
-          "将永久删除您的个人记忆文件，以及后台记录的对话摘要、待处理冲突和已拒绝项记录。",
+          "将永久删除您的对话偏好记录、对话摘要、待处理冲突和已拒绝项记录。",
           "后续 Ask Me、岗位打分和推荐新公司将不再带有当前提炼出的偏好。"
         ],
         retained: "硬性求职设置、简历、关注公司和整家屏蔽均不受影响。",
@@ -5284,11 +5258,9 @@
         okLabel: "确认清空"
       };
     }
-    const key = confirm.kind === "use"
-      ? (confirm.nextVal ? "useMemoryOn" : "useMemoryOff")
-      : confirm.kind === "generate"
-        ? (confirm.nextVal ? "generateMemoryOn" : "generateMemoryOff")
-        : (confirm.nextVal ? "platformOn" : "platformOff");
+    const key = confirm.kind === "platform"
+      ? (confirm.nextVal ? "platformOn" : "platformOff")
+      : (confirm.nextVal ? "memoryOn" : "memoryOff");
     const spec = impacts[key] || DEFAULT_MEM_IMPACTS[key];
     return { ...spec, okLabel: confirm.nextVal ? "确认开启" : "确认关闭" };
   }
@@ -5298,9 +5270,6 @@
     return api("GET", "/api/memory").then(out => {
       if (!out || typeof out !== "object") return;
       state.memory = out;
-      if (state.memoryRawOpen && !Object.prototype.hasOwnProperty.call(state.drafts, "mem-raw")) {
-        state.drafts["mem-raw"] = out.markdown || "";
-      }
       renderWhenIdle();
     }).catch(() => {}).finally(() => {
       state.memoryLoading = false;
@@ -5321,53 +5290,14 @@
       return items;
     }).catch(() => []);
   }
-  function applyMemorySetting(kind, nextVal) {
-    const body = kind === "use" ? { useMemory: nextVal } : { generateMemory: nextVal };
+  function applyMemorySetting(nextVal) {
     state.memorySaving = true;
     render();
-    api("PUT", "/api/memory/settings", body).then(out => {
+    api("PUT", "/api/memory/settings", { enabled: nextVal }).then(out => {
       state.memory = out;
-      toast(kind === "use"
-        ? (nextVal ? "已开启使用对话记忆" : "已关闭使用对话记忆")
-        : (nextVal ? "已开启自动提炼对话偏好" : "已关闭自动提炼对话偏好"));
+      toast(nextVal ? "已开启记忆" : "已关闭记忆");
       refreshHides();
     }).catch(err => toast(err.message || "更新记忆设置失败")).finally(() => {
-      state.memorySaving = false;
-      render();
-    });
-  }
-  function saveMemoryRaw() {
-    if (!state.memory || state.memorySaving) return;
-    const text = String(state.drafts["mem-raw"] ?? state.memory.markdown ?? "");
-    const limits = state.memory.limits || {};
-    const maxLines = limits.maxLines || 200;
-    const maxBytes = limits.maxBytes || 25600;
-    const lines = memLineCount(text);
-    const bytes = memByteCount(text);
-    if (lines > maxLines) { toast(`超出最大行数上限（当前 ${lines} 行，最多 ${maxLines} 行）`); return; }
-    if (bytes > maxBytes) { toast(`超出最大体积上限（当前 ${bytes} 字节，最多 ${maxBytes} 字节）`); return; }
-    state.memorySaving = true;
-    render();
-    api("PUT", "/api/memory/file", { content: text }).then(out => {
-      state.memory = out;
-      state.drafts["mem-raw"] = out.markdown || "";
-      toast("已保存记忆文件");
-    }).catch(err => toast(err.message || "保存记忆文件失败")).finally(() => {
-      state.memorySaving = false;
-      render();
-    });
-  }
-  function deleteMemoryItem(key) {
-    if (!key || state.memorySaving) return;
-    state.memorySaving = true;
-    render();
-    api("DELETE", `/api/memory/items/${encodeURIComponent(key)}`).then(out => {
-      if (out && out.memory) {
-        state.memory = out.memory;
-        if (state.memoryRawOpen) state.drafts["mem-raw"] = out.memory.markdown || "";
-      }
-      toast("已删除该条偏好，后续不再重复写入");
-    }).catch(err => toast(err.message || "删除失败")).finally(() => {
       state.memorySaving = false;
       render();
     });
@@ -5377,13 +5307,9 @@
     state.memorySaving = true;
     render();
     api("DELETE", "/api/memory/items").then(out => {
-      if (out && out.memory) {
-        state.memory = out.memory;
-        state.drafts["mem-raw"] = out.memory.markdown || "";
-      }
+      if (out && out.memory) state.memory = out.memory;
       state.memoryConflicts = [];
       state.memoryConflictOpen = false;
-      state.memoryRawOpen = false;
       toast("已清空全部偏好记忆");
     }).catch(err => toast(err.message || "清空失败")).finally(() => {
       state.memorySaving = false;
@@ -5430,89 +5356,26 @@
       render();
     });
   }
-  function memRawStatsHtml(text, maxLines, maxBytes) {
-    const lines = memLineCount(text);
-    const bytes = memByteCount(text);
-    const over = lines > maxLines || bytes > maxBytes;
-    return `<span class="mem-counter ${over ? "is-over" : ""}" id="mem-raw-stats">当前 ${lines} / ${maxLines} 行 · ${bytes} / ${maxBytes} 字节（约 ${(bytes / 1024).toFixed(1)} KB）${over ? " · 已超出上限" : ""}</span>`;
-  }
   function renderMemory() {
     if (!API) return "";
     const m = state.memory;
     if (!m) {
       return setGroup("偏好记忆", [
-        `<p class="mem-empty">${state.memoryLoading ? "正在加载偏好记忆…" : "暂无记忆数据"}</p>`
-      ], `<span class="hid-note">从对话中提炼您的软性偏好，与硬性求职设置分开管理。</span>`);
+        `<p class="mem-empty">${state.memoryLoading ? "正在加载…" : "暂无数据"}</p>`
+      ]);
     }
-    const usage = m.usage || { lines: 0, maxLines: 200, bytes: 0, maxBytes: 25600 };
-    const limits = m.limits || { maxLines: 200, maxBytes: 25600, idleSeconds: 300, ttlDays: 45 };
-    const idleMin = Math.max(1, Math.round((limits.idleSeconds || 300) / 60));
     const disabled = !m.platformEnabled || state.memorySaving;
-    const pct = Math.min(100, Math.round(Math.max(
-      usage.maxLines ? (usage.lines / usage.maxLines) * 100 : 0,
-      usage.maxBytes ? (usage.bytes / usage.maxBytes) * 100 : 0
-    )));
-    const order = m.sectionOrder || [];
-    const sections = m.sections || {};
-    const totalItems = order.reduce((n, sec) => n + ((sections[sec] || []).length), 0);
-    const rawVal = Object.prototype.hasOwnProperty.call(state.drafts, "mem-raw") ? state.drafts["mem-raw"] : (m.markdown || "");
-    const rawOver = memLineCount(rawVal) > usage.maxLines || memByteCount(rawVal) > usage.maxBytes;
+    const on = memoryIsOn(m);
     const rows = [];
     if (!m.platformEnabled) {
-      rows.push(`<div class="mem-banner is-warn">管理员已关闭全站偏好记忆，以下开关暂时不可修改。已有记忆文件仍可查看、编辑或删除。</div>`);
+      rows.push(`<div class="mem-banner is-warn">管理员已关闭全站偏好记忆，开关暂时不可修改。</div>`);
     }
     if (m.pendingConflicts > 0) {
       rows.push(`<div class="mem-banner"><span>当前有 <b>${m.pendingConflicts}</b> 条与硬设置或权重冲突的偏好待确认</span><button type="button" class="pill pill-dark pill-sm" data-action="mem-conflict-open">立即处理</button></div>`);
     }
-    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${!!m.useMemory}" ${disabled ? "disabled" : ""} data-action="mem-switch" data-kind="use"><span class="set-label">使用对话记忆<small class="mem-sub">同时控制隐藏记录归纳与关注公司共同点的下游注入</small></span><span class="switch ${m.useMemory ? "is-on" : ""}" aria-hidden="true"></span></button>`);
-    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${!!m.generateMemory}" ${disabled ? "disabled" : ""} data-action="mem-switch" data-kind="generate"><span class="set-label">自动提炼对话偏好<small class="mem-sub">对话静默 ${idleMin} 分钟后自动整理并每日补漏；同时控制隐藏原因猜测与关注公司共同点更新</small></span><span class="switch ${m.generateMemory ? "is-on" : ""}" aria-hidden="true"></span></button>`);
-    rows.push(`<div class="set-row mem-usage-row">
-      <div class="mem-usage-main">
-        <div class="mem-usage-top"><b>${esc(m.memoryFile || "memory.md")}</b><span>已用 ${usage.lines} / ${usage.maxLines} 行，${usage.bytes} / ${usage.maxBytes} 字节（约 ${(usage.bytes / 1024).toFixed(1)} KB）</span></div>
-        <div class="mem-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
-      </div>
-      <div class="mem-usage-acts">
-        <button type="button" class="pill pill-light pill-sm" data-action="mem-raw-toggle">${state.memoryRawOpen ? "收起原文" : "编辑原文"}</button>
-        <button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
-      </div>
-    </div>`);
-    if (totalItems === 0) {
-      rows.push(`<p class="mem-empty">暂无提炼出的偏好记忆。您可以在 Ask Me 中说明偏好，对话静默后系统会自动整理。</p>`);
-    } else {
-      order.forEach(sec => {
-        const list = sections[sec] || [];
-        if (!list.length) return;
-        rows.push(`<div class="mem-sec">
-          <div class="mem-sec-head"><b>${esc(sec)}</b><span>${list.length} 条</span></div>
-          <div class="mem-list">${list.map(it => {
-            const meta = [
-              it.expires_at ? `${it.expires_at} 到期` : "",
-              `确认 ${it.count || 1} 次`,
-              it.updated_at || ""
-            ].filter(Boolean).join(" · ");
-            return `<div class="mem-item">
-              <div class="mem-item-main"><p>${esc(it.content)}</p><span>${esc(meta)}</span></div>
-              <button type="button" class="link-btn" data-action="mem-item-del" data-key="${esc(it.norm_key)}" ${state.memorySaving ? "disabled" : ""}>删除</button>
-            </div>`;
-          }).join("")}</div>
-        </div>`);
-      });
-    }
-    if (state.memoryRawOpen) {
-      rows.push(`<div class="mem-raw-box">
-        <div class="mem-raw-head">
-          <b>编辑 ${esc(m.memoryFile || "memory.md")}</b>
-          ${memRawStatsHtml(rawVal, usage.maxLines, usage.maxBytes)}
-        </div>
-        <textarea class="field mem-textarea" id="mem-raw" rows="12" data-draft spellcheck="false" aria-label="记忆文件原文">${esc(rawVal)}</textarea>
-        <div class="mem-raw-acts">
-          <span class="pick-hint">删去某条后会自动加入屏蔽记录，避免后续重复写入。</span>
-          <button type="button" class="pill pill-ghost pill-sm" data-action="mem-raw-reset">恢复已保存</button>
-          <button type="button" class="pill pill-dark pill-sm" id="mem-raw-save" data-action="mem-raw-save" ${state.memorySaving || rawOver ? "disabled" : ""}>${state.memorySaving ? "保存中…" : "保存原文"}</button>
-        </div>
-      </div>`);
-    }
-    return setGroup("偏好记忆", rows, `<span class="hid-note">对话软偏好仅作为参考写入独立文件；遇到与硬性设置或权重冲突的内容时，系统会弹窗请您确认。</span>`);
+    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${on}" ${disabled ? "disabled" : ""} data-action="mem-switch"><span class="set-label">开启记忆</span><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>`);
+    rows.push(setRow("清空记忆", `<button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空</button>`));
+    return setGroup("偏好记忆", rows);
   }
   function renderMemoryConfirmModal() {
     if (!state.memoryConfirm) return "";
@@ -6112,10 +5975,7 @@
         break;
       case "mem-switch":
         if (!state.memory || !state.memory.platformEnabled) break;
-        state.memoryConfirm = {
-          kind: el.dataset.kind,
-          nextVal: el.dataset.kind === "use" ? !state.memory.useMemory : !state.memory.generateMemory
-        };
+        state.memoryConfirm = { kind: "memory", nextVal: !memoryIsOn(state.memory) };
         state.enter = "dialog";
         render();
         break;
@@ -6138,25 +5998,10 @@
         } else if (c.kind === "clear") {
           clearMemoryAll();
         } else {
-          applyMemorySetting(c.kind, !!c.nextVal);
+          applyMemorySetting(!!c.nextVal);
         }
         break;
       }
-      case "mem-raw-toggle":
-        state.memoryRawOpen = !state.memoryRawOpen;
-        if (state.memoryRawOpen && state.memory) state.drafts["mem-raw"] = state.memory.markdown || "";
-        render();
-        break;
-      case "mem-raw-reset":
-        if (state.memory) state.drafts["mem-raw"] = state.memory.markdown || "";
-        render();
-        break;
-      case "mem-raw-save":
-        saveMemoryRaw();
-        break;
-      case "mem-item-del":
-        deleteMemoryItem(el.dataset.key);
-        break;
       case "mem-conflict-open":
         state.enter = "dialog";
         if (state.memoryConflicts.length) {
@@ -6761,14 +6606,6 @@
       return;
     }
     if (t.dataset && "draft" in t.dataset) state.drafts[t.id] = t.value;
-    if (t.id === "mem-raw" && state.memory) {
-      const usage = state.memory.usage || { maxLines: 200, maxBytes: 25600 };
-      const statsEl = document.getElementById("mem-raw-stats");
-      if (statsEl) statsEl.outerHTML = memRawStatsHtml(t.value, usage.maxLines, usage.maxBytes);
-      const saveBtn = document.getElementById("mem-raw-save");
-      if (saveBtn) saveBtn.disabled = state.memorySaving || memLineCount(t.value) > usage.maxLines || memByteCount(t.value) > usage.maxBytes;
-      return;
-    }
     if (t.id === "chat-input") autoGrow(t);
     if (t.id === "set-salary") {
       const pct = Math.max(0, Math.min(100, Number(t.value) || 0));

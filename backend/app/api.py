@@ -1045,50 +1045,39 @@ def refuse_trait(body: TraitIn, request: Request, conn=Depends(get_conn)) -> dic
 
 # ---------- 偏好记忆 (soft_memory.py) ----------
 class MemorySettingsIn(BaseModel):
+    enabled: bool | None = None
     useMemory: bool | None = None
     generateMemory: bool | None = None
 
 
-class MemoryFileIn(BaseModel):
-    content: str = Field(default="", max_length=200_000)
-
-
 @app.get("/api/memory")
 def get_memory(request: Request, conn=Depends(get_conn)) -> dict:
-    return soft_memory.get_overview(conn, load_settings(), request.state.user["id"])
+    return soft_memory.get_user_overview(conn, request.state.user["id"])
 
 
 @app.put("/api/memory/settings")
 def put_memory_settings(body: MemorySettingsIn, request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
-    soft_memory.set_settings(conn, uid, use_memory=body.useMemory, generate_memory=body.generateMemory)
-    return soft_memory.get_overview(conn, load_settings(), uid)
-
-
-@app.put("/api/memory/file")
-def put_memory_file(body: MemoryFileIn, request: Request, conn=Depends(get_conn)) -> dict:
-    uid = request.state.user["id"]
-    try:
-        return soft_memory.save_file_text(conn, load_settings(), uid, body.content)
-    except ValueError as exc:
-        raise HTTPException(422, str(exc)) from exc
-
-
-@app.delete("/api/memory/items/{norm_key}")
-def delete_memory_item(norm_key: str, request: Request, conn=Depends(get_conn)) -> dict:
-    uid = request.state.user["id"]
-    cfg = load_settings()
-    if not soft_memory.delete_item(conn, cfg, uid, norm_key):
-        raise HTTPException(404, "该记忆条目不存在")
-    return {"ok": True, "memory": soft_memory.get_overview(conn, cfg, uid)}
+    if body.enabled is not None:
+        target = bool(body.enabled)
+    elif body.useMemory is not None and body.generateMemory is not None:
+        target = bool(body.useMemory and body.generateMemory)
+    elif body.useMemory is not None:
+        target = bool(body.useMemory)
+    elif body.generateMemory is not None:
+        target = bool(body.generateMemory)
+    else:
+        target = None
+    if target is not None:
+        soft_memory.set_settings(conn, uid, use_memory=target, generate_memory=target)
+    return soft_memory.get_user_overview(conn, uid)
 
 
 @app.delete("/api/memory/items")
 def clear_memory_items(request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
-    cfg = load_settings()
-    soft_memory.clear_all(conn, cfg, uid)
-    return {"ok": True, "memory": soft_memory.get_overview(conn, cfg, uid)}
+    soft_memory.clear_all(conn, load_settings(), uid)
+    return {"ok": True, "memory": soft_memory.get_user_overview(conn, uid)}
 
 
 @app.get("/api/memory/conflicts")

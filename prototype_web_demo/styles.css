@@ -1789,29 +1789,7 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 .mem-inline-switch { padding: 12px 14px; border: 0; }
 .mem-banner { padding: 10px 14px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; border-bottom: 1px solid var(--line); background: var(--tile-2); color: var(--ink-2); font-size: 13px; }
 .mem-banner.is-warn { color: var(--muted); }
-.mem-usage-row { align-items: center; gap: 14px; flex-wrap: wrap; }
-.mem-usage-main { flex: 1; min-width: 220px; display: grid; gap: 7px; }
-.mem-usage-top { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; }
-.mem-usage-top span { color: var(--muted); font-size: 12.5px; }
-.mem-bar { height: 6px; border-radius: 999px; background: var(--hover); overflow: hidden; }
-.mem-bar i { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width 0.2s var(--ease-out); }
-.mem-usage-acts { display: flex; align-items: center; gap: 8px; flex: none; }
 .mem-empty { padding: 14px 18px; color: var(--muted); font-size: 13px; border-top: 1px solid var(--line); }
-.mem-sec { padding: 12px 18px; display: grid; gap: 8px; border-top: 1px solid var(--line); }
-.mem-sec-head { display: flex; align-items: baseline; gap: 8px; font-size: 13.5px; }
-.mem-sec-head span { color: var(--muted); font-size: 12px; }
-.mem-list { display: grid; gap: 6px; }
-.mem-item { padding: 8px 10px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border-radius: var(--r-md); background: var(--tile-2); }
-.mem-item-main { min-width: 0; display: grid; gap: 2px; }
-.mem-item-main p { color: var(--ink); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
-.mem-item-main span { color: var(--muted); font-size: 12px; }
-.mem-raw-box { padding: 14px 18px; display: grid; gap: 10px; border-top: 1px solid var(--line); background: var(--tile-2); }
-.mem-raw-head { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; font-size: 13.5px; }
-.mem-counter { color: var(--muted); font-size: 12.5px; }
-.mem-counter.is-over { color: #c0392b; font-weight: 600; }
-.mem-textarea { width: 100%; min-height: 220px; padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.55; resize: vertical; }
-.mem-raw-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
-.mem-raw-acts .pick-hint { flex: 1; min-width: 200px; }
 .dialog-mem { width: min(560px, 100%); max-height: calc(100dvh - 48px); overflow-y: auto; }
 .mem-confirm-body, .mem-conflict-body { display: grid; gap: 14px; }
 .mem-confirm-blk { display: grid; gap: 5px; font-size: 13.5px; line-height: 1.55; color: var(--ink-2); }

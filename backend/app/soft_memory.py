@@ -505,55 +505,37 @@ def _file_stats(text: str) -> dict:
 # ---------- switches & overview ----------
 def switch_impacts() -> dict:
     return {
-        "useMemoryOff": {
-            "title": "关闭「使用对话记忆」？",
+        "memoryOff": {
+            "title": "关闭「开启记忆」？",
             "effects": [
-                "Ask Me、岗位打分和推荐新公司将停止参考个人记忆文件。",
-                "隐藏记录归纳（共同特征）与关注公司共同点也将停止注入下游提示词。",
+                "Ask Me、岗位打分和推荐新公司将停止参考对话偏好与隐藏/关注归纳。",
+                "停止在对话静默 5 分钟后或每日补漏时提炼新偏好、更新隐藏归纳与关注公司共同点，并暂停检测设置冲突。",
             ],
-            "retained": "个人记忆文件不会被删除；求职设置、简历、关注公司和整家屏蔽继续生效。",
-            "cost": "不会增加额外费用。",
-        },
-        "useMemoryOn": {
-            "title": "开启「使用对话记忆」？",
-            "effects": [
-                "Ask Me 将读取个人记忆文件（剔除过期短期项）；岗位打分与推荐新公司将注入相关分区摘要。",
-                "隐藏记录归纳与关注公司共同点将恢复注入下游。",
-            ],
-            "retained": "不会自动改写您的硬性求职设置，也不会触发历史岗位全量重评。",
-            "cost": "仅在 Ask Me、打分与推荐公司请求中增加少量输入 token。",
-        },
-        "generateMemoryOff": {
-            "title": "关闭「自动提炼对话偏好」？",
-            "effects": [
-                "停止在对话静默 5 分钟后或每日补漏时提炼新偏好与检测设置冲突。",
-                "同步停止更新隐藏记录原因猜测与关注公司共同点。",
-            ],
-            "retained": "已有记忆文件仍保留，您可继续查看、手动编辑或删除；已记录的隐藏与关注操作照常生效。",
+            "retained": "已有偏好记录不会被删除；求职设置、简历、关注公司和整家屏蔽继续生效。",
             "cost": "后台将不再产生相应的记忆提炼与归纳模型费用。",
         },
-        "generateMemoryOn": {
-            "title": "开启「自动提炼对话偏好」？",
+        "memoryOn": {
+            "title": "开启「开启记忆」？",
             "effects": [
+                "Ask Me、岗位打分和推荐新公司将参考对话偏好以及隐藏/关注归纳。",
                 "对话静默 5 分钟后及每日补漏时，将自动提取偏好并检测与硬设置或权重的冲突。",
-                "同步恢复隐藏记录原因猜测与关注公司共同点更新。",
             ],
-            "retained": "遇到与硬设置或权重冲突的偏好时不会静默改写设置，而是弹窗请您确认。",
-            "cost": "将使用轻量模型（默认 glm-5.3-flash）处理未完成对话，产生少量模型调用费用。",
+            "retained": "不会自动改写您的硬性求职设置，遇到冲突会弹窗请您确认，也不会触发历史岗位全量重评。",
+            "cost": "将使用轻量模型处理未完成对话，并在相关请求中增加少量输入 token。",
         },
         "platformOff": {
             "title": "关闭全站偏好记忆？",
             "effects": [
-                "所有账号的对话软记忆读取、后台提炼、隐藏归纳与关注公司共同点注入将同时停止。",
-                "用户端两个记忆开关将置灰不可修改。",
+                "所有账号的偏好记忆读取、后台提炼、隐藏归纳与关注公司共同点注入将同时停止。",
+                "用户端记忆开关将置灰不可修改。",
             ],
-            "retained": "各账号的记忆文件与硬性求职设置均会保留。",
+            "retained": "各账号已有偏好记录与硬性求职设置均会保留。",
             "cost": "全站停止产生后台记忆提炼与归纳模型费用。",
         },
         "platformOn": {
             "title": "开启全站偏好记忆？",
             "effects": [
-                "恢复所有账号按各自开关读取与提炼偏好记忆（含隐藏归纳与公司口味）。",
+                "恢复所有账号按各自开关使用和提炼偏好记忆（含隐藏归纳与公司共同点）。",
             ],
             "retained": "此前关闭期间未处理的对话可在下一次定时补漏时逐步处理。",
             "cost": "将恢复相应轻量模型调用费用。",
@@ -606,6 +588,26 @@ def set_settings(
     )
     conn.commit()
     return get_settings(conn, user_id)
+
+
+def get_user_overview(conn: sqlite3.Connection, user_id: int) -> dict:
+    """User-facing memory state without exposing memory items, markdown text, or file details."""
+    cfg = memory_config(conn)
+    row = ensure_settings_row(conn, user_id)
+    use_on = bool(row["use_memory"])
+    gen_on = bool(row["generate_memory"])
+    pending_conflicts = conn.execute(
+        "SELECT COUNT(*) FROM memory_conflicts WHERE user_id = ? AND status = 'pending'",
+        (user_id,),
+    ).fetchone()[0]
+    return {
+        "platformEnabled": cfg["memoryEnabled"],
+        "enabled": use_on or gen_on,
+        "useMemory": use_on,
+        "generateMemory": gen_on,
+        "pendingConflicts": pending_conflicts,
+        "impacts": switch_impacts(),
+    }
 
 
 def get_overview(conn: sqlite3.Connection, settings: Settings | None, user_id: int) -> dict:
