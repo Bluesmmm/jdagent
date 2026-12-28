@@ -2650,19 +2650,19 @@
     const rows = [setRow("昵称", edit === "nickname" ? `
       <div class="acct-pw">
         <input class="field" id="acct-nickname" maxlength="20" autocomplete="nickname" placeholder="用于助手与管理员对您的称呼" data-draft value="${esc(state.drafts["acct-nickname"] ?? USER.nickname ?? "")}" />
-        <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
-        <button class="pill pill-dark pill-sm" data-action="acct-nickname-save">保存</button>
+        <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="">取消</button>
+        <button class="pill pill-light pill-sm" data-action="acct-nickname-save">保存</button>
       </div>` : `
       <span class="acct-name">${esc(USER.nickname || USER.username)}</span><span class="chip">${USER.admin ? "管理员" : "成员"}</span>
       <span class="acct-acts">
         <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="nickname">修改昵称</button>
-        <button class="pill pill-ghost pill-sm" data-action="acct-logout">退出登录</button>
+        <button class="pill pill-light pill-sm" data-action="acct-logout">退出登录</button>
       </span>`)];
     const signInCount = (USER.email ? 1 : 0) + (USER.github ? 1 : 0) + (USER.hasPassword ? 1 : 0);
     const unbindBtn = (kind, label) => {
       const sure = state.sure === `acct-unbind ${kind}`;
       const sole = signInCount <= 1;
-      return `<button class="pill ${sure ? "pill-dark" : "pill-ghost"} pill-sm" data-action="acct-unbind" data-key="${kind}" ${sole ? `disabled title="请先绑定其他登录方式或设置密码，再解绑当前${label}"` : ""}>${sure ? "确定解绑" : "解绑"}</button>`;
+      return `<button class="pill pill-light pill-sm" data-action="acct-unbind" data-key="${kind}" ${sole ? `disabled title="请先绑定其他登录方式或设置密码，再解绑当前${label}"` : ""}>${sure ? "确定解绑" : "解绑"}</button>`;
     };
     const ways = [];
     if (SIGNIN.email || USER.email) {
@@ -2673,8 +2673,8 @@
           <button class="pill pill-light pill-sm" data-action="bind-email-code" ${step && step.wait ? "disabled" : ""}>${step && step.wait ? `${step.wait} 秒后重新发送` : step && step.sent ? "重新发送" : "获取验证码"}</button>
           ${step && step.sent ? `
             <input class="field" id="bind-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6 位验证码" data-draft value="${draftValue("bind-code")}" />
-            <button class="pill pill-dark pill-sm" data-action="bind-email-verify">确认</button>` : ""}
-          <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
+            <button class="pill pill-light pill-sm" data-action="bind-email-verify">确认</button>` : ""}
+          <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="">取消</button>
         </div>` : `
         <span class="acct-name">${USER.email ? esc(USER.email) : `<span class="acct-meta">尚未绑定，绑定后可使用邮箱验证码登录</span>`}</span>
         <span class="acct-acts">${SIGNIN.email ? `<button class="pill pill-light pill-sm" data-action="acct-edit" data-val="email">${USER.email ? "更换" : "绑定"}</button>` : ""}${USER.email ? unbindBtn("email", "邮箱") : ""}</span>`));
@@ -2688,8 +2688,8 @@
       <div class="acct-pw">
         ${USER.hasPassword ? `<input class="field" id="pw-old" type="password" autocomplete="current-password" placeholder="原密码" data-draft value="${draftValue("pw-old")}" />` : ""}
         <input class="field" id="pw-new" type="password" autocomplete="new-password" placeholder="新密码（不少于 8 位）" data-draft value="${draftValue("pw-new")}" />
-        <button class="pill pill-ghost pill-sm" data-action="acct-edit" data-val="">取消</button>
-        <button class="pill pill-dark pill-sm" data-action="acct-password-save">保存</button>
+        <button class="pill pill-light pill-sm" data-action="acct-edit" data-val="">取消</button>
+        <button class="pill pill-light pill-sm" data-action="acct-password-save">保存</button>
       </div>` : `
       <span class="acct-meta">${USER.hasPassword ? `可使用账号 ${esc(USER.username)} 及密码登录` : "尚未设置密码，设置后可使用账号密码登录"}</span>
       <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="acct-edit" data-val="password">${USER.hasPassword ? "修改密码" : "设置密码"}</button></span>`));
@@ -2716,9 +2716,9 @@
       rows.push(setRow("偏好记忆", `
         ${memMeta}
         <span class="acct-acts mem-acct-acts">
-          ${mem.pendingConflicts > 0 ? `<button type="button" class="pill pill-dark pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
-          <button type="button" class="mem-switch-inline" role="switch" aria-checked="${memOn}" ${memDisabled ? "disabled" : ""} data-action="mem-switch"><span>开启记忆</span><span class="switch ${memOn ? "is-on" : ""}" aria-hidden="true"></span></button>
-          <button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
+          ${mem.pendingConflicts > 0 ? `<button type="button" class="pill pill-light pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
+          <button type="button" class="pill pill-light pill-sm mem-switch-inline" role="switch" aria-checked="${memOn}" ${memDisabled ? "disabled" : ""} data-action="mem-switch"><span>开启记忆</span><span class="switch ${memOn ? "is-on" : ""}" aria-hidden="true"></span></button>
+          <button type="button" class="pill pill-light pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
         </span>`));
     }
     return setGroup("账号", rows);
