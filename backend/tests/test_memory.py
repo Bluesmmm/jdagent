@@ -26,7 +26,7 @@ class Scorer:
         self.asked = []
 
     def chat_json(self, *, purpose, model, messages, **kw):
-        self.asked.append(messages[0]["content"])
+        self.asked.append(messages[0]["content"] + "\n" + (messages[1]["content"] if len(messages) > 1 else ""))
         rid = messages[0]["content"].split("### 简历 ")[1].split("（")[0]
         high = {"direction": 95, "skills": 92, "seniority": 90, "reputation": 85, "freedom": 85, "constraints": 95}
         return model_output(scores={rid: high}, bestResume=rid, directions=[], companyType="")

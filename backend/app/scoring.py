@@ -23,10 +23,9 @@ def own_lists(settings: dict) -> tuple[list[str], list[str]]:
     return list(settings.get("directions") or {}), list(settings.get("companyTypes") or {})
 
 
-def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | None = None, hidden: str = "") -> str:
+def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | None = None) -> str:
     """Everything that is the same for every job, so the provider can cache it. The candidate's own directions,
-    company types and regions come from their settings: the board isn't tied to one profession. `hidden`: what the jobs
-    and companies they hid have in common (memory.for_scoring)."""
+    company types and regions come from their settings: the board isn't tied to one profession."""
     cities = "、".join(c for c, on in settings["cities"].items() if on) or "不限"
     dirs, types = own_lists(settings)
     directions = "、".join(f"{d}（{WEIGHT_LABEL.get(settings['directions'][d], '可接受')}）" for d in dirs) or "（没有写，按求职画像判断）"
@@ -44,9 +43,6 @@ def build_system_prompt(resumes: list[dict], settings: dict, profile: dict | Non
         if profile.get("concerns"):
             lines.append(f"- 最在意：{'、'.join(profile['concerns'])}（打 reputation、freedom 和 constraints 时考虑进去）")
         about = "\n## 候选人自己说的\n" + "\n".join(lines) + "\n"
-    if hidden:
-        about += (f"\n## 候选人隐藏过的岗位与公司\n{hidden}\n新岗位确实符合其中某一条时，按所涉及的维度扣 5–15 分"
-                  "（方向扣 direction，级别扣 seniority，公司、薪资与地点扣 constraints），并在 reasons 里写明；仅仅相似不扣分。\n")
     schema = {
         "directions": ["从目标方向里选 1–3 个"] if dirs else [],
         "companyType": "这家公司属于候选人在意的哪一类公司，只能从公司类型里选一个，都不像就填空字符串",
@@ -90,7 +86,9 @@ oneLine、fitSummary、reasons 都用正式、专业的书面语，不用口语�
 directions 只能取这些值：{"、".join(dirs) or "（留空）"}。companyType 只能取这些值：{"、".join(types) or "（留空）"}。"""
 
 
-def build_user_prompt(job: dict, company: dict) -> str:
+def build_user_prompt(job: dict, company: dict, hidden: str = "", soft_memory: str = "") -> str:
+    """Per-job prompt. `hidden` (memory.for_scoring) and `soft_memory` (soft_memory.for_scoring) live here so the
+    system prompt stays stable for prefix caching."""
     jd = (job.get("description") or "").strip()
     if len(jd) > MAX_JD_CHARS:
         jd = jd[:MAX_JD_CHARS] + "\n……（JD 过长，已截断）"
@@ -103,6 +101,20 @@ def build_user_prompt(job: dict, company: dict) -> str:
     if job.get("salary_raw"):
         lines.append(f"薪资：{job['salary_raw']}")
     lines += ["", "JD：", jd or "（没有正文）"]
+    if hidden:
+        lines += [
+            "",
+            "## 候选人隐藏过的岗位与公司",
+            hidden,
+            "新岗位确实符合其中某一条时，按所涉及的维度扣 5–15 分（方向扣 direction，级别扣 seniority，公司、薪资与地点扣 constraints），并在 reasons 里写明；仅仅相似不扣分。",
+        ]
+    if soft_memory:
+        lines += [
+            "",
+            "## 候选人偏好记忆（参考）",
+            soft_memory,
+            "仅当岗位信息明确涉及上述偏好时，可在相关维度酌情微调 3–8 分并在 reasons 中说明；不要仅因字面相似扣分，硬性条件与简历证据优先。",
+        ]
     return "\n".join(lines)
 
 
@@ -147,11 +159,11 @@ def validate_output(data, resume_ids: list[str], directions: list[str] | None = 
 
 
 def score_job(llm: GLMClient, *, job: dict, company: dict, resumes: list[dict], settings: dict, model: str,
-              profile: dict | None = None, found: dict | None = None, hidden: str = "") -> dict:
-    """`found`: the company's 公司风评 and 自由度 as looked up, for the total. `hidden`: see build_system_prompt."""
+              profile: dict | None = None, found: dict | None = None, hidden: str = "", soft_memory: str = "") -> dict:
+    """`found`: the company's 公司风评 and 自由度 as looked up, for the total. `hidden` and `soft_memory`: see build_user_prompt."""
     messages = [
-        {"role": "system", "content": build_system_prompt(resumes, settings, profile, hidden)},
-        {"role": "user", "content": build_user_prompt(job, company)},
+        {"role": "system", "content": build_system_prompt(resumes, settings, profile)},
+        {"role": "user", "content": build_user_prompt(job, company, hidden=hidden, soft_memory=soft_memory)},
     ]
     ids = [r["id"] for r in resumes]
     dirs, types = own_lists(settings)

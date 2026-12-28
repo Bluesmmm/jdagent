@@ -523,6 +523,7 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     """Score, for one account, the open jobs that wait for it (to_score). Jobs their preferences fold away before
     scoring (place, pay, blocked words …) are skipped unless asked; a job folded away only for its last score is
     scored again. `progress(done, total)` is called as scores come in."""
+    from . import soft_memory
     from .memory import for_scoring
     from .research import scores as found_out
     from .userprefs import get_profile
@@ -537,13 +538,14 @@ def score_pending(conn: sqlite3.Connection, llm: GLMClient, settings: dict, mode
     if limit:
         rows = rows[:limit]
     lists, found, hidden = your_lists(conn, user_id), found_out(conn), for_scoring(conn, user_id)
+    soft_mem = soft_memory.for_scoring(conn, user_id=user_id)
     run_id = start_run(conn, "score")
     scored, failed = 0, []
 
     def attempt(r):
         try:
             return score_job(llm, job=dict(r), company=_company_of(r), resumes=resumes, settings=settings, model=model,
-                             profile=profile, found=found.get(r["company_id"]), hidden=hidden), None
+                             profile=profile, found=found.get(r["company_id"]), hidden=hidden, soft_memory=soft_mem), None
         except (LLMError, ValueError) as exc:
             return None, exc
 

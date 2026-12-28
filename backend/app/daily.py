@@ -99,7 +99,7 @@ PENDING_ENOUGH = 6  # nor while this many are still waiting for its answer
 def run_discover(conn, settings: Settings) -> dict:
     """推荐新公司 for every account that hasn't enough batches waiting (taste.py); and X 博主 in its field while X is on and
     it hasn't enough."""
-    from . import bloggers, memory, taste
+    from . import bloggers, memory, soft_memory, taste
     from .llm import for_user
     from .userprefs import get_profile
 
@@ -108,6 +108,10 @@ def run_discover(conn, settings: Settings) -> dict:
     for uid in memory.gather(conn):  # why things were hidden, where that hasn't been worked out yet
         memory.understand(conn, for_user(GLMClient(settings, conn), uid), settings.analysis_model, settings.analysis_fallback_model, uid,
                           memory.about(conn, uid))
+    try:
+        out["memory"] = soft_memory.catch_up_pending(conn, settings)
+    except Exception as exc:  # noqa: BLE001 - catch-up is best-effort; never block daily discovery
+        out["memory"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
     with web_client(settings) as http:
         for uid in scoring_users(conn):
             llm = for_user(GLMClient(settings, conn), uid)

@@ -28,6 +28,13 @@ DEFAULT_PLATFORM: dict = {
     "agentDefaultMaxOpen": 10,
     "hideRetentionDays": 3,
     "jobMaxAgeDays": 21,
+    "memoryEnabled": True,
+    "memoryMaxLines": 200,
+    "memoryMaxBytes": 25600,
+    "memoryIdleSeconds": 300,
+    "memoryTtlDays": 45,
+    "memoryScoringMaxChars": 800,
+    "memoryDiscoveryMaxChars": 800,
 }
 
 SECRET_FIELDS = ("feishuToken", "xBearerToken")
@@ -118,6 +125,7 @@ def get_platform_config(conn: sqlite3.Connection, settings: Settings) -> dict:
         "agentDefaultMaxOpen": _clamp_int(raw.get("agentDefaultMaxOpen"), DEFAULT_PLATFORM["agentDefaultMaxOpen"], 1, 30),
         "hideRetentionDays": _clamp_int(raw.get("hideRetentionDays"), DEFAULT_PLATFORM["hideRetentionDays"], 1, 90),
         "jobMaxAgeDays": _clamp_int(raw.get("jobMaxAgeDays"), DEFAULT_PLATFORM["jobMaxAgeDays"], 7, 90),
+        **memory_config(conn, raw),
         "secrets": {
             "feishuToken": _mask_secret(raw.get("feishuToken") or None, settings.feishu_token),
             "xBearerToken": _mask_secret(raw.get("xBearerToken") or None, settings.x_bearer_token),
@@ -148,6 +156,18 @@ def save_platform_config(conn: sqlite3.Connection, settings: Settings, payload: 
         raw["hideRetentionDays"] = _clamp_int(payload.get("hideRetentionDays"), DEFAULT_PLATFORM["hideRetentionDays"], 1, 90)
     if "jobMaxAgeDays" in payload:
         raw["jobMaxAgeDays"] = _clamp_int(payload.get("jobMaxAgeDays"), DEFAULT_PLATFORM["jobMaxAgeDays"], 7, 90)
+    if "memoryEnabled" in payload and isinstance(payload.get("memoryEnabled"), bool):
+        raw["memoryEnabled"] = payload["memoryEnabled"]
+    for key, lo, hi in (
+        ("memoryMaxLines", 50, 200),
+        ("memoryMaxBytes", 4096, 25600),
+        ("memoryIdleSeconds", 60, 3600),
+        ("memoryTtlDays", 7, 180),
+        ("memoryScoringMaxChars", 200, 4000),
+        ("memoryDiscoveryMaxChars", 200, 4000),
+    ):
+        if key in payload:
+            raw[key] = _clamp_int(payload.get(key), DEFAULT_PLATFORM[key], lo, hi)
 
     if payload.get("clearFeishuToken") is True:
         raw.pop("feishuToken", None)
@@ -195,6 +215,21 @@ def job_max_age_days(conn: sqlite3.Connection) -> int:
 def agent_default_max_open(conn: sqlite3.Connection) -> int:
     raw = _read_raw_platform(conn)
     return _clamp_int(raw.get("agentDefaultMaxOpen"), DEFAULT_PLATFORM["agentDefaultMaxOpen"], 1, 30)
+
+
+def memory_config(conn: sqlite3.Connection, raw: dict | None = None) -> dict:
+    """Platform-level soft memory settings with safe defaults and range clamping."""
+    data = _read_raw_platform(conn) if raw is None else raw
+    enabled = data.get("memoryEnabled")
+    return {
+        "memoryEnabled": bool(enabled) if isinstance(enabled, bool) else DEFAULT_PLATFORM["memoryEnabled"],
+        "memoryMaxLines": _clamp_int(data.get("memoryMaxLines"), DEFAULT_PLATFORM["memoryMaxLines"], 50, 200),
+        "memoryMaxBytes": _clamp_int(data.get("memoryMaxBytes"), DEFAULT_PLATFORM["memoryMaxBytes"], 4096, 25600),
+        "memoryIdleSeconds": _clamp_int(data.get("memoryIdleSeconds"), DEFAULT_PLATFORM["memoryIdleSeconds"], 60, 3600),
+        "memoryTtlDays": _clamp_int(data.get("memoryTtlDays"), DEFAULT_PLATFORM["memoryTtlDays"], 7, 180),
+        "memoryScoringMaxChars": _clamp_int(data.get("memoryScoringMaxChars"), DEFAULT_PLATFORM["memoryScoringMaxChars"], 200, 4000),
+        "memoryDiscoveryMaxChars": _clamp_int(data.get("memoryDiscoveryMaxChars"), DEFAULT_PLATFORM["memoryDiscoveryMaxChars"], 200, 4000),
+    }
 
 
 def agent_times_label(conn: sqlite3.Connection | None) -> str:

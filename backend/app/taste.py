@@ -78,6 +78,10 @@ def clean(out: dict, names: list[str]) -> dict | None:
 def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_model: str, user_id: int, about: str = "") -> dict | None:
     """What the companies on the list have in common, worked out again once the list has changed by a tenth (three
     companies at least). None when the list is too short, or the model gave nothing to use."""
+    from . import soft_memory
+
+    if not soft_memory.generate_enabled(conn, user_id):
+        return saved(conn, user_id) if soft_memory.use_enabled(conn, user_id) else None
     companies = listed(conn, user_id)
     if len(companies) < MIN_LISTED:
         return None
@@ -136,11 +140,12 @@ def put_aside(conn: sqlite3.Connection, user_id: int, before: int) -> None:
 
 def overview(conn: sqlite3.Connection, user_id: int) -> dict:
     """推荐新公司 on the page: what the list has in common, the batch to look at, and whether another is being found."""
+    from . import soft_memory
     from .board import company_suggestions
 
     _expire_stale(user_id)
     count = len(listed(conn, user_id))
-    taste = saved(conn, user_id) if count >= MIN_LISTED else None
+    taste = saved(conn, user_id) if (count >= MIN_LISTED and soft_memory.use_enabled(conn, user_id)) else None
     with _lock:
         looking = _looking.get(user_id, "")
         note = _notes.get(user_id, "")

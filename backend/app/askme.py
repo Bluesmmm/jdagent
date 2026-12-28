@@ -464,7 +464,7 @@ FEEDBACK_GUIDE = """把意见转给管理员：用户在评价这个平台本身
 只是问怎么用、或者在改自己的偏好时，不要附反馈块。一个回答最多一个块。"""
 
 
-def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = None) -> str:
+def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = None, query: str = "") -> str:
     from .board import board_jobs
     from .userprefs import get_profile, user_settings
 
@@ -482,9 +482,27 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
     if listed is not None:  # its companies are kept in Feishu: they can be added from here, and are removed there
         follows = (f"保存在用户的飞书名单中，共 {len(listed)} 家：{'、'.join(listed)}。companiesAdd 会把公司写入飞书名单；"
                    "移除公司需由用户在飞书名单中删除对应的行，下一轮更新后生效，不要为此附改动块")
+    from . import soft_memory
     from .memory import for_assistant
 
+    cfg = load_settings()
     hides = for_assistant(conn, uid)
+    soft_mem = soft_memory.for_askme(conn, cfg, uid)
+    recalled = soft_memory.recall_rollouts(conn, uid, query, limit=3)
+    recall_lines = "\n".join(
+        f"- [{(r.get('extracted_at') or '')[:10] or '历史对话'}] {r['summary']}" for r in recalled if r.get("summary")
+    )
+    memory_section = ""
+    if soft_mem:
+        memory_section += (
+            "\n## 历史对话整理的用户偏好记忆（仅供参考，以用户当前消息为准）\n"
+            f"{soft_mem}\n"
+        )
+    if recall_lines:
+        memory_section += (
+            "\n## 相关的历史对话摘要（仅供参考，以用户当前消息为准）\n"
+            f"{recall_lines}\n"
+        )
     name = (user.get("nickname") or "").strip() or user["username"]
     return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词。
 
@@ -505,7 +523,7 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 
 ## 隐藏记录（对方不想看到的公司与岗位，以及原因；推荐与评分均已参考）
 {hides or "暂无"}
-
+{memory_section}
 ## 看板上分数最高的岗位（编号 · 公司 · 岗位 · 城市 · 分数 · 结论 · 一句话；「精选」是看板上最值得投的那一档）
 {describe_jobs(jobs)}
 {f"{chr(10)}## 对方正在问的岗位{chr(10)}{focus}{chr(10)}" if focus else ""}

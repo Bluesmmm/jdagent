@@ -54,6 +54,9 @@
     sun: '<circle cx="12" cy="12" r="4.5"/><line x1="12" y1="1.5" x2="12" y2="3.5"/><line x1="12" y1="20.5" x2="12" y2="22.5"/><line x1="4.2" y1="4.2" x2="5.6" y2="5.6"/><line x1="18.4" y1="18.4" x2="19.8" y2="19.8"/><line x1="1.5" y1="12" x2="3.5" y2="12"/><line x1="20.5" y1="12" x2="22.5" y2="12"/><line x1="4.2" y1="19.8" x2="5.6" y2="18.4"/><line x1="18.4" y1="5.6" x2="19.8" y2="4.2"/>',
     moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
     chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+    chevronLeft: '<polyline points="15 18 9 12 15 6"/>',
+    chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+    info: '<circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>',
     rotate: '<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>',
     play: '<polygon points="6 4 20 12 6 20 6 4"/>',
     fileText: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>',
@@ -154,7 +157,16 @@
     platformCfg: null,
     platformOpen: false,
     platformAdvOpen: false,
-    platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false },
+    platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false, memoryEnabled: true },
+    memory: null,
+    memoryLoading: false,
+    memorySaving: false,
+    memoryRawOpen: false,
+    memoryConfirm: null, // {kind: "use"|"generate"|"clear"|"platform", nextVal}
+    memoryConflicts: [],
+    memoryConflictOpen: false,
+    memoryConflictIdx: 0,
+    memoryConflictBusy: false,
     openSelect: null,
     platformCfgSaving: false,
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
@@ -1884,7 +1896,13 @@
     set("plat-agent-max", cfg.agentDefaultMaxOpen);
     set("plat-hide-days", cfg.hideRetentionDays);
     set("plat-job-age", cfg.jobMaxAgeDays);
-    state.platformCfgFlags = { clearFeishuToken: false, clearXBearerToken: false };
+    set("plat-mem-lines", cfg.memoryMaxLines ?? 200);
+    set("plat-mem-bytes", cfg.memoryMaxBytes ?? 25600);
+    set("plat-mem-idle", cfg.memoryIdleSeconds ?? 300);
+    set("plat-mem-ttl", cfg.memoryTtlDays ?? 45);
+    set("plat-mem-score-chars", cfg.memoryScoringMaxChars ?? 800);
+    set("plat-mem-disc-chars", cfg.memoryDiscoveryMaxChars ?? 800);
+    state.platformCfgFlags = { clearFeishuToken: false, clearXBearerToken: false, memoryEnabled: cfg.memoryEnabled !== false };
   }
   function clearDraftPrefix(prefix) {
     Object.keys(state.drafts).forEach(k => { if (k.startsWith(prefix)) delete state.drafts[k]; });
@@ -2284,7 +2302,14 @@
       agentTimes: parseLines(state.drafts["plat-agent-times"]),
       agentDefaultMaxOpen: num("plat-agent-max", 10),
       hideRetentionDays: num("plat-hide-days", 3),
-      jobMaxAgeDays: num("plat-job-age", 21)
+      jobMaxAgeDays: num("plat-job-age", 21),
+      memoryEnabled: flags.memoryEnabled !== false,
+      memoryMaxLines: num("plat-mem-lines", 200),
+      memoryMaxBytes: num("plat-mem-bytes", 25600),
+      memoryIdleSeconds: num("plat-mem-idle", 300),
+      memoryTtlDays: num("plat-mem-ttl", 45),
+      memoryScoringMaxChars: num("plat-mem-score-chars", 800),
+      memoryDiscoveryMaxChars: num("plat-mem-disc-chars", 800)
     };
     state.platformCfgSaving = true;
     render();
@@ -2296,6 +2321,7 @@
       toast("已保存平台级配置");
       refreshSources(false);
       refreshHides();
+      loadMemory();
     }).catch(err => toast(err.message || "保存平台配置失败")).finally(() => {
       state.platformCfgSaving = false;
       render();
@@ -2346,6 +2372,25 @@
                 <div class="form-2">
                   <label class="form-row"><span>隐藏岗位保留天数</span><input class="field" id="plat-hide-days" type="number" min="1" max="90" data-draft value="${esc(draftOr("plat-hide-days", cfg.hideRetentionDays))}" /></label>
                   <label class="form-row"><span>岗位最大保留天数</span><input class="field" id="plat-job-age" type="number" min="7" max="90" data-draft value="${esc(draftOr("plat-job-age", cfg.jobMaxAgeDays))}" /></label>
+                </div>
+              </div>
+              <div class="plat-group">
+                <div class="plat-group-head"><h3>偏好记忆</h3><p>统一控制全站对话软记忆、隐藏记录归纳与关注公司共同点的开关与容量上限。</p></div>
+                <div class="mem-plat-switch">
+                  <button type="button" class="set-row set-switch mem-inline-switch" role="switch" aria-checked="${flags.memoryEnabled !== false}" data-action="plat-mem-toggle">
+                    <span class="set-label">全站启用偏好记忆<small class="mem-sub">切换前将弹出影响说明；点击下方「保存平台配置」后正式生效</small></span>
+                    <span class="switch ${flags.memoryEnabled !== false ? "is-on" : ""}" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div class="form-3">
+                  <label class="form-row"><span>每人最大行数</span><input class="field" id="plat-mem-lines" type="number" min="20" max="1000" data-draft value="${esc(draftOr("plat-mem-lines", cfg.memoryMaxLines ?? 200))}" /></label>
+                  <label class="form-row"><span>每人最大字节数</span><input class="field" id="plat-mem-bytes" type="number" min="2048" max="102400" data-draft value="${esc(draftOr("plat-mem-bytes", cfg.memoryMaxBytes ?? 25600))}" /></label>
+                  <label class="form-row"><span>静默整理延迟（秒）</span><input class="field" id="plat-mem-idle" type="number" min="30" max="3600" data-draft value="${esc(draftOr("plat-mem-idle", cfg.memoryIdleSeconds ?? 300))}" /></label>
+                </div>
+                <div class="form-3">
+                  <label class="form-row"><span>短期状态保留（天）</span><input class="field" id="plat-mem-ttl" type="number" min="7" max="180" data-draft value="${esc(draftOr("plat-mem-ttl", cfg.memoryTtlDays ?? 45))}" /></label>
+                  <label class="form-row"><span>打分摘要字符上限</span><input class="field" id="plat-mem-score-chars" type="number" min="200" max="4000" data-draft value="${esc(draftOr("plat-mem-score-chars", cfg.memoryScoringMaxChars ?? 800))}" /></label>
+                  <label class="form-row"><span>推荐摘要字符上限</span><input class="field" id="plat-mem-disc-chars" type="number" min="200" max="4000" data-draft value="${esc(draftOr("plat-mem-disc-chars", cfg.memoryDiscoveryMaxChars ?? 800))}" /></label>
                 </div>
               </div>
               <div class="plat-group">
@@ -2812,7 +2857,7 @@
     render();
     if (how !== "replace") window.scrollTo(0, 0);
     if (view === "sources") { refreshSources(false); loadSourcesExtras(); }
-    if (view === "settings") loadMyFeedback();
+    if (view === "settings") { loadMyFeedback(); loadMemory(); }
     if (view === "platform") loadPlatform();
   }
 
@@ -3836,7 +3881,7 @@
     state.footShown = dirty;
   }
 
-  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
+  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["memory", "偏好记忆"], ["account", "账号"], ["feedback", "意见与建议"]];
   function renderSettings() {
     const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
@@ -3859,6 +3904,7 @@
         switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
       ]),
       hidden: renderHides(),
+      memory: renderMemory(),
       account: renderAccountGroup(),
       feedback: renderFeedbackGroup()
     };
@@ -4536,7 +4582,7 @@
     let caret = null;
     try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
 
-    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.platformOpen || state.bloggerPickOpen || state.privacy);
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.platformOpen || state.memoryConfirm || state.memoryConflictOpen || state.bloggerPickOpen || state.privacy);
     document.documentElement.dataset.theme = state.theme;
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
@@ -4549,6 +4595,8 @@
       ${renderSourceModal()}
       ${renderCustomSourcesModal()}
       ${renderPlatformConfigModal()}
+      ${renderMemoryConflictModal()}
+      ${renderMemoryConfirmModal()}
       ${renderBloggerPickModal()}
       ${renderFeishu()}
       ${renderPrivacyDialog()}
@@ -5152,6 +5200,398 @@
     }).catch(() => {});
   }
 
+  /* ---------- 偏好记忆 (soft_memory.py) ---------- */
+  const MEM_TEXT_ENC = typeof TextEncoder === "function" ? new TextEncoder() : null;
+  const DEFAULT_MEM_IMPACTS = {
+    useMemoryOff: {
+      title: "关闭「使用对话记忆」？",
+      effects: [
+        "Ask Me、岗位打分和推荐新公司将停止参考个人记忆文件。",
+        "隐藏记录归纳（共同特征）与关注公司共同点也将停止注入下游提示词。"
+      ],
+      retained: "个人记忆文件不会被删除；求职设置、简历、关注公司和整家屏蔽继续生效。",
+      cost: "不会增加额外费用。"
+    },
+    useMemoryOn: {
+      title: "开启「使用对话记忆」？",
+      effects: [
+        "Ask Me 将读取个人记忆文件（剔除过期短期项）；岗位打分与推荐新公司将注入相关分区摘要。",
+        "隐藏记录归纳与关注公司共同点将恢复注入下游。"
+      ],
+      retained: "不会自动改写您的硬性求职设置，也不会触发历史岗位全量重评。",
+      cost: "仅在 Ask Me、打分与推荐公司请求中增加少量输入 token。"
+    },
+    generateMemoryOff: {
+      title: "关闭「自动提炼对话偏好」？",
+      effects: [
+        "停止在对话静默 5 分钟后或每日补漏时提炼新偏好与检测设置冲突。",
+        "同步停止更新隐藏记录原因猜测与关注公司共同点。"
+      ],
+      retained: "已有记忆文件仍保留，您可继续查看、手动编辑或删除；已记录的隐藏与关注操作照常生效。",
+      cost: "后台将不再产生相应的记忆提炼与归纳模型费用。"
+    },
+    generateMemoryOn: {
+      title: "开启「自动提炼对话偏好」？",
+      effects: [
+        "对话静默 5 分钟后及每日补漏时，将自动提取偏好并检测与硬设置或权重的冲突。",
+        "同步恢复隐藏记录原因猜测与关注公司共同点更新。"
+      ],
+      retained: "遇到与硬设置或权重冲突的偏好时不会静默改写设置，而是弹窗请您确认。",
+      cost: "将使用轻量模型（默认 glm-5.3-flash）处理未完成对话，产生少量模型调用费用。"
+    },
+    platformOff: {
+      title: "关闭全站偏好记忆？",
+      effects: [
+        "所有账号的对话软记忆读取、后台提炼、隐藏归纳与关注公司共同点注入将同时停止。",
+        "用户端两个记忆开关将置灰不可修改。"
+      ],
+      retained: "各账号的记忆文件与硬性求职设置均会保留。",
+      cost: "全站停止产生后台记忆提炼与归纳模型费用。"
+    },
+    platformOn: {
+      title: "开启全站偏好记忆？",
+      effects: ["恢复所有账号按各自开关读取与提炼偏好记忆（含隐藏归纳与公司口味）。"],
+      retained: "此前关闭期间未处理的对话可在下一次定时补漏时逐步处理。",
+      cost: "将恢复相应轻量模型调用费用。"
+    }
+  };
+  function memLineCount(text) {
+    const s = String(text || "");
+    if (!s) return 0;
+    const norm = s.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n$/, "");
+    return norm ? norm.split("\n").length : 0;
+  }
+  function memByteCount(text) {
+    const s = String(text || "");
+    return MEM_TEXT_ENC ? MEM_TEXT_ENC.encode(s).length : s.length;
+  }
+  function memConfirmSpec(confirm) {
+    const impacts = (state.memory && state.memory.impacts) || DEFAULT_MEM_IMPACTS;
+    if (confirm.kind === "clear") {
+      return {
+        title: "清空全部偏好记忆？",
+        effects: [
+          "将永久删除您的个人记忆文件，以及后台记录的对话摘要、待处理冲突和已拒绝项记录。",
+          "后续 Ask Me、岗位打分和推荐新公司将不再带有当前提炼出的偏好。"
+        ],
+        retained: "硬性求职设置、简历、关注公司和整家屏蔽均不受影响。",
+        cost: "不会增加额外费用。",
+        okLabel: "确认清空"
+      };
+    }
+    const key = confirm.kind === "use"
+      ? (confirm.nextVal ? "useMemoryOn" : "useMemoryOff")
+      : confirm.kind === "generate"
+        ? (confirm.nextVal ? "generateMemoryOn" : "generateMemoryOff")
+        : (confirm.nextVal ? "platformOn" : "platformOff");
+    const spec = impacts[key] || DEFAULT_MEM_IMPACTS[key];
+    return { ...spec, okLabel: confirm.nextVal ? "确认开启" : "确认关闭" };
+  }
+  function loadMemory() {
+    if (!API) return Promise.resolve();
+    state.memoryLoading = true;
+    return api("GET", "/api/memory").then(out => {
+      if (!out || typeof out !== "object") return;
+      state.memory = out;
+      if (state.memoryRawOpen && !Object.prototype.hasOwnProperty.call(state.drafts, "mem-raw")) {
+        state.drafts["mem-raw"] = out.markdown || "";
+      }
+      renderWhenIdle();
+    }).catch(() => {}).finally(() => {
+      state.memoryLoading = false;
+    });
+  }
+  function loadMemoryConflicts(autoOpen = false) {
+    if (!API) return Promise.resolve([]);
+    return api("GET", "/api/memory/conflicts").then(out => {
+      const items = (out && Array.isArray(out.items)) ? out.items : [];
+      state.memoryConflicts = items;
+      if (state.memoryConflictIdx >= items.length) state.memoryConflictIdx = 0;
+      if (state.memory) state.memory = { ...state.memory, pendingConflicts: items.length };
+      if (autoOpen && items.length && state.view !== "interview") {
+        state.memoryConflictOpen = true;
+        state.enter = "dialog";
+      }
+      renderWhenIdle();
+      return items;
+    }).catch(() => []);
+  }
+  function applyMemorySetting(kind, nextVal) {
+    const body = kind === "use" ? { useMemory: nextVal } : { generateMemory: nextVal };
+    state.memorySaving = true;
+    render();
+    api("PUT", "/api/memory/settings", body).then(out => {
+      state.memory = out;
+      toast(kind === "use"
+        ? (nextVal ? "已开启使用对话记忆" : "已关闭使用对话记忆")
+        : (nextVal ? "已开启自动提炼对话偏好" : "已关闭自动提炼对话偏好"));
+      refreshHides();
+    }).catch(err => toast(err.message || "更新记忆设置失败")).finally(() => {
+      state.memorySaving = false;
+      render();
+    });
+  }
+  function saveMemoryRaw() {
+    if (!state.memory || state.memorySaving) return;
+    const text = String(state.drafts["mem-raw"] ?? state.memory.markdown ?? "");
+    const limits = state.memory.limits || {};
+    const maxLines = limits.maxLines || 200;
+    const maxBytes = limits.maxBytes || 25600;
+    const lines = memLineCount(text);
+    const bytes = memByteCount(text);
+    if (lines > maxLines) { toast(`超出最大行数上限（当前 ${lines} 行，最多 ${maxLines} 行）`); return; }
+    if (bytes > maxBytes) { toast(`超出最大体积上限（当前 ${bytes} 字节，最多 ${maxBytes} 字节）`); return; }
+    state.memorySaving = true;
+    render();
+    api("PUT", "/api/memory/file", { content: text }).then(out => {
+      state.memory = out;
+      state.drafts["mem-raw"] = out.markdown || "";
+      toast("已保存记忆文件");
+    }).catch(err => toast(err.message || "保存记忆文件失败")).finally(() => {
+      state.memorySaving = false;
+      render();
+    });
+  }
+  function deleteMemoryItem(key) {
+    if (!key || state.memorySaving) return;
+    state.memorySaving = true;
+    render();
+    api("DELETE", `/api/memory/items/${encodeURIComponent(key)}`).then(out => {
+      if (out && out.memory) {
+        state.memory = out.memory;
+        if (state.memoryRawOpen) state.drafts["mem-raw"] = out.memory.markdown || "";
+      }
+      toast("已删除该条偏好，后续不再重复写入");
+    }).catch(err => toast(err.message || "删除失败")).finally(() => {
+      state.memorySaving = false;
+      render();
+    });
+  }
+  function clearMemoryAll() {
+    if (state.memorySaving) return;
+    state.memorySaving = true;
+    render();
+    api("DELETE", "/api/memory/items").then(out => {
+      if (out && out.memory) {
+        state.memory = out.memory;
+        state.drafts["mem-raw"] = out.memory.markdown || "";
+      }
+      state.memoryConflicts = [];
+      state.memoryConflictOpen = false;
+      state.memoryRawOpen = false;
+      toast("已清空全部偏好记忆");
+    }).catch(err => toast(err.message || "清空失败")).finally(() => {
+      state.memorySaving = false;
+      render();
+    });
+  }
+  function resolveMemoryConflict(decision) {
+    const items = state.memoryConflicts;
+    const c = items[state.memoryConflictIdx];
+    if (!c || state.memoryConflictBusy) return;
+    state.memoryConflictBusy = true;
+    render();
+    api("POST", `/api/memory/conflicts/${c.id}/${decision}`).then(res => {
+      const next = items.filter(x => x.id !== c.id);
+      state.memoryConflicts = next;
+      state.memoryConflictIdx = Math.min(state.memoryConflictIdx, Math.max(0, next.length - 1));
+      if (state.memory) state.memory = { ...state.memory, pendingConflicts: next.length };
+      if (decision === "apply") {
+        if (res && res.settings) {
+          const hadDraftDirty = unsavedSettings();
+          const merged = { ...res.settings, following: state.following.map(f => f.name) };
+          setSettings(merged);
+          if (!hadDraftDirty) state.settingsDraft = cloneSettings(state.settings);
+        }
+        toast(res && res.rescore ? "已更新设置，正在对岗位重新评分" : "已更新设置");
+        reloadJobs().then(() => renderWhenIdle());
+        if (res && res.rescore) setTimeout(pollScoring, 1500);
+        loadMemoryConflicts(false).then(fresh => {
+          if (!fresh.length) state.memoryConflictOpen = false;
+          render();
+        });
+      } else {
+        toast("已保留原设置，后续不再重复提醒该冲突");
+        if (!next.length) state.memoryConflictOpen = false;
+      }
+    }).catch(err => {
+      toast(err.message || "处理冲突失败");
+      loadMemoryConflicts(false).then(fresh => {
+        if (!fresh.length) state.memoryConflictOpen = false;
+        render();
+      });
+    }).finally(() => {
+      state.memoryConflictBusy = false;
+      render();
+    });
+  }
+  function memRawStatsHtml(text, maxLines, maxBytes) {
+    const lines = memLineCount(text);
+    const bytes = memByteCount(text);
+    const over = lines > maxLines || bytes > maxBytes;
+    return `<span class="mem-counter ${over ? "is-over" : ""}" id="mem-raw-stats">当前 ${lines} / ${maxLines} 行 · ${bytes} / ${maxBytes} 字节（约 ${(bytes / 1024).toFixed(1)} KB）${over ? " · 已超出上限" : ""}</span>`;
+  }
+  function renderMemory() {
+    if (!API) return "";
+    const m = state.memory;
+    if (!m) {
+      return setGroup("偏好记忆", [
+        `<p class="mem-empty">${state.memoryLoading ? "正在加载偏好记忆…" : "暂无记忆数据"}</p>`
+      ], `<span class="hid-note">从对话中提炼您的软性偏好，与硬性求职设置分开管理。</span>`);
+    }
+    const usage = m.usage || { lines: 0, maxLines: 200, bytes: 0, maxBytes: 25600 };
+    const limits = m.limits || { maxLines: 200, maxBytes: 25600, idleSeconds: 300, ttlDays: 45 };
+    const idleMin = Math.max(1, Math.round((limits.idleSeconds || 300) / 60));
+    const disabled = !m.platformEnabled || state.memorySaving;
+    const pct = Math.min(100, Math.round(Math.max(
+      usage.maxLines ? (usage.lines / usage.maxLines) * 100 : 0,
+      usage.maxBytes ? (usage.bytes / usage.maxBytes) * 100 : 0
+    )));
+    const order = m.sectionOrder || [];
+    const sections = m.sections || {};
+    const totalItems = order.reduce((n, sec) => n + ((sections[sec] || []).length), 0);
+    const rawVal = Object.prototype.hasOwnProperty.call(state.drafts, "mem-raw") ? state.drafts["mem-raw"] : (m.markdown || "");
+    const rawOver = memLineCount(rawVal) > usage.maxLines || memByteCount(rawVal) > usage.maxBytes;
+    const rows = [];
+    if (!m.platformEnabled) {
+      rows.push(`<div class="mem-banner is-warn">管理员已关闭全站偏好记忆，以下开关暂时不可修改。已有记忆文件仍可查看、编辑或删除。</div>`);
+    }
+    if (m.pendingConflicts > 0) {
+      rows.push(`<div class="mem-banner"><span>当前有 <b>${m.pendingConflicts}</b> 条与硬设置或权重冲突的偏好待确认</span><button type="button" class="pill pill-dark pill-sm" data-action="mem-conflict-open">立即处理</button></div>`);
+    }
+    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${!!m.useMemory}" ${disabled ? "disabled" : ""} data-action="mem-switch" data-kind="use"><span class="set-label">使用对话记忆<small class="mem-sub">同时控制隐藏记录归纳与关注公司共同点的下游注入</small></span><span class="switch ${m.useMemory ? "is-on" : ""}" aria-hidden="true"></span></button>`);
+    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${!!m.generateMemory}" ${disabled ? "disabled" : ""} data-action="mem-switch" data-kind="generate"><span class="set-label">自动提炼对话偏好<small class="mem-sub">对话静默 ${idleMin} 分钟后自动整理并每日补漏；同时控制隐藏原因猜测与关注公司共同点更新</small></span><span class="switch ${m.generateMemory ? "is-on" : ""}" aria-hidden="true"></span></button>`);
+    rows.push(`<div class="set-row mem-usage-row">
+      <div class="mem-usage-main">
+        <div class="mem-usage-top"><b>${esc(m.memoryFile || "memory.md")}</b><span>已用 ${usage.lines} / ${usage.maxLines} 行，${usage.bytes} / ${usage.maxBytes} 字节（约 ${(usage.bytes / 1024).toFixed(1)} KB）</span></div>
+        <div class="mem-bar" aria-hidden="true"><i style="width:${pct}%"></i></div>
+      </div>
+      <div class="mem-usage-acts">
+        <button type="button" class="pill pill-light pill-sm" data-action="mem-raw-toggle">${state.memoryRawOpen ? "收起原文" : "编辑原文"}</button>
+        <button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
+      </div>
+    </div>`);
+    if (totalItems === 0) {
+      rows.push(`<p class="mem-empty">暂无提炼出的偏好记忆。您可以在 Ask Me 中说明偏好，对话静默后系统会自动整理。</p>`);
+    } else {
+      order.forEach(sec => {
+        const list = sections[sec] || [];
+        if (!list.length) return;
+        rows.push(`<div class="mem-sec">
+          <div class="mem-sec-head"><b>${esc(sec)}</b><span>${list.length} 条</span></div>
+          <div class="mem-list">${list.map(it => {
+            const meta = [
+              it.expires_at ? `${it.expires_at} 到期` : "",
+              `确认 ${it.count || 1} 次`,
+              it.updated_at || ""
+            ].filter(Boolean).join(" · ");
+            return `<div class="mem-item">
+              <div class="mem-item-main"><p>${esc(it.content)}</p><span>${esc(meta)}</span></div>
+              <button type="button" class="link-btn" data-action="mem-item-del" data-key="${esc(it.norm_key)}" ${state.memorySaving ? "disabled" : ""}>删除</button>
+            </div>`;
+          }).join("")}</div>
+        </div>`);
+      });
+    }
+    if (state.memoryRawOpen) {
+      rows.push(`<div class="mem-raw-box">
+        <div class="mem-raw-head">
+          <b>编辑 ${esc(m.memoryFile || "memory.md")}</b>
+          ${memRawStatsHtml(rawVal, usage.maxLines, usage.maxBytes)}
+        </div>
+        <textarea class="field mem-textarea" id="mem-raw" rows="12" data-draft spellcheck="false" aria-label="记忆文件原文">${esc(rawVal)}</textarea>
+        <div class="mem-raw-acts">
+          <span class="pick-hint">删去某条后会自动加入屏蔽记录，避免后续重复写入。</span>
+          <button type="button" class="pill pill-ghost pill-sm" data-action="mem-raw-reset">恢复已保存</button>
+          <button type="button" class="pill pill-dark pill-sm" id="mem-raw-save" data-action="mem-raw-save" ${state.memorySaving || rawOver ? "disabled" : ""}>${state.memorySaving ? "保存中…" : "保存原文"}</button>
+        </div>
+      </div>`);
+    }
+    return setGroup("偏好记忆", rows, `<span class="hid-note">对话软偏好仅作为参考写入独立文件；遇到与硬性设置或权重冲突的内容时，系统会弹窗请您确认。</span>`);
+  }
+  function renderMemoryConfirmModal() {
+    if (!state.memoryConfirm) return "";
+    const spec = memConfirmSpec(state.memoryConfirm);
+    const enter = state.enter === "dialog" ? "is-entering" : "";
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="mem-confirm-cancel">
+        <div class="dialog dialog-mem ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="mem-confirm-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("info", 20, "", 2.1)}</span>
+            <div><h2 id="mem-confirm-title">${esc(spec.title)}</h2><p>请确认以下影响后再继续操作</p></div>
+            <button type="button" class="icon-btn icon-btn-lg" data-action="mem-confirm-cancel" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="mem-confirm-body">
+            <div class="mem-confirm-blk">
+              <b>受影响的功能</b>
+              <ul>${(spec.effects || []).map(x => `<li>${esc(x)}</li>`).join("")}</ul>
+            </div>
+            <div class="mem-confirm-blk"><b>仍会保留的内容</b><p>${esc(spec.retained || "")}</p></div>
+            <div class="mem-confirm-blk"><b>费用影响</b><p>${esc(spec.cost || "")}</p></div>
+          </div>
+          <div class="dialog-foot plat-cfg-foot">
+            <div class="plat-cfg-acts">
+              <button type="button" class="pill pill-light" data-action="mem-confirm-cancel">取消</button>
+              <button type="button" class="pill pill-dark" data-action="mem-confirm-ok">${esc(spec.okLabel || "确认")}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+  function renderMemoryConflictModal() {
+    if (!state.memoryConflictOpen || !state.memoryConflicts.length) return "";
+    const list = state.memoryConflicts;
+    const idx = Math.min(state.memoryConflictIdx, list.length - 1);
+    const c = list[idx];
+    const enter = state.enter === "dialog" ? "is-entering" : "";
+    const targetTitle = c.targetName ? `${c.settingLabel} · ${c.targetName}` : c.settingLabel;
+    const imp = c.impact || {};
+    const tags = [];
+    if (imp.recomputeTotal) tags.push("重算总分");
+    if (imp.foldedDelta > 0) tags.push(`新增折叠 ${imp.foldedDelta} 个可见岗位`);
+    else if (imp.foldedDelta < 0) tags.push(`恢复 ${Math.abs(imp.foldedDelta)} 个岗位`);
+    if (imp.rescore) tags.push("触发重新打分");
+    if (!tags.length && c.impactNote) tags.push(c.impactNote);
+    const ts = c.createdAt ? String(c.createdAt).slice(0, 16).replace("T", " ") : "";
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="mem-conflict-later">
+        <div class="dialog dialog-mem ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="mem-conflict-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("sliders", 20, "", 2.1)}</span>
+            <div><h2 id="mem-conflict-title">检测到偏好与当前设置冲突</h2><p>系统不会自动改写您的设置，请决定是否更新</p></div>
+            <button type="button" class="icon-btn icon-btn-lg" data-action="mem-conflict-later" aria-label="稍后处理">${icon("x", 18)}</button>
+          </div>
+          <div class="mem-conflict-body">
+            <div class="mem-conflict-meta">
+              <b>${esc(targetTitle)}</b>
+              ${list.length > 1 ? `<span class="mem-stepper">
+                <button type="button" class="icon-btn" data-action="mem-conflict-prev" ${idx <= 0 ? "disabled" : ""} aria-label="上一条">${icon("chevronLeft", 15, "", 2.4)}</button>
+                <em>${idx + 1} / ${list.length}</em>
+                <button type="button" class="icon-btn" data-action="mem-conflict-next" ${idx >= list.length - 1 ? "disabled" : ""} aria-label="下一条">${icon("chevronRight", 15, "", 2.4)}</button>
+              </span>` : ""}
+            </div>
+            <div class="mem-diff">
+              <div class="mem-diff-col"><span>当前设置</span><b>${esc(c.currentLabel || "未设置")}</b></div>
+              <span class="mem-diff-arrow" aria-hidden="true">→</span>
+              <div class="mem-diff-col is-next"><span>建议改为</span><b>${esc(c.suggestedLabel || "")}</b></div>
+            </div>
+            ${c.summary ? `<p class="mem-conflict-sum">${esc(c.summary)}</p>` : ""}
+            ${c.evidenceQuote ? `<blockquote class="mem-quote">${esc(c.evidenceQuote)}${ts ? `<cite>${esc(ts)}</cite>` : ""}</blockquote>` : ""}
+            ${tags.length ? `<div class="mem-impact-tags">${tags.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+          </div>
+          <div class="dialog-foot plat-cfg-foot">
+            <button type="button" class="pill pill-ghost" data-action="mem-conflict-later">稍后处理</button>
+            <div class="plat-cfg-acts">
+              <button type="button" class="pill pill-light" data-action="mem-conflict-keep" ${state.memoryConflictBusy ? "disabled" : ""}>保留原设置</button>
+              <button type="button" class="pill pill-dark" data-action="mem-conflict-apply" ${state.memoryConflictBusy ? "disabled" : ""}>${state.memoryConflictBusy ? "处理中…" : "更新设置"}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
   function renderHides() {
     const { items, avoid = [], thinking } = state.hides;
     const days = Number(state.hides.retentionDays) || 3;
@@ -5658,6 +6098,86 @@
         break;
       case "plat-cfg-save":
         savePlatformConfig();
+        break;
+      case "plat-mem-toggle":
+        state.memoryConfirm = { kind: "platform", nextVal: state.platformCfgFlags.memoryEnabled === false };
+        state.enter = "dialog";
+        if (!state.memory) loadMemory();
+        render();
+        break;
+      case "mem-switch":
+        if (!state.memory || !state.memory.platformEnabled) break;
+        state.memoryConfirm = {
+          kind: el.dataset.kind,
+          nextVal: el.dataset.kind === "use" ? !state.memory.useMemory : !state.memory.generateMemory
+        };
+        state.enter = "dialog";
+        render();
+        break;
+      case "mem-clear-open":
+        state.memoryConfirm = { kind: "clear", nextVal: false };
+        state.enter = "dialog";
+        render();
+        break;
+      case "mem-confirm-cancel":
+        state.memoryConfirm = null;
+        render();
+        break;
+      case "mem-confirm-ok": {
+        const c = state.memoryConfirm;
+        state.memoryConfirm = null;
+        if (!c) { render(); break; }
+        if (c.kind === "platform") {
+          state.platformCfgFlags = { ...state.platformCfgFlags, memoryEnabled: !!c.nextVal };
+          render();
+        } else if (c.kind === "clear") {
+          clearMemoryAll();
+        } else {
+          applyMemorySetting(c.kind, !!c.nextVal);
+        }
+        break;
+      }
+      case "mem-raw-toggle":
+        state.memoryRawOpen = !state.memoryRawOpen;
+        if (state.memoryRawOpen && state.memory) state.drafts["mem-raw"] = state.memory.markdown || "";
+        render();
+        break;
+      case "mem-raw-reset":
+        if (state.memory) state.drafts["mem-raw"] = state.memory.markdown || "";
+        render();
+        break;
+      case "mem-raw-save":
+        saveMemoryRaw();
+        break;
+      case "mem-item-del":
+        deleteMemoryItem(el.dataset.key);
+        break;
+      case "mem-conflict-open":
+        state.enter = "dialog";
+        if (state.memoryConflicts.length) {
+          state.memoryConflictOpen = true;
+          render();
+        } else {
+          loadMemoryConflicts(true);
+        }
+        break;
+      case "mem-conflict-later":
+        state.memoryConflictOpen = false;
+        render();
+        break;
+      case "mem-conflict-prev":
+        state.memoryConflictIdx = Math.max(0, state.memoryConflictIdx - 1);
+        render();
+        break;
+      case "mem-conflict-next":
+        state.memoryConflictIdx = Math.min(state.memoryConflicts.length - 1, state.memoryConflictIdx + 1);
+        render();
+        break;
+      case "mem-conflict-keep":
+        resolveMemoryConflict("keep");
+        break;
+      case "mem-conflict-apply":
+        resolveMemoryConflict("apply");
         break;
       case "login-go":
         if (state.login) {
@@ -6236,6 +6756,14 @@
       return;
     }
     if (t.dataset && "draft" in t.dataset) state.drafts[t.id] = t.value;
+    if (t.id === "mem-raw" && state.memory) {
+      const usage = state.memory.usage || { maxLines: 200, maxBytes: 25600 };
+      const statsEl = document.getElementById("mem-raw-stats");
+      if (statsEl) statsEl.outerHTML = memRawStatsHtml(t.value, usage.maxLines, usage.maxBytes);
+      const saveBtn = document.getElementById("mem-raw-save");
+      if (saveBtn) saveBtn.disabled = state.memorySaving || memLineCount(t.value) > usage.maxLines || memByteCount(t.value) > usage.maxBytes;
+      return;
+    }
     if (t.id === "chat-input") autoGrow(t);
     if (t.id === "set-salary") {
       const pct = Math.max(0, Math.min(100, Number(t.value) || 0));
@@ -6576,9 +7104,10 @@
     if (state.view === "interview") startInterview(false);
     else pollScoring();
   }
+  if (API && PROFILE.onboarded && state.view !== "interview") loadMemoryConflicts(true);
   if (API && PROFILE.onboarded && USER && !USER.tourSeen && state.view === "board") {
     setTimeout(() => {
-      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.sourceModal && !state.privacy && !state.asking) {
+      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.sourceModal && !state.privacy && !state.asking && !state.memoryConflictOpen && !state.memoryConfirm) {
         startTour(false);
       }
     }, 450);

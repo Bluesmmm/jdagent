@@ -511,6 +511,62 @@ CREATE TABLE IF NOT EXISTS custom_sources (
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
+
+-- Per-account soft memory switches and safe filename binding (body lives in <db_dir>/memories/<memory_file>).
+CREATE TABLE IF NOT EXISTS memory_settings (
+  user_id         INTEGER PRIMARY KEY,
+  use_memory      INTEGER NOT NULL DEFAULT 1,
+  generate_memory INTEGER NOT NULL DEFAULT 1,
+  memory_file     TEXT NOT NULL UNIQUE,
+  updated_at      TEXT NOT NULL
+);
+
+-- Incremental per-conversation summaries and extraction watermarks for Ask Me / interview dialogues.
+CREATE TABLE IF NOT EXISTS memory_rollouts (
+  conversation_id   INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id           INTEGER NOT NULL,
+  kind              TEXT NOT NULL,
+  last_message_id   INTEGER NOT NULL DEFAULT 0,
+  summary           TEXT NOT NULL DEFAULT '',
+  candidates        TEXT NOT NULL DEFAULT '[]',
+  contains_external INTEGER NOT NULL DEFAULT 0,
+  status            TEXT NOT NULL DEFAULT 'pending',
+  lease_until       TEXT,
+  error_note        TEXT,
+  extracted_at      TEXT,
+  consolidated_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS memory_rollouts_user_status ON memory_rollouts (user_id, status, extracted_at);
+
+-- Pending and resolved conflicts between soft preferences and hard settings (including direction/companyType weights).
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+  id                     INTEGER PRIMARY KEY,
+  user_id                INTEGER NOT NULL,
+  fingerprint            TEXT NOT NULL,
+  setting_key            TEXT NOT NULL,
+  target_name            TEXT NOT NULL DEFAULT '',
+  current_value          TEXT NOT NULL,
+  suggested_value        TEXT NOT NULL,
+  summary                TEXT NOT NULL,
+  impact_note            TEXT NOT NULL DEFAULT '',
+  evidence_quote         TEXT NOT NULL DEFAULT '',
+  source_conversation_id INTEGER,
+  status                 TEXT NOT NULL DEFAULT 'pending',
+  created_at             TEXT NOT NULL,
+  resolved_at            TEXT,
+  UNIQUE (user_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS memory_conflicts_user_status ON memory_conflicts (user_id, status, created_at);
+
+-- Deleted or promoted preference fingerprints so consolidation never re-adds them.
+CREATE TABLE IF NOT EXISTS memory_suppressed (
+  user_id    INTEGER NOT NULL,
+  norm_key   TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  reason     TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, norm_key)
+);
 """
 
 

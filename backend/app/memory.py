@@ -60,10 +60,14 @@ def expire_hidden_jobs(conn: sqlite3.Connection, days: int | None = None, now: d
     Whole-company hides (whole = 1 and kind IN ('company', 'name')) stay until restored. Returns deleted hides count."""
     keep_days = _retention_days(conn) if days is None else max(1, int(days))
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=keep_days)
-    expired_hides = [
-        r["id"] for r in conn.execute("SELECT id, created_at FROM hides WHERE kind = 'job' AND whole = 0").fetchall()
+    expired_hide_rows = [
+        (r["id"], r["user_id"]) for r in conn.execute("SELECT id, user_id, created_at FROM hides WHERE kind = 'job' AND whole = 0").fetchall()
         if (ts := parse_time(r["created_at"])) is not None and ts < cutoff
     ]
+    expired_hides = [rid for rid, _ in expired_hide_rows]
+    affected_users = sorted({uid for _, uid in expired_hide_rows})
+    prev_rows = {uid: _rows(conn, uid) for uid in affected_users}
+    prev_lessons = {uid: lessons(conn, uid) for uid in affected_users}
     if expired_hides:
         marks = ",".join("?" * len(expired_hides))
         conn.execute(f"DELETE FROM hides WHERE id IN ({marks})", expired_hides)
@@ -79,6 +83,11 @@ def expire_hidden_jobs(conn: sqlite3.Connection, days: int | None = None, now: d
     ]
     for uid, jid in expired_actions:
         conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = 'hide'", (uid, jid))
+    for uid in affected_users:
+        old_known = prev_lessons[uid]
+        if old_known["based_on"] and old_known["based_on"] == _stamp(prev_rows[uid]):
+            new_rows = _rows(conn, uid)
+            _learn(conn, uid, {**old_known, "avoid": old_known["avoid"] if new_rows else [], "based_on": _stamp(new_rows)})
     if expired_hides or expired_actions:
         conn.commit()
     return len(expired_hides)
@@ -296,6 +305,10 @@ def _told(group: list[sqlite3.Row]) -> str:
 
 def for_finding(conn: sqlite3.Connection, user_id: int) -> str:
     """For the prompts that look for new companies: what to keep away from."""
+    from . import soft_memory
+
+    if not soft_memory.use_enabled(conn, user_id):
+        return ""
     groups, avoid = _against(conn, user_id), lessons(conn, user_id)["avoid"]
     if not groups:
         return ""
@@ -305,6 +318,10 @@ def for_finding(conn: sqlite3.Connection, user_id: int) -> str:
 
 def for_scoring(conn: sqlite3.Connection, user_id: int) -> str:
     """For the scoring prompt: what they hid and said why, and what it has in common. Guesses about single ones stay out."""
+    from . import soft_memory
+
+    if not soft_memory.use_enabled(conn, user_id):
+        return ""
     avoid, said = lessons(conn, user_id)["avoid"], []
     for g in _against(conn, user_id):
         row = next((r for r in g if not _why(r)[1]), None)
@@ -316,6 +333,10 @@ def for_scoring(conn: sqlite3.Connection, user_id: int) -> str:
 
 def for_assistant(conn: sqlite3.Connection, user_id: int, limit: int = 30) -> str:
     """For Ask Me: each hidden company with its reason."""
+    from . import soft_memory
+
+    if not soft_memory.use_enabled(conn, user_id):
+        return ""
     lines = []
     for g in _by_company(_rows(conn, user_id))[:limit]:
         why, guessed = next((w for w in map(_why, g) if w[0]), ("", True))
@@ -359,45 +380,50 @@ def _liked(conn: sqlite3.Connection, user_id: int) -> list[str]:
 
 def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_model: str, user_id: int, about: str = "") -> bool:
     """Works out why things were hidden where the person didn't say, and what they have in common. True when that changed."""
-    rows, known = _rows(conn, user_id), lessons(conn, user_id)
-    if known["version"] < GUESS_VERSION:  # guessed by an older prompt: guessed again
-        conn.execute("UPDATE hides SET guess = '' WHERE user_id = ? AND reasons = '[]' AND words = ''", (user_id,))
-        rows, known = _rows(conn, user_id), {**known, "based_on": ""}
-    stamp = _stamp(rows)
-    if not rows or stamp == known["based_on"] and not any(not r["guess"] and _why(r)[1] for r in rows[:MAX_TOLD]):
-        if known["avoid"] and not rows:
+    from . import soft_memory
+
+    with soft_memory.user_file_lock(conn, None, user_id, lock_name=f"hide_{user_id}"):
+        if not soft_memory.generate_enabled(conn, user_id):
+            return False
+        rows, known = _rows(conn, user_id), lessons(conn, user_id)
+        if known["version"] < GUESS_VERSION:  # guessed by an older prompt: guessed again
+            conn.execute("UPDATE hides SET guess = '' WHERE user_id = ? AND reasons = '[]' AND words = ''", (user_id,))
+            rows, known = _rows(conn, user_id), {**known, "based_on": ""}
+        stamp = _stamp(rows)
+        if not rows or stamp == known["based_on"] and not any(not r["guess"] and _why(r)[1] for r in rows[:MAX_TOLD]):
+            if known["avoid"] and not rows:
+                _learn(conn, user_id, {**known, "avoid": [], "based_on": stamp})
+            return False
+        told = [r for r in rows if not _NO_DISLIKE & set(json.loads(r["reasons"]))][:MAX_TOLD]
+        if not told:  # nothing against any of them
             _learn(conn, user_id, {**known, "avoid": [], "based_on": stamp})
-        return False
-    told = [r for r in rows if not _NO_DISLIKE & set(json.loads(r["reasons"]))][:MAX_TOLD]
-    if not told:  # nothing against any of them
-        _learn(conn, user_id, {**known, "avoid": [], "based_on": stamp})
-        return True
-    lines = []
-    for n, r in enumerate(told, 1):
-        why, guessed = _why(r)
-        what = f"岗位「{r['title']}」" if r["title"] else "推荐给他的公司" if r["kind"] == "company" else "他点名不看"
-        lines.append(f"[{n}] {r['company']}{'（未注明公司名称）' if nameless(r['company']) else ''}，{what}" + (f"：{r['about']}" if r["about"] else "") +
-                     (f"。他说明的原因：{why}" if why and not guessed else f"。以前的判断：{why}" if why else "" if r["guess"] else "【请判断】"))
-    prompt = PROMPT.format(about=f"求职者：{about}\n" if about else "", liked="、".join(_liked(conn, user_id)) or "（还没有）", lines="\n".join(lines), unknown=UNKNOWN,
-                           kept=f"以前归纳的是：{'；'.join(known['avoid'])}。仍然成立的保留原文。" if known["avoid"] else "",
-                           refused=f"他已经否定、不要再写的：{'；'.join(known['refused'])}。" if known["refused"] else "")
-    for m in (model, fallback_model):
-        try:
-            out = llm.chat_json(purpose="hide-reasons", model=m, reasoning_effort="low", max_tokens=4096, messages=[{"role": "user", "content": prompt}])
-            why, avoid = dict(out.get("why") or {}), list(out.get("avoid") or [])
-        except (LLMError, AttributeError, TypeError, ValueError):
-            continue
+            return True
+        lines = []
         for n, r in enumerate(told, 1):
-            if r["guess"] or not _why(r)[1]:
+            why, guessed = _why(r)
+            what = f"岗位「{r['title']}」" if r["title"] else "推荐给他的公司" if r["kind"] == "company" else "他点名不看"
+            lines.append(f"[{n}] {r['company']}{'（未注明公司名称）' if nameless(r['company']) else ''}，{what}" + (f"：{r['about']}" if r["about"] else "") +
+                         (f"。他说明的原因：{why}" if why and not guessed else f"。以前的判断：{why}" if why else "" if r["guess"] else "【请判断】"))
+        prompt = PROMPT.format(about=f"求职者：{about}\n" if about else "", liked="、".join(_liked(conn, user_id)) or "（还没有）", lines="\n".join(lines), unknown=UNKNOWN,
+                               kept=f"以前归纳的是：{'；'.join(known['avoid'])}。仍然成立的保留原文。" if known["avoid"] else "",
+                               refused=f"他已经否定、不要再写的：{'；'.join(known['refused'])}。" if known["refused"] else "")
+        for m in (model, fallback_model):
+            try:
+                out = llm.chat_json(purpose="hide-reasons", model=m, reasoning_effort="low", max_tokens=4096, messages=[{"role": "user", "content": prompt}])
+                why, avoid = dict(out.get("why") or {}), list(out.get("avoid") or [])
+            except (LLMError, AttributeError, TypeError, ValueError):
                 continue
-            said = re.sub(r"\s+", " ", str(why.get(str(n)) or "")).strip("。 ")[:40]
-            conn.execute("UPDATE hides SET guess = ? WHERE id = ?", (said or UNKNOWN, r["id"]))
-        now = lessons(conn, user_id)  # the person may have taken one out meanwhile
-        avoid = [a.strip("。 ")[:30] for a in avoid if isinstance(a, str) and len(a.strip()) >= 4]
-        avoid = [a for a in dict.fromkeys(avoid) if a not in now["refused"]][:4]
-        _learn(conn, user_id, {**now, "avoid": avoid if len(_by_company(told)) > 1 else [], "based_on": stamp})
-        return True
-    return False
+            for n, r in enumerate(told, 1):
+                if r["guess"] or not _why(r)[1]:
+                    continue
+                said = re.sub(r"\s+", " ", str(why.get(str(n)) or "")).strip("。 ")[:40]
+                conn.execute("UPDATE hides SET guess = ? WHERE id = ?", (said or UNKNOWN, r["id"]))
+            now = lessons(conn, user_id)  # the person may have taken one out meanwhile
+            avoid = [a.strip("。 ")[:30] for a in avoid if isinstance(a, str) and len(a.strip()) >= 4]
+            avoid = [a for a in dict.fromkeys(avoid) if a not in now["refused"]][:4]
+            _learn(conn, user_id, {**now, "avoid": avoid if len(_by_company(told)) > 1 else [], "based_on": stamp})
+            return True
+        return False
 
 
 def _learn(conn: sqlite3.Connection, user_id: int, now: dict) -> None:
@@ -452,6 +478,10 @@ def start(settings, user_id: int, wait: float = WAIT) -> None:
                 time.sleep(left)
             conn = db.connect(settings.db_path)
             try:
+                from . import soft_memory
+
+                if not soft_memory.generate_enabled(conn, user_id):
+                    return
                 understand(conn, for_user(GLMClient(settings, conn), user_id), settings.analysis_model, settings.analysis_fallback_model,
                            user_id, about(conn, user_id))
             finally:
@@ -473,8 +503,12 @@ def gather(conn: sqlite3.Connection) -> list[int]:
     for r in conn.execute("""SELECT s.user_id, s.id, s.decided_at FROM company_suggestions s WHERE s.status = 'dismissed' AND NOT EXISTS (
                                  SELECT 1 FROM hides h WHERE h.user_id = s.user_id AND h.kind = 'company' AND h.ref = s.id) ORDER BY s.decided_at""").fetchall():
         remember(conn, r["user_id"], "company", r["id"], r["decided_at"])
+    from . import soft_memory
+
     out = []
     for r in conn.execute("SELECT DISTINCT user_id FROM hides").fetchall():
+        if not soft_memory.generate_enabled(conn, r["user_id"]):
+            continue
         known = lessons(conn, r["user_id"])
         if _stamp(_rows(conn, r["user_id"])) != known["based_on"] or known["version"] < GUESS_VERSION:
             out.append(r["user_id"])

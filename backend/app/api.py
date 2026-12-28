@@ -38,6 +38,7 @@ from . import logins
 from . import memory
 from . import research
 from . import signin
+from . import soft_memory
 from . import source_config
 from . import taste
 from . import translate
@@ -727,7 +728,7 @@ def _name_chats(user_id: int) -> None:
 
 
 async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
-    system = askme.chat_system(conn, user, focus_job=job_id)
+    system = askme.chat_system(conn, user, focus_job=job_id, query=text)
     prompt = (text or "（用户上传了附件，请查阅）") + askme.files_block(files)
     visible = askme.Visible()
 
@@ -756,6 +757,10 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
     if refs:
         extra["jobRefs"] = [f"job-{r}" for r in refs[:6]]
     await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（暂无回复）", extra or None)})
+    try:
+        soft_memory.mark_and_schedule(conn, load_settings(), user["id"], cid)
+    except Exception:  # noqa: BLE001 - memory scheduling must not break chat replies
+        log.exception("scheduling soft memory for chat %s", cid)
     _name_chats(user["id"])
 
 
@@ -796,6 +801,10 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
                 await emit({"type": "message", "message": askme.add_message(conn, cid, "user", body.text.strip(), extra)})
                 if conv["kind"] == "interview":
                     await interview_flow.turn(conn, user, cid, body.text.strip(), files, emit)
+                    try:
+                        soft_memory.mark_and_schedule(conn, load_settings(), user["id"], cid)
+                    except Exception:  # noqa: BLE001 - memory scheduling must not break interview replies
+                        log.exception("scheduling soft memory for interview %s", cid)
                 else:
                     if not conv["title"]:
                         conn.execute("UPDATE conversations SET title = ? WHERE id = ?", ((body.text.strip() or files[0]["name"])[:24], cid))
@@ -1032,6 +1041,80 @@ def refuse_trait(body: TraitIn, request: Request, conn=Depends(get_conn)) -> dic
     """One of the 共同特征 isn't so: taken out, and not concluded again."""
     memory.refuse(conn, request.state.user["id"], body.trait)
     return memory.overview(conn, request.state.user["id"])
+
+
+# ---------- 偏好记忆 (soft_memory.py) ----------
+class MemorySettingsIn(BaseModel):
+    useMemory: bool | None = None
+    generateMemory: bool | None = None
+
+
+class MemoryFileIn(BaseModel):
+    content: str = Field(default="", max_length=200_000)
+
+
+@app.get("/api/memory")
+def get_memory(request: Request, conn=Depends(get_conn)) -> dict:
+    return soft_memory.get_overview(conn, load_settings(), request.state.user["id"])
+
+
+@app.put("/api/memory/settings")
+def put_memory_settings(body: MemorySettingsIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    soft_memory.set_settings(conn, uid, use_memory=body.useMemory, generate_memory=body.generateMemory)
+    return soft_memory.get_overview(conn, load_settings(), uid)
+
+
+@app.put("/api/memory/file")
+def put_memory_file(body: MemoryFileIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    try:
+        return soft_memory.save_file_text(conn, load_settings(), uid, body.content)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+@app.delete("/api/memory/items/{norm_key}")
+def delete_memory_item(norm_key: str, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    cfg = load_settings()
+    if not soft_memory.delete_item(conn, cfg, uid, norm_key):
+        raise HTTPException(404, "该记忆条目不存在")
+    return {"ok": True, "memory": soft_memory.get_overview(conn, cfg, uid)}
+
+
+@app.delete("/api/memory/items")
+def clear_memory_items(request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    cfg = load_settings()
+    soft_memory.clear_all(conn, cfg, uid)
+    return {"ok": True, "memory": soft_memory.get_overview(conn, cfg, uid)}
+
+
+@app.get("/api/memory/conflicts")
+def get_memory_conflicts(request: Request, conn=Depends(get_conn)) -> dict:
+    return {"items": soft_memory.list_conflicts(conn, request.state.user["id"])}
+
+
+@app.post("/api/memory/conflicts/{conflict_id}/{decision}")
+def resolve_memory_conflict(conflict_id: int, decision: str, request: Request, conn=Depends(get_conn)) -> dict:
+    if decision not in ("apply", "keep"):
+        raise HTTPException(422, "不支持的处理动作")
+    uid = request.state.user["id"]
+    cfg = load_settings()
+    try:
+        return soft_memory.resolve_conflict(
+            conn,
+            cfg,
+            uid,
+            conflict_id,
+            decision,
+            on_rescore=lambda u: start_user_scoring(cfg, u),
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 class PrefsIn(BaseModel):
@@ -1811,6 +1894,13 @@ class PlatformConfigIn(BaseModel):
     agentDefaultMaxOpen: int | None = None
     hideRetentionDays: int | None = None
     jobMaxAgeDays: int | None = None
+    memoryEnabled: bool | None = None
+    memoryMaxLines: int | None = None
+    memoryMaxBytes: int | None = None
+    memoryIdleSeconds: int | None = None
+    memoryTtlDays: int | None = None
+    memoryScoringMaxChars: int | None = None
+    memoryDiscoveryMaxChars: int | None = None
 
 
 @app.get("/api/admin/platform-config")
