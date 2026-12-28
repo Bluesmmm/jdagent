@@ -3904,7 +3904,7 @@
     state.footShown = dirty;
   }
 
-  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
+  const SET_GROUPS = [["want", "求职意向"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
   function renderSettings() {
     const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
@@ -3920,12 +3920,10 @@
         setRow("地区", ownRow("cities", s, "添加城市或国家")),
         setRow("薪资", salaryCtrl(s)),
         setRow("自由度", wlbCtrl(s)),
-        switchRow("needVisa", "", s.needVisa, "是否提供工签")
-      ], legend),
-      out: setGroup("排除条件", [
+        switchRow("needVisa", "", s.needVisa, "是否提供工签"),
         setRow("关键词屏蔽", tagsCtrl("blocked", s.blocked, "添加关键词或公司")),
         switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
-      ]),
+      ], legend),
       hidden: renderHides(),
       account: renderAccountGroup(),
       feedback: renderFeedbackGroup()
