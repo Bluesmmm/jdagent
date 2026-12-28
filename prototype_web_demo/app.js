@@ -2702,6 +2702,25 @@
     rows.push(setRow("功能教程", `
       <span class="acct-meta">重新浏览看板、筛选、岗位详情${CHAT_APP ? "、数据源与 Ask Me" : "与数据源"}的基本操作</span>
       <span class="acct-acts"><button class="pill pill-light pill-sm" data-action="start-tour">重新查看</button></span>`));
+    const mem = state.memory;
+    if (!mem) {
+      rows.push(setRow("偏好记忆", `<span class="acct-meta">${state.memoryLoading ? "正在加载…" : "暂无数据"}</span>`));
+    } else {
+      const memDisabled = !mem.platformEnabled || state.memorySaving;
+      const memOn = memoryIsOn(mem);
+      const memMeta = !mem.platformEnabled
+        ? `<span class="acct-meta">管理员已关闭</span>`
+        : mem.pendingConflicts > 0
+          ? `<span class="acct-meta">有 ${mem.pendingConflicts} 条冲突待确认</span>`
+          : "";
+      rows.push(setRow("偏好记忆", `
+        ${memMeta}
+        <span class="acct-acts mem-acct-acts">
+          ${mem.pendingConflicts > 0 ? `<button type="button" class="pill pill-dark pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
+          <button type="button" class="mem-switch-inline" role="switch" aria-checked="${memOn}" ${memDisabled ? "disabled" : ""} data-action="mem-switch"><span>开启记忆</span><span class="switch ${memOn ? "is-on" : ""}" aria-hidden="true"></span></button>
+          <button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
+        </span>`));
+    }
     return setGroup("账号", rows);
   }
 
@@ -3885,7 +3904,7 @@
     state.footShown = dirty;
   }
 
-  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["memory", "偏好记忆"], ["account", "账号"], ["feedback", "意见与建议"]];
+  const SET_GROUPS = [["want", "求职意向"], ["out", "排除条件"], ["hidden", "隐藏记录"], ["account", "账号"], ["feedback", "意见与建议"]];
   function renderSettings() {
     const s = state.settingsDraft || (state.settingsDraft = cloneSettings(state.settings));
     const pending = state.prefSuggestions;
@@ -3908,7 +3927,6 @@
         switchRow("agencyFilter", "", s.agencyFilter, "过滤第三方猎头与中介")
       ]),
       hidden: renderHides(),
-      memory: renderMemory(),
       account: renderAccountGroup(),
       feedback: renderFeedbackGroup()
     };
@@ -5355,27 +5373,6 @@
       state.memoryConflictBusy = false;
       render();
     });
-  }
-  function renderMemory() {
-    if (!API) return "";
-    const m = state.memory;
-    if (!m) {
-      return setGroup("偏好记忆", [
-        `<p class="mem-empty">${state.memoryLoading ? "正在加载…" : "暂无数据"}</p>`
-      ]);
-    }
-    const disabled = !m.platformEnabled || state.memorySaving;
-    const on = memoryIsOn(m);
-    const rows = [];
-    if (!m.platformEnabled) {
-      rows.push(`<div class="mem-banner is-warn">管理员已关闭全站偏好记忆，开关暂时不可修改。</div>`);
-    }
-    if (m.pendingConflicts > 0) {
-      rows.push(`<div class="mem-banner"><span>当前有 <b>${m.pendingConflicts}</b> 条与硬设置或权重冲突的偏好待确认</span><button type="button" class="pill pill-dark pill-sm" data-action="mem-conflict-open">立即处理</button></div>`);
-    }
-    rows.push(`<button type="button" class="set-row set-switch" role="switch" aria-checked="${on}" ${disabled ? "disabled" : ""} data-action="mem-switch"><span class="set-label">开启记忆</span><span class="switch ${on ? "is-on" : ""}" aria-hidden="true"></span></button>`);
-    rows.push(setRow("清空记忆", `<button type="button" class="pill pill-ghost pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空</button>`));
-    return setGroup("偏好记忆", rows);
   }
   function renderMemoryConfirmModal() {
     if (!state.memoryConfirm) return "";
