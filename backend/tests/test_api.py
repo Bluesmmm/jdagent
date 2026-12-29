@@ -101,6 +101,8 @@ def test_each_page_has_an_address_of_its_own(tmp_path, monkeypatch):
     client, api = make_app(tmp_path, monkeypatch)
     home = client.get("/").text
     assert '<script src="app.js">' in home  # found from any of them
+    assert '<script src="i18n.js">' in home
+    assert TestClient(api.app).get("/i18n.js").status_code == 200
     for path in ("/sources", "/settings", "/platform"):
         assert client.get(path).text == home, path
         away = TestClient(api.app).get(path, follow_redirects=False)

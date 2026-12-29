@@ -944,15 +944,15 @@
     }).join("");
   }
   function jdBody(job) {
-    if (!API) return job.description ? `<div class="jd-text">${formatJdText(job.description)}</div>` : `<p class="fact-none">暂无原始职位描述。</p>`;
+    if (!API) return job.description ? `<div class="jd-text" data-no-i18n>${formatJdText(job.description)}</div>` : `<p class="fact-none">暂无原始职位描述。</p>`;
     const jd = state.jdByJob[job.id];
     if (!jd || jd.loading) return `<p class="fact-wait"><i class="live-dot"></i>正在读取职位描述</p>`;
     if (!jd.original && !jd.error) return `<p class="fact-none">暂无原始职位描述。</p>`;
     if (jd.needsTranslation && jd.looking) {
-      return `<p class="fact-wait"><i class="live-dot"></i>检测到${esc(jd.langLabel || "外文")}职位描述，正在使用平台模型翻译为中文</p><div class="jd-text is-muted">${formatJdText(jd.original)}</div>`;
+      return `<p class="fact-wait"><i class="live-dot"></i>检测到${esc(jd.langLabel || "外文")}职位描述，正在使用平台模型翻译为中文</p><div class="jd-text is-muted" data-no-i18n>${formatJdText(jd.original)}</div>`;
     }
     if (jd.error && !jd.translated) {
-      return `<div class="jd-bar"><span class="jd-err">${esc(jd.error)}</span><button class="pill pill-light pill-sm" data-action="retry-jd" data-id="${job.id}">重试</button></div>${jd.original ? `<div class="jd-text">${formatJdText(jd.original)}</div>` : ""}`;
+      return `<div class="jd-bar"><span class="jd-err">${esc(jd.error)}</span><button class="pill pill-light pill-sm" data-action="retry-jd" data-id="${job.id}">重试</button></div>${jd.original ? `<div class="jd-text" data-no-i18n>${formatJdText(jd.original)}</div>` : ""}`;
     }
     if (jd.needsTranslation && jd.translated) {
       const orig = !!jd.showOriginal;
@@ -961,7 +961,7 @@
           <span class="jd-meta">${orig ? `当前为${esc(jd.langLabel || "外文")}原文` : `已由${esc(jd.langLabel || "外文")}译为中文`}</span>
           <button class="pill pill-light pill-sm" data-action="set-jd-lang" data-id="${job.id}" data-val="${orig ? "zh" : "orig"}">${orig ? "显示译文" : "显示原文"}</button>
         </div>
-        <div class="jd-text">${formatJdText(orig ? jd.original : jd.translated)}</div>`;
+        <div class="jd-text" data-no-i18n>${formatJdText(orig ? jd.original : jd.translated)}</div>`;
     }
     if (jd.needsTranslation) {
       return `
@@ -969,9 +969,9 @@
           <span class="jd-meta">检测到${esc(jd.langLabel || "外文")}职位描述</span>
           <button class="pill pill-light pill-sm" data-action="translate-jd" data-id="${job.id}">翻译</button>
         </div>
-        <div class="jd-text">${formatJdText(jd.original)}</div>`;
+        <div class="jd-text" data-no-i18n>${formatJdText(jd.original)}</div>`;
     }
-    return `<div class="jd-text">${formatJdText(jd.original)}</div>`;
+    return `<div class="jd-text" data-no-i18n>${formatJdText(jd.original)}</div>`;
   }
   let jdTimer = null;
   function loadJd(id, opts = {}) {
@@ -2870,7 +2870,8 @@
     state.sure = null;
     state.acctEdit = null;
     state.animPage = !reducedMotion && from !== view && !state.tour;
-    document.title = view === "board" ? SITE_TITLE : `${PAGES[view][0]} · ${SITE_TITLE}`;
+    const rawTitle = view === "board" ? SITE_TITLE : `${PAGES[view][0]} · ${SITE_TITLE}`;
+    document.title = window.I18N ? window.I18N.t(rawTitle) : rawTitle;
     if (API && how) history[how === "push" ? "pushState" : "replaceState"](null, "", PAGES[view][1]);
     render();
     if (how !== "replace") window.scrollTo(0, 0);
@@ -3213,14 +3214,14 @@
     if (m.role === "user") {
       return `
         <div class="msg user">
-          ${m.text ? `<div class="msg-bubble">${esc(m.text)}</div>` : ""}
+          ${m.text ? `<div class="msg-bubble" data-no-i18n>${esc(m.text)}</div>` : ""}
           ${m.files && m.files.length ? `<div class="msg-files">${m.files.map(f => `<span class="file-chip is-ready">${icon("fileText", 13)}${esc(f.name)}</span>`).join("")}</div>` : ""}
         </div>`;
     }
     const wide = m.proposal || m.draft || (m.jobRefs && m.jobRefs.length);
     return `
       <div class="msg agent ${wide ? "is-wide" : ""} ${m.error ? "is-error" : ""}">
-        ${m.text ? `<div class="msg-bubble is-rich">${formatText(m.text)}</div>` : ""}
+        ${m.text ? `<div class="msg-bubble is-rich" data-no-i18n>${formatText(m.text)}</div>` : ""}
         ${open && m.choices && m.choices.length ? `
           <div class="choices">${m.choices.map(c => `<button class="choice ${state.picks.has(c) ? "is-on" : ""}" data-action="pick-choice" data-val="${esc(c)}" aria-pressed="${state.picks.has(c)}">${state.picks.has(c) ? icon("check", 13, "", 2.8) : ""}${esc(c)}</button>`).join("")}</div>` : ""}
         ${open && m.upload ? `<button class="pill pill-light pill-sm msg-upload" data-action="attach">${icon("paperclip", 14)}上传简历</button>` : ""}
@@ -3248,7 +3249,7 @@
         ? `<div class="msg agent"><div class="msg-status">${icon("rotate", 13, "spin", 2.2)}${esc(r.status)}</div></div>`
         : `<div class="typing" aria-label="正在回答"><i></i><i></i><i></i></div>`;
     }
-    return `<div class="msg agent"><div class="msg-bubble is-rich" id="reply-text"><div class="reply-t">${formatText(r.text)}</div><span class="caret" aria-hidden="true"></span></div></div>`;
+    return `<div class="msg agent"><div class="msg-bubble is-rich" id="reply-text" data-no-i18n><div class="reply-t">${formatText(r.text)}</div><span class="caret" aria-hidden="true"></span></div></div>`;
   }
 
   function renderServerProposal(m) {
@@ -4282,7 +4283,7 @@
     const fresh = m.isNew ? "is-new" : "";
     if (m.role === "day") return `<div class="chat-day">${esc(m.text)}</div>`;
     if (m.role === "memo") return `<div class="memo ${fresh}">${icon("check", 13, "", 2.6)}${esc(m.text)}</div>`;
-    if (m.role === "user") return `<div class="msg user ${fresh}"><div class="msg-bubble">${esc(m.text)}</div></div>`;
+    if (m.role === "user") return `<div class="msg user ${fresh}"><div class="msg-bubble" data-no-i18n>${esc(m.text)}</div></div>`;
     return `
       <div class="msg agent ${m.proposal || m.email ? "is-wide" : ""} ${fresh}">
         ${m.text ? `<div class="msg-bubble">${esc(m.text)}</div>` : ""}
@@ -4392,7 +4393,7 @@
   // The year has a span of its own: narrow phones leave it out to make room for the buttons.
   function clockParts(d = new Date()) {
     return {
-      date: `<span class="clock-year">${d.getFullYear()} 年 </span>${d.getMonth() + 1} 月 ${d.getDate()} 日`,
+      date: window.I18N ? window.I18N.formatClockDate(d) : `<span class="clock-year">${d.getFullYear()} 年 </span>${d.getMonth() + 1} 月 ${d.getDate()} 日`,
       time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`
     };
   }
@@ -4434,6 +4435,7 @@
             ${state.view === "board" ? `
               <button class="pill pill-light" data-action="open-report" title="查看求职日报">${icon("fileText", 15)}<span class="hide-sm">日报</span></button>
               <button class="pill pill-light" data-action="open-add" title="添加岗位">${icon("plus", 15, "", 2.4)}<span class="hide-sm">添加</span></button>` : ""}
+            <button class="lang-btn" data-action="toggle-lang" data-no-i18n title="${window.I18N && window.I18N.isEn() ? "切换到中文" : "Switch to English"}" aria-label="${window.I18N && window.I18N.isEn() ? "切换到中文" : "Switch to English"}">${window.I18N && window.I18N.isEn() ? "中文" : "EN"}</button>
             <button class="icon-btn icon-btn-lg" data-action="toggle-theme" title="${themeLabel}" aria-label="${themeLabel}">${icon(state.theme === "dark" ? "sun" : "moon", 18)}</button>
           </div>
         </div>
@@ -4631,6 +4633,8 @@
       next.innerHTML = html;
       patchChildren(app, next.content, calm);
     }
+    // Apply translations synchronously so sliding indicators measure active button widths accurately.
+    if (window.I18N && window.I18N.isEn()) window.I18N.apply(app);
 
     document.querySelectorAll("[data-scroll]").forEach(el => {
       const y = scrolls[el.dataset.scroll];
@@ -5441,7 +5445,7 @@
               <div class="mem-diff-col is-next"><span>建议改为</span><b>${esc(c.suggestedLabel || "")}</b></div>
             </div>
             ${c.summary ? `<p class="mem-conflict-sum">${esc(c.summary)}</p>` : ""}
-            ${c.evidenceQuote ? `<blockquote class="mem-quote">${esc(c.evidenceQuote)}${ts ? `<cite>${esc(ts)}</cite>` : ""}</blockquote>` : ""}
+            ${c.evidenceQuote ? `<blockquote class="mem-quote" data-no-i18n>${esc(c.evidenceQuote)}${ts ? `<cite>${esc(ts)}</cite>` : ""}</blockquote>` : ""}
             ${tags.length ? `<div class="mem-impact-tags">${tags.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
           </div>
           <div class="dialog-foot plat-cfg-foot">
@@ -5713,6 +5717,9 @@
         return;
       case "toggle-theme":
         switchTheme(el);
+        break;
+      case "toggle-lang":
+        window.I18N?.toggle();
         break;
       case "set-seg":
         state.seg = el.dataset.val;
@@ -6932,6 +6939,28 @@
   else if (bound === "github" || bound === "github-taken") go("settings", "replace");
   else go("board", "replace"); // every load or refresh when signed in starts on 岗位
   window.addEventListener("popstate", () => { if (state.view !== "interview") go(pageAt(location.pathname), ""); });
+  function syncLangUi() {
+    const rawTitle = state.view === "interview" || state.view === "board"
+      ? SITE_TITLE
+      : `${PAGES[state.view][0]} · ${SITE_TITLE}`;
+    document.title = window.I18N ? window.I18N.t(rawTitle) : rawTitle;
+    const en = !!(window.I18N && window.I18N.isEn());
+    document.querySelectorAll('[data-action="toggle-lang"]').forEach(btn => {
+      btn.textContent = en ? "中文" : "EN";
+      const label = en ? "切换到中文" : "Switch to English";
+      btn.setAttribute("aria-label", label);
+      btn.title = label;
+    });
+    const date = document.querySelector("#clock .clock-date");
+    if (date) date.innerHTML = clockParts().date;
+    requestAnimationFrame(() => {
+      Object.keys(indicatorMemory).forEach(k => delete indicatorMemory[k]);
+      placeIndicators();
+      placeWeightMenu();
+      if (state.tour) placeTour();
+    });
+  }
+  window.I18N?.onChange(syncLangUi);
   tickClock();
   awaitNewCompanies();
   awaitNewBloggers();

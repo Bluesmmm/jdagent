@@ -234,6 +234,8 @@ code { padding: 1px 6px; border-radius: 6px; background: var(--chip); font-famil
 .del-btn.icon-btn:hover { background: none; color: var(--ink); }
 .del-btn.is-sure { background: var(--ink); color: var(--on-dark); }
 .icon-btn-lg { width: 38px; height: 38px; border-radius: var(--r-btn); color: var(--ink-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.lang-btn { height: 38px; min-width: 42px; padding: 0 10px; display: inline-flex; align-items: center; justify-content: center; border-radius: var(--r-btn); color: var(--ink-2); font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; white-space: nowrap; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background-color 0.15s, color 0.15s; }
+.lang-btn:hover { background: var(--hover); color: var(--ink); }
 
 .chip { height: 24px; padding: 0 9px; display: inline-flex; align-items: center; border-radius: 6px; background: var(--chip); color: var(--chip-ink); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
 .v-main { background: var(--accent-soft); color: var(--accent-ink); font-weight: 700; }
@@ -486,6 +488,9 @@ button.sum-row:hover { background: var(--hover); color: var(--ink); }
 .meter-track i { position: absolute; left: 0; right: 0; bottom: 0; border-radius: 5px 5px 2px 2px; background: var(--chart-1); transform-origin: center bottom; }
 .meter.is-weak .meter-track i { background: var(--warn); }
 .meter-label { color: var(--muted); font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
+html[lang="en"] .meters { gap: 4px; }
+html[lang="en"] .meter { width: 32px; }
+html[lang="en"] .meter-label { font-size: 10px; letter-spacing: -0.01em; }
 .meter.is-weak .meter-label { color: var(--warn); }
 .salary { min-width: 0; padding-bottom: 2px; display: grid; gap: 10px; }
 .salary-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
@@ -540,6 +545,7 @@ button.sum-row:hover { background: var(--hover); color: var(--ink); }
 .callout p { margin-top: 6px; color: var(--ink); font-size: 15px; line-height: 1.75; }
 .dims { display: grid; gap: 12px; }
 .dim { display: grid; grid-template-columns: 70px minmax(0, 1fr) 28px 38px; align-items: center; gap: 12px; font-size: 13.5px; }
+html[lang="en"] .dim { grid-template-columns: 128px minmax(0, 1fr) 28px 60px; }
 .dim-name { color: var(--ink-2); font-weight: 600; white-space: nowrap; }
 .dim-track { height: 7px; overflow: hidden; border-radius: 999px; background: var(--chart-track); }
 .dim-track i { display: block; height: 100%; border-radius: 999px; background: var(--chart-1); transform-origin: left center; }
@@ -993,6 +999,9 @@ button.rp-note:hover { transform: translateX(2px); }
 .place-wrap { position: relative; display: inline-flex; align-items: center; }
 .place-input { width: 168px; padding-right: 26px; }
 .place-input:focus { width: 196px; }
+html[lang="en"] .place-input { width: 184px; }
+html[lang="en"] .tag-input[data-own-field="cities"] { width: 164px; }
+html[lang="en"] .tag-input[data-tag-field="blocked"] { width: 196px; }
 .place-caret { position: absolute; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); transition: color 0.15s, background-color 0.15s; }
 .place-caret:hover { color: var(--ink); background: var(--hover); }
 .place-caret .ic { transition: transform 0.18s var(--ease-out); }
@@ -1401,6 +1410,7 @@ button.wel-drop:hover .wel-sheet { transform: rotate(0) translateY(-3px); }
 /* dropping files on the interview or the Ask Me panel */
 .iv[data-drop] { position: relative; }
 [data-drop].is-over::after { content: "松开鼠标即可上传"; position: absolute; inset: 10px; z-index: 6; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: var(--r-lg); background: color-mix(in srgb, var(--bg) 78%, transparent); color: var(--accent-ink); font-size: 15px; font-weight: 700; pointer-events: none; }
+html[lang="en"] [data-drop].is-over::after { content: "Drop file to upload"; }
 
 /* before the first upload: take personal details out first */
 .dialog-privacy { width: min(460px, 100%); }

@@ -56,6 +56,9 @@
     body { margin: 0; min-height: 100vh; min-height: 100dvh; padding: 24px 16px; display: grid; place-items: center; background: var(--bg); color: var(--ink); font-family: var(--font); -webkit-font-smoothing: antialiased; }
     .card { width: min(400px, 100%); padding: 32px 28px 24px; display: grid; gap: 20px; border-radius: 22px; background: var(--tile); box-shadow: var(--shadow); animation: rise 0.45s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
     .head { display: grid; gap: 6px; }
+    .head-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .lang-btn { flex: none; height: 32px; min-width: 44px; padding: 0 10px; border: 1px solid var(--line-strong); border-radius: 9px; background: none; color: var(--ink-2); font: inherit; font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+    .lang-btn:hover { background: rgba(127, 127, 127, 0.08); color: var(--ink); }
     h1 { margin: 0; font-family: var(--serif); font-size: 28px; font-weight: 600; letter-spacing: 0.01em; }
     .head p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.6; }
     [hidden] { display: none !important; }
@@ -100,7 +103,10 @@
 <body>
   <main class="card">
     <div class="head">
-      <h1 id="title">登录</h1>
+      <div class="head-row">
+        <h1 id="title">登录</h1>
+        <button class="lang-btn" type="button" id="lang-toggle" data-no-i18n aria-label="Switch to English" title="Switch to English">EN</button>
+      </div>
       <p id="sub">欢迎使用您的专属求职助手</p>
     </div>
 
@@ -169,9 +175,22 @@
 
     <div class="msg ok" id="done" hidden></div>
   </main>
+  <script src="/i18n.js"></script>
   <script>
     (() => {
       const $ = id => document.getElementById(id);
+      const syncLangBtn = () => {
+        const btn = $("lang-toggle");
+        if (!btn || !window.I18N) return;
+        const en = window.I18N.isEn();
+        btn.textContent = en ? "中文" : "EN";
+        const label = en ? "切换到中文" : "Switch to English";
+        btn.setAttribute("aria-label", label);
+        btn.title = label;
+      };
+      $("lang-toggle")?.addEventListener("click", () => window.I18N?.toggle());
+      window.I18N?.onChange(syncLangBtn);
+      syncLangBtn();
       const TABS = ["email", "github", "password"];
       let methods = { email: false, github: false, password: true };
       let tab = "password";

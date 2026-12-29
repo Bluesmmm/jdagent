@@ -71,7 +71,7 @@ from .pipeline import (add_manual, load_resumes, mark_for_rescoring, pending_cou
 from .prefs import clean_input, new_names
 
 FRONTEND_DIR = Path(os.environ.get("FRONTEND_DIR", BACKEND_DIR.parent / "prototype_web_demo"))
-PUBLIC_PATHS = {"/login", "/api/auth/login", "/api/auth/signup", "/api/auth/methods", "/api/auth/address",
+PUBLIC_PATHS = {"/login", "/i18n.js", "/api/auth/login", "/api/auth/signup", "/api/auth/methods", "/api/auth/address",
                 "/api/auth/email/code",
                 "/api/auth/email/verify", "/api/auth/github/start", "/api/auth/github/callback", "/api/auth/finish",
                 "/favicon.svg", "/favicon.ico", "/apple-touch-icon.png"}
