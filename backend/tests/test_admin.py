@@ -106,3 +106,87 @@ def test_the_same_thing_done_again_right_after_shows_once(board):
     assert [(e["what"], e.get("times")) for e in events] == [("登录", None), ("上传文件", None), ("登录", 3)]
     call(conn, "2026-12-18T08:00:00+00:00", "ocr", 0.0004, member)  # rounds to ¥0.00: not a row of 钱花在哪
     assert admin.overview(conn, boss, now=NOW)["spendByPurpose"] == []
+
+
+def test_runs_and_events_paginate_past_the_initial_page(tmp_path, monkeypatch):
+    monkeypatch.setenv("APP_DB", str(tmp_path / "p.db"))
+    from app import api
+
+    monkeypatch.setattr(api, "throttle", Throttle())
+    conn = db.connect(tmp_path / "p.db")
+    boss = create_user(conn, "Boss", "admin-password-1", admin=True)
+    member = create_user(conn, "mia", "member-password-1", nickname="米娅")
+
+    # 30 finished non-score runs + 1 score run (excluded from list & total) + 1 unfinished run (excluded)
+    for i in range(30):
+        rid = start_run(conn, "x")
+        finish_run(conn, rid, True, {"fetched": i, "jobs": 1, "new": 0})
+    sid = start_run(conn, "score")
+    finish_run(conn, sid, True, {"scored": 2, "failed": [], "user_id": member})
+    start_run(conn, "collect")
+
+    # 250 raw events collapsing across >100-row batch boundary and >40 collapsed rows
+    # Oldest: 2 uploads, then 220 consecutive identical logins (exceeds old LIMIT 200), then 42 distinct uploads
+    db.log_event(conn, member, "upload", "oldest-a")
+    db.log_event(conn, member, "upload", "oldest-b")
+    for _ in range(220):
+        db.log_event(conn, member, "login", "账号密码")
+    for i in range(42):
+        db.log_event(conn, member, "upload", f"file-{i}")
+
+    client = TestClient(api.app)
+    client.post("/api/auth/login", json={"username": "mia", "password": "member-password-1"})
+    assert client.get("/api/admin/runs").status_code == 403
+    assert client.get("/api/admin/events").status_code == 403
+
+    adm = TestClient(api.app)
+    adm.post("/api/auth/login", json={"username": "Boss", "password": "admin-password-1"})
+    ov = adm.get("/api/admin/overview").json()
+
+    # Runs: page 1 has 24, total 30, page 2 has remaining 6 with zero overlap
+    assert len(ov["runs"]) == 24 and ov["runsTotal"] == 30 and ov["runsHasMore"] is True
+    r2 = adm.get(f"/api/admin/runs?before_id={ov['runsNextBeforeId']}&limit=30").json()
+    assert len(r2["items"]) == 6 and r2["hasMore"] is False and r2["nextBeforeId"] is None
+    all_run_ids = [r["id"] for r in ov["runs"]] + [r["id"] for r in r2["items"]]
+    assert len(all_run_ids) == 30 and len(set(all_run_ids)) == 30
+    assert "检索 29 条" in ov["runs"][0]["detail"] and "检索 0 条" in r2["items"][-1]["detail"]
+
+    # Limit clamping
+    assert len(adm.get("/api/admin/runs?limit=500").json()["items"]) == 30
+    assert len(adm.get("/api/admin/runs?limit=0").json()["items"]) == 1
+
+    # Events: 2 login events + 42 uploads + 220 identical logins + 2 oldest uploads = 266 total.
+    # Page 1 has 40 collapsed items (Boss login, mia login, file-41 .. file-4);
+    # Page 2 keeps the remaining uploads and the 220-login streak intact.
+    assert len(ov["events"]) == 40 and ov["eventsTotal"] == 266 and ov["eventsHasMore"] is True
+    assert ov["events"][0]["what"] == "登录" and ov["events"][2]["detail"] == "file-41" and ov["events"][-1]["detail"] == "file-4"
+    e2 = adm.get(f"/api/admin/events?before_id={ov['eventsNextBeforeId']}&limit=40").json()
+    assert e2["hasMore"] is False and e2["nextBeforeId"] is None
+    assert [(e["what"], e["detail"], e.get("times")) for e in e2["items"]] == [
+        ("上传文件", "file-3", None),
+        ("上传文件", "file-2", None),
+        ("上传文件", "file-1", None),
+        ("上传文件", "file-0", None),
+        ("登录", "账号密码", 220),
+        ("上传文件", "oldest-b", None),
+        ("上传文件", "oldest-a", None),
+    ]
+    assert sum(e.get("times", 1) for e in ov["events"] + e2["items"]) == ov["eventsTotal"]
+    conn.close()
+
+
+def test_events_pagination_never_splits_a_streak_at_page_boundary(board):
+    conn, boss, member = board
+    for _ in range(3):
+        db.log_event(conn, member, "login", "A")
+    for _ in range(2):
+        db.log_event(conn, member, "upload", "B")
+    db.log_event(conn, member, "login", "C")
+
+    p1 = admin.list_events(conn, limit=1)
+    assert [(e["detail"], e.get("times")) for e in p1["items"]] == [("C", None)] and p1["hasMore"] is True
+    p2 = admin.list_events(conn, before_id=p1["nextBeforeId"], limit=1)
+    assert [(e["detail"], e.get("times")) for e in p2["items"]] == [("B", 2)] and p2["hasMore"] is True
+    p3 = admin.list_events(conn, before_id=p2["nextBeforeId"], limit=1)
+    assert [(e["detail"], e.get("times")) for e in p3["items"]] == [("A", 3)] and p3["hasMore"] is False
+    assert p3["nextBeforeId"] is None

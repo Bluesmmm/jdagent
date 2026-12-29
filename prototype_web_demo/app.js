@@ -172,6 +172,9 @@
     live: null, // the server browser's page shown in that popup: {key, mode, ws, frame, status, message}
     platform: null, // the 平台 page's numbers (admins), loaded when it opens
     platformTab: "spend", // which day series its chart shows: spend | jobs | asks
+    platformGen: 0,
+    runsLoading: false,
+    eventsLoading: false,
     replyId: null, // the 意见 an admin is answering on the 平台 page
     myFeedback: null, // your 意见与建议 and the replies, loaded when 设置 opens
     acctEdit: null, // the 账号 row being changed in 设置: nickname | email | password
@@ -2834,6 +2837,9 @@
       if (!data) return;
       const fresh = !state.platform;
       state.platform = data;
+      state.platformGen += 1;
+      state.runsLoading = false;
+      state.eventsLoading = false;
       USER.pendingAccounts = data.accountsCount.pending;
       if (state.view === "platform") {
         if (fresh) state.animPage = !reducedMotion;
@@ -2843,6 +2849,59 @@
         api("POST", "/api/admin/feedback/seen").then(() => { USER.newFeedback = 0; }).catch(() => {});
       }
     }).catch(err => toast(err.message || "平台数据加载失败"));
+  }
+  function loadMoreRuns() {
+    const base = state.platform;
+    const gen = state.platformGen;
+    if (!PLATFORM || !base || state.runsLoading || !base.runsHasMore || !base.runsNextBeforeId) return;
+    state.runsLoading = true;
+    render();
+    api("GET", `/api/admin/runs?before_id=${encodeURIComponent(base.runsNextBeforeId)}&limit=30`).then(res => {
+      if (state.platformGen !== gen || !state.platform || !res) return;
+      const curPlat = state.platform;
+      const cur = curPlat.runs || [];
+      const seen = new Set(cur.map(x => x.id));
+      state.platform = {
+        ...curPlat,
+        runs: cur.concat((res.items || []).filter(x => !seen.has(x.id))),
+        runsTotal: res.total,
+        runsHasMore: res.hasMore,
+        runsNextBeforeId: res.nextBeforeId,
+      };
+    }).catch(err => toast(err.message || "加载更早记录失败")).finally(() => {
+      if (state.platformGen === gen) state.runsLoading = false;
+      if (state.view === "platform") render();
+    });
+  }
+  function loadMoreEvents() {
+    const base = state.platform;
+    const gen = state.platformGen;
+    if (!PLATFORM || !base || state.eventsLoading || !base.eventsHasMore || !base.eventsNextBeforeId) return;
+    state.eventsLoading = true;
+    render();
+    api("GET", `/api/admin/events?before_id=${encodeURIComponent(base.eventsNextBeforeId)}&limit=40`).then(res => {
+      if (state.platformGen !== gen || !state.platform || !res) return;
+      const curPlat = state.platform;
+      const cur = (curPlat.events || []).slice();
+      (res.items || []).forEach(item => {
+        const last = cur[cur.length - 1];
+        if (last && last.who === item.who && last.what === item.what && last.detail === item.detail) {
+          cur[cur.length - 1] = { ...last, times: (last.times || 1) + (item.times || 1) };
+        } else {
+          cur.push(item);
+        }
+      });
+      state.platform = {
+        ...curPlat,
+        events: cur,
+        eventsTotal: res.total,
+        eventsHasMore: res.hasMore,
+        eventsNextBeforeId: res.nextBeforeId,
+      };
+    }).catch(err => toast(err.message || "加载更早记录失败")).finally(() => {
+      if (state.platformGen === gen) state.eventsLoading = false;
+      if (state.view === "platform") render();
+    });
   }
   const SITE_TITLE = document.title;
   // The pages, each at an address of its own.
@@ -2952,26 +3011,32 @@
         ${renderPlatAccounts(d)}
         <section class="plat-grid plat-logs">
           <article class="plat-card">
-            <div class="plat-card-head"><h2>采集记录</h2><span class="plat-note">最近 ${d.runs.length} 次</span></div>
-            ${d.runs.length ? `<div class="log-list">${d.runs.map(r => {
+            <div class="plat-card-head"><h2>采集记录</h2><span class="plat-note">${typeof d.runsTotal === "number" ? (d.runsHasMore ? `已加载 ${d.runs.length} / 共 ${d.runsTotal} 次` : `共 ${d.runsTotal} 次`) : `最近 ${d.runs.length} 次`}</span></div>
+            ${d.runs.length ? `<div class="log-list" data-scroll="plat-runs">${d.runs.map(r => {
               const [word, tone] = RUN_STATUS[r.status] || RUN_STATUS.ok;
               return `
                 <div class="log-row">
                   <div class="log-main"><b title="${esc(r.label)}">${esc(r.label)}</b><span title="${esc(r.detail)}">${esc(r.detail)}</span></div>
                   <div class="log-side"><span class="src-chip ${tone}">${word}</span><em>${esc(r.ago)}${r.minutes ? ` · ${r.minutes} 分钟` : ""}</em></div>
                 </div>`;
-            }).join("")}</div>` : `<p class="plat-empty">暂无采集记录</p>`}
+            }).join("")}</div>
+            ${d.runsHasMore ? `<div class="log-foot"><button class="pill pill-light pill-sm" data-action="plat-runs-more"${state.runsLoading ? " disabled" : ""}>${state.runsLoading ? "正在加载…" : `加载更早的记录（还有 ${Math.max(0, d.runsTotal - d.runs.length)} 次）`}</button></div>` : `<div class="log-foot"><span class="log-end">已显示全部记录</span></div>`}` : `<p class="plat-empty">暂无采集记录</p>`}
           </article>
           <article class="plat-card">
-            <div class="plat-card-head"><h2>操作记录</h2><span class="plat-note">登录、上传、推送与变更</span></div>
-            ${d.events.length ? `<div class="log-list">${d.events.map(e => {
+            ${(() => {
+              const evShown = d.events.reduce((s, e) => s + (e.times || 1), 0);
+              const evNote = typeof d.eventsTotal === "number" ? (d.eventsHasMore ? `已加载 ${evShown} / 共 ${d.eventsTotal} 条` : `共 ${d.eventsTotal} 条`) : "登录、上传、推送与变更";
+              return `<div class="plat-card-head"><h2>操作记录</h2><span class="plat-note">${evNote}</span></div>
+            ${d.events.length ? `<div class="log-list" data-scroll="plat-events">${d.events.map(e => {
               const what = `${e.what}${e.detail ? `：${e.detail}` : ""}`; // the operation, and what it was done to
               return `
               <div class="log-row">
                 <div class="log-main is-event"><b title="${esc(what)}">${esc(e.what)}${e.detail ? `<em>：${esc(e.detail)}</em>` : ""}${e.times ? ` <small>× ${e.times}</small>` : ""}</b><span title="${esc(e.who)}">${esc(e.who)}</span></div>
                 <div class="log-side"><em>${esc(e.ago)}</em></div>
               </div>`;
-            }).join("")}</div>` : `<p class="plat-empty">暂无记录</p>`}
+            }).join("")}</div>
+            ${d.eventsHasMore ? `<div class="log-foot"><button class="pill pill-light pill-sm" data-action="plat-events-more"${state.eventsLoading ? " disabled" : ""}>${state.eventsLoading ? "正在加载…" : `加载更早的记录（还有 ${Math.max(0, d.eventsTotal - evShown)} 条）`}</button></div>` : `<div class="log-foot"><span class="log-end">已显示全部记录</span></div>`}` : `<p class="plat-empty">暂无记录</p>`}`;
+            })()}
           </article>
         </section>
         ${d.siteWishes.length ? `
@@ -6134,6 +6199,12 @@
       case "plat-tab":
         state.platformTab = el.dataset.val;
         render();
+        break;
+      case "plat-runs-more":
+        loadMoreRuns();
+        break;
+      case "plat-events-more":
+        loadMoreEvents();
         break;
       case "plat-reply":
         state.replyId = id ? Number(id) : null;

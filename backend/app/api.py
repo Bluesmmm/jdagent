@@ -1776,6 +1776,16 @@ def admin_overview(request: Request, conn=Depends(get_conn)) -> dict:
     return admin_page.overview(conn, request.state.user["id"])
 
 
+@app.get("/api/admin/runs")
+def admin_runs(before_id: int | None = None, limit: int = 30, conn=Depends(get_conn)) -> dict:
+    return admin_page.list_runs(conn, before_id=before_id, limit=limit)
+
+
+@app.get("/api/admin/events")
+def admin_events(before_id: int | None = None, limit: int = 40, conn=Depends(get_conn)) -> dict:
+    return admin_page.list_events(conn, before_id=before_id, limit=limit)
+
+
 @app.post("/api/admin/feedback/seen")
 def admin_feedback_seen(conn=Depends(get_conn)) -> dict:
     """The admin looked at the list: new notes become read, and the dot on 平台 goes."""

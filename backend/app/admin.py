@@ -76,6 +76,89 @@ def _run_line(kind: str, summary: dict, names: dict[int, str]) -> tuple[str, str
     return kind, ""
 
 
+def _run_row(r: sqlite3.Row, names: dict[int, str], now: datetime) -> dict:
+    summary = json.loads(r["summary"] or "{}")
+    label, detail = _run_line(r["kind"], summary, names)
+    status = summary.get("status") if r["kind"].startswith("agent:") else ("ok" if r["ok"] else "error")
+    if r["kind"] == "collect" and not r["ok"]:
+        status = "warn"  # some boards failed; the rest were read
+    return {"id": r["id"], "label": label, "detail": detail, "status": status or "ok",
+            "ago": ago(r["finished_at"], now)[0], "minutes": _minutes(r["started_at"], r["finished_at"])}
+
+
+def list_runs(conn: sqlite3.Connection, names: dict[int, str] | None = None, before_id: int | None = None,
+              limit: int = 30, now: datetime | None = None) -> dict:
+    """Finished non-score runs, newest first, with cursor pagination by row id."""
+    now = now or datetime.now(timezone.utc)
+    names = names if names is not None else _names(conn)
+    size = max(1, min(100, int(limit)))
+    total = conn.execute("SELECT COUNT(*) AS n FROM runs WHERE kind != 'score' AND finished_at IS NOT NULL").fetchone()["n"]
+    if before_id is None:
+        rows = conn.execute("""SELECT * FROM runs WHERE kind != 'score' AND finished_at IS NOT NULL
+                               ORDER BY id DESC LIMIT ?""", (size + 1,)).fetchall()
+    else:
+        rows = conn.execute("""SELECT * FROM runs WHERE kind != 'score' AND finished_at IS NOT NULL AND id < ?
+                               ORDER BY id DESC LIMIT ?""", (before_id, size + 1)).fetchall()
+    has_more = len(rows) > size
+    page = rows[:size]
+    return {
+        "items": [_run_row(r, names, now) for r in page],
+        "total": total,
+        "hasMore": has_more,
+        "nextBeforeId": page[-1]["id"] if has_more and page else None,
+    }
+
+
+def list_events(conn: sqlite3.Connection, names: dict[int, str] | None = None, before_id: int | None = None,
+                limit: int = 40, now: datetime | None = None) -> dict:
+    """Activity log with consecutive identical rows collapsed; scans in batches so pages never split a run."""
+    now = now or datetime.now(timezone.utc)
+    names = names if names is not None else _names(conn)
+    size = max(1, min(100, int(limit)))
+    total = conn.execute("SELECT COUNT(*) AS n FROM events").fetchone()["n"]
+    batch_size = max(100, size * 4)
+    cursor = before_id
+    items: list[dict] = []
+    pending_id: int | None = None
+    has_more = False
+    next_before_id: int | None = None
+
+    while True:
+        if cursor is None:
+            rows = conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT ?", (batch_size,)).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM events WHERE id < ? ORDER BY id DESC LIMIT ?",
+                                (cursor, batch_size)).fetchall()
+        if not rows:
+            break
+        for r in rows:
+            line = {"who": names.get(r["user_id"], "已移除的账号"),
+                    "what": EVENT_LABELS.get(r["kind"], r["kind"]),
+                    "detail": r["detail"] or "",
+                    "ago": ago(r["created_at"], now)[0]}
+            last = items[-1] if items else None
+            if last and (last["who"], last["what"], last["detail"]) == (line["who"], line["what"], line["detail"]):
+                last["times"] = last.get("times", 1) + 1
+                pending_id = r["id"]
+                continue
+            if len(items) == size:
+                has_more = True
+                next_before_id = pending_id
+                break
+            items.append(line)
+            pending_id = r["id"]
+        if has_more or len(rows) < batch_size:
+            break
+        cursor = rows[-1]["id"]
+
+    return {
+        "items": items,
+        "total": total,
+        "hasMore": has_more,
+        "nextBeforeId": next_before_id,
+    }
+
+
 def overview(conn: sqlite3.Connection, me: int, now: datetime | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     today = now.astimezone(SGT).date()
@@ -155,16 +238,7 @@ def overview(conn: sqlite3.Connection, me: int, now: datetime | None = None) -> 
     active_today = len(active & {a["id"] for a in accounts if not a["pending"]})
 
     # ---- runs ----
-    runs = []
-    for r in conn.execute("""SELECT * FROM runs WHERE kind != 'score' AND finished_at IS NOT NULL
-                             ORDER BY id DESC LIMIT 24"""):
-        summary = json.loads(r["summary"] or "{}")
-        label, detail = _run_line(r["kind"], summary, names)
-        status = summary.get("status") if r["kind"].startswith("agent:") else ("ok" if r["ok"] else "error")
-        if r["kind"] == "collect" and not r["ok"]:
-            status = "warn"  # some boards failed; the rest were read
-        runs.append({"id": r["id"], "label": label, "detail": detail, "status": status or "ok",
-                     "ago": ago(r["finished_at"], now)[0], "minutes": _minutes(r["started_at"], r["finished_at"])})
+    runs_page = list_runs(conn, names=names, limit=24, now=now)
     scored = dict.fromkeys(keys, 0)
     for r in conn.execute(f"""SELECT {_sgt_day('started_at')} AS day, summary FROM runs
                               WHERE kind = 'score' AND started_at >= ?""", (since,)):
@@ -173,17 +247,7 @@ def overview(conn: sqlite3.Connection, me: int, now: datetime | None = None) -> 
 
     # ---- the activity log: the same thing done again right after shows once, with how many times. Everything in it is
     # done by an account; one without is an account removed since (auth.delete_account keeps its lines, nameless). ----
-    events: list[dict] = []
-    for r in conn.execute("SELECT * FROM events ORDER BY id DESC LIMIT 200"):
-        line = {"who": names.get(r["user_id"], "已移除的账号"),
-                "what": EVENT_LABELS.get(r["kind"], r["kind"]), "detail": r["detail"] or "", "ago": ago(r["created_at"], now)[0]}
-        last = events[-1] if events else None
-        if last and (last["who"], last["what"], last["detail"]) == (line["who"], line["what"], line["detail"]):
-            last["times"] = last.get("times", 1) + 1
-            continue
-        if len(events) == 40:
-            break
-        events.append(line)
+    events_page = list_events(conn, names=names, limit=40, now=now)
 
     return {
         "today": {"spend": round(spend[keys[-1]], 2), "calls": calls[keys[-1]], "failedCalls": failed_today,
@@ -202,8 +266,14 @@ def overview(conn: sqlite3.Connection, me: int, now: datetime | None = None) -> 
         "scoredByDay": [scored[k] for k in keys],
         "spendByPurpose": [{"label": k, "cny": round(v, 2)} for k, v in by_purpose.most_common() if round(v, 2) > 0],
         "accounts": accounts,
-        "runs": runs,
-        "events": events,
+        "runs": runs_page["items"],
+        "runsTotal": runs_page["total"],
+        "runsHasMore": runs_page["hasMore"],
+        "runsNextBeforeId": runs_page["nextBeforeId"],
+        "events": events_page["items"],
+        "eventsTotal": events_page["total"],
+        "eventsHasMore": events_page["hasMore"],
+        "eventsNextBeforeId": events_page["nextBeforeId"],
         "feedback": all_feedback(conn),
         "newFeedback": new_count(conn),
         "siteWishes": site_wishes(conn),

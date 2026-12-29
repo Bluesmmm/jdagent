@@ -1500,6 +1500,8 @@ html[lang="en"] [data-drop].is-over::after { content: "Drop file to upload"; }
 .log-main.is-event b em { color: var(--ink-2); font-style: normal; font-weight: 500; }
 .log-side { flex: none; min-height: 44px; display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-end; gap: 4px; }
 .log-side em { color: var(--muted); font-size: 12px; font-style: normal; line-height: 1.4; white-space: nowrap; }
+.log-foot { min-height: 44px; padding-top: 12px; display: flex; align-items: center; justify-content: center; border-top: 1px solid var(--line); }
+.log-end { color: var(--muted); font-size: 12px; font-weight: 500; }
 .src-chip.muted { background: var(--chip); color: var(--muted); }
 
 /* 意见与建议, as the admins see them */
