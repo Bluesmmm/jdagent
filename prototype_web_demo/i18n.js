@@ -4,9 +4,10 @@
  */
 (() => {
   const STORE_KEY = "jdagent-lang";
-  const ATTRS = ["placeholder", "title", "aria-label", "alt", "data-tip"];
+  const ATTRS = ["placeholder", "title", "aria-label", "alt", "data-tip", "data-label"];
   const SKIP_TAGS = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "SVG", "TEXTAREA", "PRE", "CODE"]);
   const CJK_RE = /[\u4e00-\u9fff]/;
+  const NEEDS_TR_RE = /[\u4e00-\u9fff]|^\s*：/;
 
   const MONTHS_EN = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -464,7 +465,7 @@
     "6 位验证码": "6-digit code",
     "获取验证码": "Send code",
     "账号密码": "Password",
-    "账号": "Username",
+    "账号": "Account",
     "密码": "Password",
     "确认密码": "Confirm password",
     "原密码": "Current password",
@@ -878,8 +879,8 @@
     "隐藏记录": "Hidden History",
     "通过数分钟的问答，重新设定求职偏好": "Redo your preferences with a short Q&A",
     "偏好记忆": "Preference Memory",
-    "开启记忆": "Memory On",
-    "关闭记忆": "Memory Off",
+    "开启记忆": "Turn on memory",
+    "关闭记忆": "Turn off memory",
     "已开启记忆": "Memory enabled",
     "已关闭记忆": "Memory disabled",
     "清空记忆": "Clear memory",
@@ -1028,6 +1029,60 @@
     "多数": "most",
     "，当前折叠数不变": ", hidden count unchanged",
     "，当前折叠数不变（权重变更于下次评分生效）": ", hidden count unchanged (weights apply on next scoring)",
+    "推荐新公司": "Recommended Companies",
+    "配置公司官网": "Configure Company Careers",
+    "公司官网列表": "Company Careers List",
+    "提交": "Submit",
+    "设为成员": "Make member",
+    "设为管理员": "Make admin",
+    "已移除的账号": "Removed account",
+    "提交意见": "Submit feedback",
+    "匹配评分": "Scoring",
+    "公司推荐": "Company picks",
+    "X 招聘帖": "X hiring posts",
+    "为您推荐的公司与博主": "Recommended companies and accounts",
+    "重新浏览看板、筛选、岗位详情、数据源与 Ask Me的基本操作": "Replay the basics of Board, Filters, Job Details, Sources, and Ask Me.",
+    "请求超时，请稍后重试": "Request timed out. Please retry.",
+    "已启用": "Enabled",
+    "已停用": "Disabled",
+    "取消收藏": "Unstar",
+    "收藏": "Star",
+    "恢复显示": "Restore",
+    "已推送至飞书": "Synced to Feishu",
+    "切换到中文": "Switch to Chinese",
+    "招聘": "Hiring",
+    "前往设置查看待确认建议": "Review pending suggestions in Settings",
+    "该公司已有历史岗位，已改为停用": "Company has historical jobs and was disabled instead",
+    "招聘页面链接须为有效的 http(s) 公网地址": "Careers URL must be a valid public http(s) address",
+    "公司名称不能为空": "Company name cannot be empty",
+    "该公司已存在": "Company already exists",
+    "该公司名称已被占用": "Company name is already in use",
+    "浏览服务暂无响应，请稍后重试": "Browser service is unavailable. Please retry.",
+    "页面连接已中断，请重新打开": "Connection closed. Please reopen the page.",
+    "系统异常，请稍后重试": "System error. Please retry.",
+    "该冲突提醒已处理或已失效": "This suggestion has already been resolved or expired",
+    "当前设置已变更或建议值不合法，该提醒已失效": "Settings changed or suggested value is invalid; suggestion expired",
+    "当前环境未配置文件存储目录": "File storage directory is not configured",
+    "非法的记忆文件名": "Invalid memory filename",
+    "记忆文件名不得包含路径分隔符或上级目录": "Memory filename cannot contain path separators or parent references",
+    "记忆文件名格式不合法": "Invalid memory filename format",
+    "记忆文件路径超出允许目录": "Memory file path is outside the allowed directory",
+    "未能从页面内容中识别公司与岗位": "Could not extract company and role from page content",
+    "缺少公司、岗位及页面内容": "Missing company, role, and page content",
+    "数据库": "Database",
+    "环境变量": "Env vars",
+    "页面连接已中断": "Connection closed",
+    "每日": "Daily",
+    "抓取中": "Fetching",
+    "脱敏处理中": "Redacting PII",
+    "正在根据您的偏好进行匹配评分": "Scoring against your preferences",
+    "姓名、电话等个人信息将自动脱敏，原文件不予保存": "Personal details (name, phone, etc.) are redacted automatically; originals are not stored.",
+    "请问主要原因是？后续的推荐与评分将予以参考。": "What's the main reason? Future picks and scores will take this into account.",
+    "回答": "Reply",
+    "审核通过账号": "Approved account",
+    "手动检索 X": "Manual X search",
+    "手动检索招聘网站": "Manual board search",
+    "待审核的人": "Pending review",
   };
 
   // Helper: format RMB wan numbers cleanly (e.g. 90 -> ¥900k, 150 -> ¥1.5M).
@@ -1044,8 +1099,9 @@
     if (!t) return "";
     if (!CJK_RE.test(t)) return t;
     if (EXACT[t]) return EXACT[t];
-    // Handle nested small patterns like `12 万`, `2 小时前`, or `北京/上海`
+    // Handle nested small patterns like `70 万元/年`, `12 万`, `2 小时前`, or `北京/上海`
     for (const [re, fn] of [
+      [/^([\d.]+)\s*万元\/年$/, (_, n) => `¥${fmtWanNum(n)}/yr`],
       [/^(\d+)\s*分钟前$/, (_, n) => `${n}m ago`],
       [/^(\d+)\s*小时前$/, (_, n) => `${n}h ago`],
       [/^(\d+)\s*天前$/, (_, n) => `${n}d ago`],
@@ -1164,7 +1220,8 @@
     [/^检索预览：识别到\s*(\d+)\s*个岗位，名称、地点与职位描述完整$/, (_, n) => `Preview: found ${n} job${n === "1" ? "" : "s"} with complete title, location, and JD`],
     [/^近 7 天每日新增岗位：(.+)$/, (_, rest) => `Daily new jobs (7d): ${rest.replace(/(\d+)\s*个/g, "$1")}`],
     [/^已脱敏\s*(\d+)\s*处$/, (_, n) => `${n} masked`],
-    [/^(.+?)\s*(\d+)\s*处$/, (_, k, n) => (EXACT[k] ? `${EXACT[k]} (${n})` : `${k} (${n})`)],
+    [/^脱敏\s*(\d+)\s*处$/, (_, n) => `Redacted (${n})`],
+    [/^([^：·，、]+?)\s*(\d+)\s*处$/, (_, k, n) => (EXACT[k] ? `${EXACT[k]} (${n})` : `${k} (${n})`)],
 
     // Salary & score
     [/^匹配度：(.+)$/, (_, rest) => `Match: ${rest.split("，").map(p => { const m = p.trim().match(/^(.+?)\s+(\d+)$/); return m ? `${trToken(m[1])} ${m[2]}` : trToken(p.trim()); }).join(", ")}`],
@@ -1178,8 +1235,8 @@
     [/^刻度\s*([\d.–-]+)\s*万$/, (_, r) => `Scale ${r}×10k`],
     [/^最低接受\s*([^（]+?)（涨幅\s*([^）]+)）$/, (_, floor, delta) => `Min ${floor} (${delta})`],
     [/^最低接受\s*(.+)$/, (_, rest) => `Min ${trToken(rest)}`],
-    [/^当前薪资\s*(.+)$/, (_, rest) => `Current ${trToken(rest)}`],
     [/^当前薪资，(.+)$/, (_, u) => `Current salary, ${trToken(u)}`],
+    [/^当前薪资\s*(.+)$/, (_, rest) => `Current ${trToken(rest)}`],
     [/^当前最低接受\s*(.+?)；填写当前薪资后可拖动滑块$/, (_, rest) => `Current min ${trToken(rest)}; enter current salary to use the slider`],
     [/^(.+?)（低于薪资下限\s*([\d.]+)\s*万）$/, (_, tip, m) => `${tip} (below min ${m}×10k)`],
     [/^(.+?)，低于薪资下限\s*([\d.]+)\s*万，(.+)$/, (_, tip, m, s) => `${tip}, below min ${m}×10k, ${translate(s)}`],
@@ -1201,6 +1258,7 @@
     // Sources, modals, and toasts
     [/^正在打开(.+?)…$/, (_, s) => `Opening ${trToken(s)}…`],
     [/^正在解析\s*(\d+)\s*个岗位并评分…$/, (_, n) => `Parsing & scoring ${n} job${n === "1" ? "" : "s"}…`],
+    [/^登录：(.+)$/, (_, s) => `Sign in: ${trToken(s)}`],
     [/^登录(.+)$/, (_, s) => `Sign in to ${trToken(s)}`],
     [/^完成(.+?)安全验证$/, (_, s) => `Complete ${trToken(s)} verification`],
     [/^在(.+?)的页面中输入文字$/, (_, s) => `Type in ${trToken(s)}`],
@@ -1268,21 +1326,24 @@
     [/^请为我撰写一封致\s*(.+?)\s*负责人的邮件$/, (_, co) => `Draft an outreach email to ${co}`],
     [/^请说明「(.+?)」的评分依据，并提供准备建议$/, (_, j) => `Explain the score for "${j}" and prep tips`],
     [/^请说明「(.+?)」岗位的评分依据$/, (_, j) => `Explain the score for "${j}"`],
-    [/^查看\s*(.+)$/, (_, s) => `View ${s}`],
     [/^查看分析：(.+)$/, (_, s) => `View analysis: ${s}`],
+    [/^查看\s*(.+)$/, (_, s) => `View ${s}`],
     [/^关注\s*\+「(.+?)」$/, (_, x) => `Follow +"${x}"`],
     [/^关注\s*−「(.+?)」$/, (_, x) => `Unfollow −"${x}"`],
     [/^删除\s*「(.+?)」$/, (_, x) => `Delete "${x}"`],
     [/^确定删除「(.+?)」$/, (_, x) => `Confirm delete "${x}"`],
-    [/^删除\s*(.+)$/, (_, x) => `Delete ${x}`],
-    [/^移除\s*(.+)$/, (_, x) => `Remove ${x}`],
+    [/^删除\s*(.+)$/, (_, x) => `Delete ${trToken(x)}`],
+    [/^移除账号：(.+)$/, (_, u) => `Remove account: ${u}`],
+    [/^移除账号$/, () => "Remove account"],
+    [/^账号\s*·\s*(\d+)$/, (_, n) => `Accounts · ${n}`],
+    [/^移除\s*(.+)$/, (_, x) => `Remove ${trToken(x)}`],
     [/^取消关注\s*(.+)$/, (_, x) => `Unfollow ${x}`],
     [/^停用(.+)$/, (_, k) => `Disable ${trToken(k)}`],
     [/^启用(.+)$/, (_, k) => `Enable ${trToken(k)}`],
     [/^排除(.+)$/, (_, k) => `Exclude ${trToken(k)}`],
     [/^纳入(.+)$/, (_, k) => `Include ${trToken(k)}`],
-    [/^(.+?)\s*偏好$/, (_, k) => `${trToken(k)} preference`],
     [/^(.+?)\s*·\s*点击选择偏好$/, (_, w) => `${trToken(w)} · click to set weight`],
+    [/^(.+?)\s*偏好$/, (_, k) => `${trToken(k)} preference`],
     [/^已纳入\s*·\s*点击排除$/, () => "Included · click to exclude"],
     [/^已排除\s*·\s*点击纳入$/, () => "Excluded · click to include"],
     [/^已添加\s*·\s*(.+)$/, (_, m) => `Added · ${translate(m)}`],
@@ -1310,6 +1371,32 @@
     [/^尝试次数过多，请在\s*(\d+)\s*分钟后重试$/, (_, m) => `Too many attempts. Try again in ${m} minute${m === "1" ? "" : "s"}.`],
     [/^写入飞书失败：(.+)$/, (_, e) => `Failed to write to Feishu: ${e}`],
     [/^导入失败：(.+)$/, (_, e) => `Import failed: ${e}`],
+    // Additional UI metrics, logs, tooltips, and status patterns
+    [/^(\d{1,2})\/(\d{1,2})\s*·\s*(\d+)\s*个$/, (_, m, d, n) => `${MONTHS_EN[Number(m) - 1] || m} ${Number(d)} · ${n} job${n === "1" ? "" : "s"}`],
+    [/^(方向|技能|职级|风评|自由|条件)\s*(\d+)$/, (_, k, n) => `${trToken(k)} ${n}`],
+    [/^(.+?)\s*·\s*¥([\d.,]+)$/, (_, k, v) => `${trToken(k)} · ¥${v}`],
+    [/^每\s*(\d+)\s*小时$/, (_, n) => `Every ${n}h`],
+    [/^(\d+)\s*分钟$/, (_, n) => `${n} min`],
+    [/^最近\s*(\d+)\s*次$/, (_, n) => `Last ${n} runs`],
+    [/^(\d+)\s*个待审核$/, (_, n) => `${n} pending review`],
+    [/^(\d+)\s*人$/, (_, n) => `${n} user${n === "1" ? "" : "s"}`],
+    [/^·\s*(\d+)\s*次调用失败$/, (_, n) => `· ${n} failed call${n === "1" ? "" : "s"}`],
+    [/^已修改\s*(\d+)\s*项$/, (_, n) => `Modified ${n} item${n === "1" ? "" : "s"}`],
+    [/^手动检索\s*X\s*×\s*(\d+)$/, (_, n) => `Manual X search × ${n}`],
+    [/^手动检索招聘网站：(.+)$/, (_, s) => `Manual board search: ${trToken(s)}`],
+    [/^浏览\s*(\d+)\s*个，收录\s*(\d+)\s*个，查阅\s*(\d+)\s*家公司$/, (_, a, b, c) => `Viewed ${a}, kept ${b}, checked ${c} companies`],
+    [/^检索\s*(\d+)\s*条，其中\s*(\d+)\s*条为招聘信息$/, (_, a, b) => `Scanned ${a}, ${b} hiring posts`],
+    [/^更新\s*(\d+)\s*家，新增岗位\s*(\d+)\s*个，(\d+)\s*家失败$/, (_, a, b, c) => `Updated ${a} companies, ${b} new jobs, ${c} failed`],
+    [/^更新\s*(\d+)\s*家，新增岗位\s*(\d+)\s*个$/, (_, a, b) => `Updated ${a} companies, ${b} new jobs`],
+    [/^(\d{1,2})\s*月\s*(\d{1,2})\s*日\s*·\s*公司官网每\s*(\d+)\s*小时更新一次，X 与招聘网站每日\s*(.+?)\s*更新$/, (_, m, d, h, times) => `${MONTHS_EN[Number(m) - 1] || m} ${Number(d)} · Careers sync every ${h}h; X & job boards daily at ${times.replace(/、/g, ", ")}`],
+    [/^审核通过账号：(.+)$/, (_, u) => `Approved account: ${u}`],
+    [/^上传文件：(.+)$/, (_, f) => `Upload file: ${translate(f)}`],
+    [/^脱敏\s*\((\d+)\)$/, (_, n) => `Redacted (${n})`],
+    [/^，参考\s*(.+)$/, (_, s) => `, e.g. ${joinCities(s)}`],
+    [/^([^、，]+?)(需登录|待验证|已失效)$/, (_, s, st) => `${trToken(s)} ${st === "需登录" ? "sign-in required" : st === "待验证" ? "verification required" : "expired"}`],
+    [/^超出最大行数上限（当前\s*(\d+)\s*行，最多\s*(\d+)\s*行）$/, (_, cur, max) => `Exceeds max line limit (${cur} lines, max ${max})`],
+    [/^超出最大体积上限（当前\s*(\d+)\s*字节，最多\s*(\d+)\s*字节）$/, (_, cur, max) => `Exceeds max size limit (${cur} bytes, max ${max})`],
+    [/^：(.+)$/, (_, rest) => `: ${translate(rest)}`],
   ];
 
   // Safe delimiter-based translation for short UI metadata strings only.
@@ -1328,15 +1415,20 @@
       if (!body.includes(sep)) continue;
       const parts = body.split(sep);
       if (parts.length < 2 || parts.length > 8) continue;
-      const translated = parts.map(p => {
+      const mapped = parts.map(p => {
         const t = p.trim();
-        if (!t || !CJK_RE.test(t)) return p;
+        if (!t || !CJK_RE.test(t)) return { ok: true, hit: false, val: p };
         const hit = translateAtom(t);
-        if (CJK_RE.test(hit)) return null;
-        return hit;
+        if (hit !== t && !CJK_RE.test(hit)) return { ok: true, hit: true, val: hit };
+        return { ok: false, hit: false, val: p };
       });
-      if (translated.every(x => x !== null)) {
-        return pre + translated.join(outSep) + post;
+      if (mapped.every(x => x.ok)) {
+        return pre + mapped.map(x => x.val).join(outSep) + post;
+      }
+      // For ` · ` metadata tuples (e.g. `阿里巴巴 · 北京 · 薪资未公开`), keep unknown
+      // proper nouns untouched while still translating known metadata parts.
+      if (sep === " · " && mapped.some(x => x.hit)) {
+        return pre + mapped.map(x => x.val).join(outSep) + post;
       }
     }
     return s;
@@ -1360,7 +1452,7 @@
   function translate(raw) {
     if (raw == null) return "";
     const str = String(raw);
-    if (!CJK_RE.test(str)) return str;
+    if (!NEEDS_TR_RE.test(str)) return str;
     const m = str.match(/^(\s*)([\s\S]*?)(\s*)$/);
     const lead = m[1], core = m[2], trail = m[3];
     let out = translateAtom(core);
@@ -1423,13 +1515,14 @@
     const parent = node.parentElement;
     if (!parent || isSkippedNode(parent)) return;
     const cur = node.nodeValue;
-    if (!cur || (!origText.has(node) && !CJK_RE.test(cur))) return;
+    if (!cur || (!origText.has(node) && !NEEDS_TR_RE.test(cur))) return;
     // If app mutated text node directly, refresh original cache.
     if (!origText.has(node) || cur !== lastText.get(node)) {
       origText.set(node, cur);
     }
     const orig = origText.get(node);
-    const next = lang === "en" ? translate(orig) : orig;
+    const dataEn = parent.children.length === 0 ? parent.getAttribute("data-en") : null;
+    const next = lang === "en" ? (dataEn || translate(orig)) : orig;
     if (cur !== next) node.nodeValue = next;
     lastText.set(node, next);
   }
@@ -1443,7 +1536,7 @@
       const cur = el.getAttribute(attr);
       if (cur == null) continue;
       if (!oMap || !(attr in oMap) || cur !== lMap[attr]) {
-        if (!CJK_RE.test(cur) && (!oMap || !(attr in oMap))) continue;
+        if (!NEEDS_TR_RE.test(cur) && (!oMap || !(attr in oMap))) continue;
         if (!oMap) { oMap = {}; origAttr.set(el, oMap); }
         if (!lMap) { lMap = {}; lastAttr.set(el, lMap); }
         oMap[attr] = cur;

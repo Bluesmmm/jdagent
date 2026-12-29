@@ -2077,7 +2077,7 @@
                 : cos.map(c => `
                   <div class="co-admin-row ${c.active ? "" : "is-off"}">
                     <div class="co-admin-main">
-                      <b>${esc(c.name)}${c.shortName ? `<em>${esc(c.shortName)}</em>` : ""}<span class="src-chip ${c.active ? "ok" : ""}">${c.active ? "启用" : "停用"}</span>${c.ats ? `<span class="src-chip">${esc(c.ats)}</span>` : ""}</b>
+                      <b>${esc(c.name)}${c.shortName ? `<em>${esc(c.shortName)}</em>` : ""}<span class="src-chip ${c.active ? "ok" : ""}">${c.active ? "已启用" : "已停用"}</span>${c.ats ? `<span class="src-chip">${esc(c.ats)}</span>` : ""}</b>
                       <span>${esc(c.careersUrl || "未配置链接")}</span>
                     </div>
                     <div class="co-admin-acts">
