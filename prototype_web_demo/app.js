@@ -157,7 +157,7 @@
     platformCfg: null,
     platformOpen: false,
     platformAdvOpen: false,
-    platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false, memoryEnabled: true },
+    platformCfgFlags: { clearFeishuToken: false, clearXBearerToken: false, memoryEnabled: true, chatCompactEnabled: true },
     memory: null,
     memoryLoading: false,
     memorySaving: false,
@@ -1904,7 +1904,18 @@
     set("plat-mem-ttl", cfg.memoryTtlDays ?? 45);
     set("plat-mem-score-chars", cfg.memoryScoringMaxChars ?? 800);
     set("plat-mem-disc-chars", cfg.memoryDiscoveryMaxChars ?? 800);
-    state.platformCfgFlags = { clearFeishuToken: false, clearXBearerToken: false, memoryEnabled: cfg.memoryEnabled !== false };
+    set("plat-compact-keep-turns", cfg.chatCompactKeepTurns ?? 4);
+    set("plat-compact-soft-chars", cfg.chatCompactSoftChars ?? 18000);
+    set("plat-compact-switch-chars", cfg.chatCompactSwitchChars ?? 32000);
+    set("plat-compact-hard-chars", cfg.chatCompactHardChars ?? 50000);
+    set("plat-compact-large-doc-chars", cfg.chatCompactLargeDocChars ?? 10000);
+    set("plat-compact-summary-chars", cfg.chatCompactSummaryMaxChars ?? 1500);
+    state.platformCfgFlags = {
+      clearFeishuToken: false,
+      clearXBearerToken: false,
+      memoryEnabled: cfg.memoryEnabled !== false,
+      chatCompactEnabled: cfg.chatCompactEnabled !== false
+    };
   }
   function clearDraftPrefix(prefix) {
     Object.keys(state.drafts).forEach(k => { if (k.startsWith(prefix)) delete state.drafts[k]; });
@@ -2298,8 +2309,8 @@
       clearFeishuToken: !!flags.clearFeishuToken,
       xBearerToken: String(state.drafts["plat-x-token"] ?? ""),
       clearXBearerToken: !!flags.clearXBearerToken,
-      xMaxPerQuery: num("plat-x-max", 50),
-      xIntervalHours: num("plat-x-interval", 24),
+      xMaxPerQuery: num("plat-x-max", 100),
+      xIntervalHours: num("plat-x-interval", 6),
       careersIntervalHours: num("plat-web-interval", 3),
       agentTimes: parseLines(state.drafts["plat-agent-times"]),
       agentDefaultMaxOpen: num("plat-agent-max", 10),
@@ -2311,7 +2322,14 @@
       memoryIdleSeconds: num("plat-mem-idle", 300),
       memoryTtlDays: num("plat-mem-ttl", 45),
       memoryScoringMaxChars: num("plat-mem-score-chars", 800),
-      memoryDiscoveryMaxChars: num("plat-mem-disc-chars", 800)
+      memoryDiscoveryMaxChars: num("plat-mem-disc-chars", 800),
+      chatCompactEnabled: flags.chatCompactEnabled !== false,
+      chatCompactKeepTurns: num("plat-compact-keep-turns", 4),
+      chatCompactSoftChars: num("plat-compact-soft-chars", 18000),
+      chatCompactSwitchChars: num("plat-compact-switch-chars", 32000),
+      chatCompactHardChars: num("plat-compact-hard-chars", 50000),
+      chatCompactLargeDocChars: num("plat-compact-large-doc-chars", 10000),
+      chatCompactSummaryMaxChars: num("plat-compact-summary-chars", 1500)
     };
     state.platformCfgSaving = true;
     render();
@@ -2385,14 +2403,33 @@
                   </button>
                 </div>
                 <div class="form-3">
-                  <label class="form-row"><span>每人最大行数</span><input class="field" id="plat-mem-lines" type="number" min="20" max="1000" data-draft value="${esc(draftOr("plat-mem-lines", cfg.memoryMaxLines ?? 200))}" /></label>
-                  <label class="form-row"><span>每人最大字节数</span><input class="field" id="plat-mem-bytes" type="number" min="2048" max="102400" data-draft value="${esc(draftOr("plat-mem-bytes", cfg.memoryMaxBytes ?? 25600))}" /></label>
-                  <label class="form-row"><span>静默整理延迟（秒）</span><input class="field" id="plat-mem-idle" type="number" min="30" max="3600" data-draft value="${esc(draftOr("plat-mem-idle", cfg.memoryIdleSeconds ?? 300))}" /></label>
+                  <label class="form-row"><span>每人最大行数</span><input class="field" id="plat-mem-lines" type="number" min="50" max="200" data-draft value="${esc(draftOr("plat-mem-lines", cfg.memoryMaxLines ?? 200))}" /></label>
+                  <label class="form-row"><span>每人最大字节数</span><input class="field" id="plat-mem-bytes" type="number" min="4096" max="25600" data-draft value="${esc(draftOr("plat-mem-bytes", cfg.memoryMaxBytes ?? 25600))}" /></label>
+                  <label class="form-row"><span>静默整理延迟（秒）</span><input class="field" id="plat-mem-idle" type="number" min="60" max="3600" data-draft value="${esc(draftOr("plat-mem-idle", cfg.memoryIdleSeconds ?? 300))}" /></label>
                 </div>
                 <div class="form-3">
                   <label class="form-row"><span>短期状态保留（天）</span><input class="field" id="plat-mem-ttl" type="number" min="7" max="180" data-draft value="${esc(draftOr("plat-mem-ttl", cfg.memoryTtlDays ?? 45))}" /></label>
                   <label class="form-row"><span>打分摘要字符上限</span><input class="field" id="plat-mem-score-chars" type="number" min="200" max="4000" data-draft value="${esc(draftOr("plat-mem-score-chars", cfg.memoryScoringMaxChars ?? 800))}" /></label>
                   <label class="form-row"><span>推荐摘要字符上限</span><input class="field" id="plat-mem-disc-chars" type="number" min="200" max="4000" data-draft value="${esc(draftOr("plat-mem-disc-chars", cfg.memoryDiscoveryMaxChars ?? 800))}" /></label>
+                </div>
+              </div>
+              <div class="plat-group" id="plat-compact-group">
+                <div class="plat-group-head"><h3>Ask Me 对话压缩</h3><p>仅对普通对话生效（访谈不受影响）；后台预压后在下一轮静默切换，点击下方「保存平台配置」后即时生效。</p></div>
+                <div class="mem-plat-switch">
+                  <button type="button" class="set-row set-switch mem-inline-switch" role="switch" aria-checked="${flags.chatCompactEnabled !== false}" data-action="plat-compact-toggle">
+                    <span class="set-label">启用 Ask Me 对话压缩<small class="mem-sub">关闭后不再触发预压与静默轮换；点击下方「保存平台配置」后即时生效</small></span>
+                    <span class="switch ${flags.chatCompactEnabled !== false ? "is-on" : ""}" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div class="form-3">
+                  <label class="form-row"><span>保留最近原文轮数</span><input class="field" id="plat-compact-keep-turns" type="number" min="2" max="10" data-draft value="${esc(draftOr("plat-compact-keep-turns", cfg.chatCompactKeepTurns ?? 4))}" /></label>
+                  <label class="form-row"><span>后台预压字符数</span><input class="field" id="plat-compact-soft-chars" type="number" min="6000" max="60000" data-draft value="${esc(draftOr("plat-compact-soft-chars", cfg.chatCompactSoftChars ?? 18000))}" /></label>
+                  <label class="form-row"><span>静默切换字符数</span><input class="field" id="plat-compact-switch-chars" type="number" min="10000" max="90000" data-draft value="${esc(draftOr("plat-compact-switch-chars", cfg.chatCompactSwitchChars ?? 32000))}" /></label>
+                </div>
+                <div class="form-3">
+                  <label class="form-row"><span>强制补压字符数</span><input class="field" id="plat-compact-hard-chars" type="number" min="15000" max="120000" data-draft value="${esc(draftOr("plat-compact-hard-chars", cfg.chatCompactHardChars ?? 50000))}" /></label>
+                  <label class="form-row"><span>大文档摘录阈值（字）</span><input class="field" id="plat-compact-large-doc-chars" type="number" min="4000" max="30000" data-draft value="${esc(draftOr("plat-compact-large-doc-chars", cfg.chatCompactLargeDocChars ?? 10000))}" /></label>
+                  <label class="form-row"><span>摘要长度软上限（字）</span><input class="field" id="plat-compact-summary-chars" type="number" min="500" max="4000" data-draft value="${esc(draftOr("plat-compact-summary-chars", cfg.chatCompactSummaryMaxChars ?? 1500))}" /></label>
                 </div>
               </div>
               <div class="plat-group">
@@ -6038,6 +6075,13 @@
         state.memoryConfirm = { kind: "platform", nextVal: state.platformCfgFlags.memoryEnabled === false };
         state.enter = "dialog";
         if (!state.memory) loadMemory();
+        render();
+        break;
+      case "plat-compact-toggle":
+        state.platformCfgFlags = {
+          ...state.platformCfgFlags,
+          chatCompactEnabled: state.platformCfgFlags.chatCompactEnabled === false
+        };
         render();
         break;
       case "mem-switch":
