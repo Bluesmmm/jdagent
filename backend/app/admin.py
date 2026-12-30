@@ -26,7 +26,11 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "company-site": "公司与薪资调研", "company-moves": "公司与薪资调研", "company-reviews": "公司与薪资调研",
     "job-words": "公司与薪资调研", "job-research": "公司与薪资调研", "research-search": "公司与薪资调研",
     "hide-reasons": "偏好归纳",
-    "chat-title": "Ask Me 标题", "ocr": "简历解析", "redact": "简历解析",
+    "memory-extract": "对话记忆提炼",
+    "jd-translate": "岗位翻译",
+    "chat-title": "Ask Me 标题",
+    "chat-compact": "对话压缩",
+    "ocr": "简历解析", "redact": "简历解析",
 }
 EVENT_LABELS = {
     "signup": "创建账号", "login": "登录", "approve": "审核通过账号", "remove": "移除账号", "role": "变更账号身份",

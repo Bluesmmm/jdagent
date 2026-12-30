@@ -35,17 +35,48 @@ DEFAULT_PLATFORM: dict = {
     "memoryTtlDays": 45,
     "memoryScoringMaxChars": 800,
     "memoryDiscoveryMaxChars": 800,
+    "chatCompactEnabled": True,
+    "chatCompactKeepTurns": 4,
+    "chatCompactSoftChars": 18000,
+    "chatCompactSwitchChars": 32000,
+    "chatCompactHardChars": 50000,
+    "chatCompactLargeDocChars": 10000,
+    "chatCompactSummaryMaxChars": 1500,
 }
+
+CHAT_COMPACT_ORDER_ERROR = "上下文压缩阈值须满足：后台预压字符数 <= 静默切换字符数 <= 强制补压字符数"
+
+CHAT_COMPACT_INT_BOUNDS = (
+    ("chatCompactKeepTurns", 2, 10),
+    ("chatCompactSoftChars", 6000, 60000),
+    ("chatCompactSwitchChars", 10000, 90000),
+    ("chatCompactHardChars", 15000, 120000),
+    ("chatCompactLargeDocChars", 4000, 30000),
+    ("chatCompactSummaryMaxChars", 500, 4000),
+)
 
 SECRET_FIELDS = ("feishuToken", "xBearerToken")
 
 
 def _clamp_int(val, default: int, lo: int, hi: int) -> int:
+    if isinstance(val, bool):
+        return default
     try:
         num = int(val)
     except (TypeError, ValueError):
         return default
     return max(lo, min(hi, num))
+
+
+def _parse_int_strict(key: str, val) -> int:
+    if isinstance(val, bool):
+        raise ValueError(f"{key} 须为整数，不能为布尔值")
+    if isinstance(val, float) and not val.is_integer():
+        raise ValueError(f"{key} 须为整数")
+    try:
+        return int(val)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{key} 须为整数") from exc
 
 
 def _clean_str_list(raw, *, max_items: int = 20, max_len: int = 120) -> list[str]:
@@ -126,6 +157,7 @@ def get_platform_config(conn: sqlite3.Connection, settings: Settings) -> dict:
         "hideRetentionDays": _clamp_int(raw.get("hideRetentionDays"), DEFAULT_PLATFORM["hideRetentionDays"], 1, 90),
         "jobMaxAgeDays": _clamp_int(raw.get("jobMaxAgeDays"), DEFAULT_PLATFORM["jobMaxAgeDays"], 7, 90),
         **memory_config(conn, raw),
+        **chat_compact_config(conn, raw),
         "secrets": {
             "feishuToken": _mask_secret(raw.get("feishuToken") or None, settings.feishu_token),
             "xBearerToken": _mask_secret(raw.get("xBearerToken") or None, settings.x_bearer_token),
@@ -138,25 +170,23 @@ def get_platform_config(conn: sqlite3.Connection, settings: Settings) -> dict:
 def save_platform_config(conn: sqlite3.Connection, settings: Settings, payload: dict) -> dict:
     """Persist platform settings. Empty secret strings keep the existing DB value unless explicit clear flags are set."""
     raw = _read_raw_platform(conn)
-    if "feishuApp" in payload:
+    if "feishuApp" in payload and payload["feishuApp"] is not None:
         raw["feishuApp"] = str(payload.get("feishuApp") or "").strip()[:160]
-    if "feishuTable" in payload:
+    if "feishuTable" in payload and payload["feishuTable"] is not None:
         raw["feishuTable"] = str(payload.get("feishuTable") or "").strip()[:160]
-    if "xMaxPerQuery" in payload:
-        raw["xMaxPerQuery"] = _clamp_int(payload.get("xMaxPerQuery"), DEFAULT_PLATFORM["xMaxPerQuery"], 10, 100)
-    if "xIntervalHours" in payload:
-        raw["xIntervalHours"] = _clamp_int(payload.get("xIntervalHours"), DEFAULT_PLATFORM["xIntervalHours"], 1, 72)
-    if "careersIntervalHours" in payload:
-        raw["careersIntervalHours"] = _clamp_int(payload.get("careersIntervalHours"), DEFAULT_PLATFORM["careersIntervalHours"], 1, 72)
-    if "agentTimes" in payload:
+    for key, lo, hi in (
+        ("xMaxPerQuery", 10, 100),
+        ("xIntervalHours", 1, 72),
+        ("careersIntervalHours", 1, 72),
+        ("agentDefaultMaxOpen", 1, 30),
+        ("hideRetentionDays", 1, 90),
+        ("jobMaxAgeDays", 7, 90),
+    ):
+        if key in payload and payload[key] is not None:
+            raw[key] = max(lo, min(hi, _parse_int_strict(key, payload[key])))
+    if "agentTimes" in payload and payload["agentTimes"] is not None:
         raw["agentTimes"] = _clean_times(payload.get("agentTimes"), DEFAULT_PLATFORM["agentTimes"])
-    if "agentDefaultMaxOpen" in payload:
-        raw["agentDefaultMaxOpen"] = _clamp_int(payload.get("agentDefaultMaxOpen"), DEFAULT_PLATFORM["agentDefaultMaxOpen"], 1, 30)
-    if "hideRetentionDays" in payload:
-        raw["hideRetentionDays"] = _clamp_int(payload.get("hideRetentionDays"), DEFAULT_PLATFORM["hideRetentionDays"], 1, 90)
-    if "jobMaxAgeDays" in payload:
-        raw["jobMaxAgeDays"] = _clamp_int(payload.get("jobMaxAgeDays"), DEFAULT_PLATFORM["jobMaxAgeDays"], 7, 90)
-    if "memoryEnabled" in payload and isinstance(payload.get("memoryEnabled"), bool):
+    if "memoryEnabled" in payload and payload["memoryEnabled"] is not None and isinstance(payload.get("memoryEnabled"), bool):
         raw["memoryEnabled"] = payload["memoryEnabled"]
     for key, lo, hi in (
         ("memoryMaxLines", 50, 200),
@@ -166,8 +196,26 @@ def save_platform_config(conn: sqlite3.Connection, settings: Settings, payload: 
         ("memoryScoringMaxChars", 200, 4000),
         ("memoryDiscoveryMaxChars", 200, 4000),
     ):
-        if key in payload:
-            raw[key] = _clamp_int(payload.get(key), DEFAULT_PLATFORM[key], lo, hi)
+        if key in payload and payload[key] is not None:
+            raw[key] = max(lo, min(hi, _parse_int_strict(key, payload[key])))
+
+    # Parse compaction integers (rejecting bools) and validate cross-field order BEFORE single-field clamping.
+    if "chatCompactEnabled" in payload and payload["chatCompactEnabled"] is not None and isinstance(payload["chatCompactEnabled"], bool):
+        raw["chatCompactEnabled"] = payload["chatCompactEnabled"]
+    parsed_compact: dict[str, int] = {}
+    for key, _lo, _hi in CHAT_COMPACT_INT_BOUNDS:
+        if key in payload and payload[key] is not None:
+            parsed_compact[key] = _parse_int_strict(key, payload[key])
+    if parsed_compact:
+        cur_compact = chat_compact_config(conn, raw)
+        raw_soft = parsed_compact.get("chatCompactSoftChars", cur_compact["chatCompactSoftChars"])
+        raw_switch = parsed_compact.get("chatCompactSwitchChars", cur_compact["chatCompactSwitchChars"])
+        raw_hard = parsed_compact.get("chatCompactHardChars", cur_compact["chatCompactHardChars"])
+        if not (raw_soft <= raw_switch <= raw_hard):
+            raise ValueError(CHAT_COMPACT_ORDER_ERROR)
+        for key, lo, hi in CHAT_COMPACT_INT_BOUNDS:
+            if key in parsed_compact:
+                raw[key] = max(lo, min(hi, parsed_compact[key]))
 
     if payload.get("clearFeishuToken") is True:
         raw.pop("feishuToken", None)
@@ -229,6 +277,19 @@ def memory_config(conn: sqlite3.Connection, raw: dict | None = None) -> dict:
         "memoryTtlDays": _clamp_int(data.get("memoryTtlDays"), DEFAULT_PLATFORM["memoryTtlDays"], 7, 180),
         "memoryScoringMaxChars": _clamp_int(data.get("memoryScoringMaxChars"), DEFAULT_PLATFORM["memoryScoringMaxChars"], 200, 4000),
         "memoryDiscoveryMaxChars": _clamp_int(data.get("memoryDiscoveryMaxChars"), DEFAULT_PLATFORM["memoryDiscoveryMaxChars"], 200, 4000),
+    }
+
+
+def chat_compact_config(conn: sqlite3.Connection, raw: dict | None = None) -> dict:
+    """Platform-level Ask Me context compaction settings with safe defaults and range clamping."""
+    data = _read_raw_platform(conn) if raw is None else raw
+    enabled = data.get("chatCompactEnabled")
+    return {
+        "chatCompactEnabled": bool(enabled) if isinstance(enabled, bool) else DEFAULT_PLATFORM["chatCompactEnabled"],
+        **{
+            key: _clamp_int(data.get(key), DEFAULT_PLATFORM[key], lo, hi)
+            for key, lo, hi in CHAT_COMPACT_INT_BOUNDS
+        },
     }
 
 

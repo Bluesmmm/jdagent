@@ -26,7 +26,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSock
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from . import admin as admin_page
 from . import bloggers
@@ -1901,6 +1901,27 @@ class PlatformConfigIn(BaseModel):
     memoryTtlDays: int | None = None
     memoryScoringMaxChars: int | None = None
     memoryDiscoveryMaxChars: int | None = None
+    chatCompactEnabled: bool | None = None
+    chatCompactKeepTurns: int | None = None
+    chatCompactSoftChars: int | None = None
+    chatCompactSwitchChars: int | None = None
+    chatCompactHardChars: int | None = None
+    chatCompactLargeDocChars: int | None = None
+    chatCompactSummaryMaxChars: int | None = None
+
+    @field_validator(
+        "xMaxPerQuery", "xIntervalHours", "careersIntervalHours", "agentDefaultMaxOpen",
+        "hideRetentionDays", "jobMaxAgeDays", "memoryMaxLines", "memoryMaxBytes",
+        "memoryIdleSeconds", "memoryTtlDays", "memoryScoringMaxChars", "memoryDiscoveryMaxChars",
+        "chatCompactKeepTurns", "chatCompactSoftChars", "chatCompactSwitchChars",
+        "chatCompactHardChars", "chatCompactLargeDocChars", "chatCompactSummaryMaxChars",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_for_int(cls, v):
+        if isinstance(v, bool):
+            raise ValueError("整型配置不能为布尔值")
+        return v
 
 
 @app.get("/api/admin/platform-config")
@@ -1910,7 +1931,11 @@ def admin_get_platform_config(conn=Depends(get_conn)) -> dict:
 
 @app.put("/api/admin/platform-config")
 def admin_save_platform_config(body: PlatformConfigIn, request: Request, conn=Depends(get_conn)) -> dict:
-    out = source_config.save_platform_config(conn, load_settings(), body.model_dump(exclude_unset=True))
+    patch = {k: v for k, v in body.model_dump(exclude_unset=True).items() if v is not None}
+    try:
+        out = source_config.save_platform_config(conn, load_settings(), patch)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
     log_event(conn, request.state.user["id"], "admin-platform-config", "")
     return out
 

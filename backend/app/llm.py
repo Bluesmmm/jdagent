@@ -81,11 +81,29 @@ class GLMClient:
         conn = getattr(self._local, "conn", None)
         if conn is None:
             conn = sqlite3.connect(self.db_path, timeout=30)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
             self._local.conn = conn
         return conn
 
+    def close(self) -> None:
+        local_conn = getattr(self._local, "conn", None)
+        if local_conn is not None and local_conn is not self.conn:
+            try:
+                local_conn.close()
+            finally:
+                self._local.conn = None
+        if self.http is not None:
+            self.http.close()
+
+    def __enter__(self) -> "GLMClient":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
     def chat_json(self, *, purpose: str, model: str, messages: list[dict], reasoning_effort: str = "low",
-                  max_tokens: int = 4096, attempts: int = 3) -> dict:
+                  max_tokens: int = 4096, attempts: int = 3, timeout: float | None = None) -> dict:
         body = {
             "model": model,
             "messages": messages,
@@ -93,11 +111,12 @@ class GLMClient:
             "reasoning_effort": reasoning_effort,
             "max_tokens": max_tokens,
         }
+        req_timeout = self.timeout if timeout is None else timeout
         last_error = "unknown"
         for attempt in range(attempts):
             started = time.monotonic()
             try:
-                resp = self.http.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers, timeout=self.timeout)
+                resp = self.http.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers, timeout=req_timeout)
             except httpx.HTTPError as exc:
                 last_error = f"network error: {exc}"
                 self._log(purpose, model, started, error=last_error)
@@ -124,9 +143,12 @@ class GLMClient:
             if choice.get("finish_reason") == "length":
                 raise LLMFormatError("输出被截断（max_tokens 不够）", content)
             try:
-                return json.loads(_strip_fences(content))
+                parsed = json.loads(_strip_fences(content))
             except json.JSONDecodeError as exc:
                 raise LLMFormatError(f"不是合法的 JSON：{exc}", content) from exc
+            if not isinstance(parsed, dict):
+                raise LLMFormatError("输出不是 JSON 对象", content)
+            return parsed
         raise LLMError(f"重试 {attempts} 次仍失败：{last_error}")
 
     def ocr_image(self, *, purpose: str, image: bytes, mime: str, user_tag: str | None = None, attempts: int = 3) -> str:
