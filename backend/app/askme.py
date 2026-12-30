@@ -29,6 +29,7 @@ log = logging.getLogger("uvicorn.error")
 
 SOCKET = os.environ.get("ASKME_SOCKET", "/askme/askme.sock")
 BRIDGE_READ_TIMEOUT = 420
+CHAT_SNAPSHOT_OFF = True  # single rollback switch for chat --system-prompt-snapshot off (Level 2 rollback)
 WEIGHTS = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
 SMALL = {"keep": "正常", "downrank": "次要", "hide": "不考虑"}
 WLB = {"any": "不限", "mid": "中等及以上", "good": "仅限良好"}
@@ -429,6 +430,17 @@ def forget_session(conn: sqlite3.Connection, cid: int) -> None:
     conn.commit()
 
 
+def _conn_db_path(conn: sqlite3.Connection) -> Path | None:
+    try:
+        rows = conn.execute("PRAGMA database_list").fetchall()
+        for r in rows:
+            if r[1] == "main" and r[2]:
+                return Path(r[2])
+    except sqlite3.Error:
+        return None
+    return None
+
+
 def said_before(conn: sqlite3.Connection, cid: int) -> str:
     """What was said in this conversation before the message being answered, for a session that wasn't there: the
     latest part when it is long, nothing when the user is only starting (问询 opens with lines of its own)."""
@@ -442,10 +454,109 @@ def said_before(conn: sqlite3.Connection, cid: int) -> str:
     while said and room > 0:
         m = said.pop()
         files = user_files(conn, user_id, [f["id"] for f in m.get("files") or []])
-        turns.append(f"{'用户' if m['role'] == 'user' else '你'}：{m['text']}{files_block(files)}"[:room])
+        jid = m.get("job_id")
+        job_block = ""
+        if isinstance(jid, int) and not isinstance(jid, bool) and jid > 0:
+            jtext = describe_job(conn, user_id, jid)
+            if jtext:
+                job_block = f"\n\n（此前讨论的岗位）\n{jtext}"
+        turns.append(f"{'用户' if m['role'] == 'user' else '你'}：{m['text']}{files_block(files)}{job_block}"[:room])
         room -= len(turns[-1])
     return ("（这个对话之前聊过下面这些" + ("，更早的省略了" if said else "") + "。接着聊就行，不用复述。）\n\n"
             + "\n\n".join(reversed(turns)) + "\n\n（之前的到这里。用户刚发来：）\n\n")
+
+
+def _commit_session_rotation(
+    conn: sqlite3.Connection,
+    db_path: Path | None,
+    cid: int,
+    user_id: int,
+    old_sid: str | None,
+    new_sid: str,
+    new_rotated_up_to: int,
+    old_rot_keys: list[str],
+    replaced_doc_keys: list[str],
+    *,
+    record_old: bool,
+) -> bool:
+    """Atomically swap session_id and rotation watermarks under BEGIN IMMEDIATE (R2-I4)."""
+    from . import compaction
+
+    orig_level = compaction._begin_immediate(conn)
+    try:
+        cur = conn.execute(
+            "UPDATE conversations SET session_id = ? WHERE id = ? AND session_id IS ? AND deleted_at IS NULL",
+            (new_sid, cid, old_sid),
+        )
+        if cur.rowcount != 1:
+            compaction._end_tx(conn, orig_level, commit=False)
+            if db_path is not None:
+                schedule_orphan_session_cleanup(db_path, cid, user_id, new_sid)
+            return False
+        next_rot_keys = compaction.compute_next_rotated_doc_keys(old_rot_keys, new_rotated_up_to, replaced_doc_keys)
+        conn.execute(
+            """UPDATE conversation_compactions
+               SET rotated_up_to_message_id = ?, rotated_doc_keys = ?, updated_at = ?
+               WHERE conversation_id = ?""",
+            (int(new_rotated_up_to), json.dumps(next_rot_keys, ensure_ascii=False), compaction.utc_iso(), cid),
+        )
+        if record_old and old_sid:
+            conn.execute(
+                """INSERT OR IGNORE INTO conversation_old_sessions
+                   (session_id, conversation_id, user_id, created_at, deleted_at)
+                   VALUES (?, ?, ?, ?, NULL)""",
+                (old_sid, cid, user_id, now_iso()),
+            )
+        compaction._end_tx(conn, orig_level, commit=True)
+    except BaseException:
+        compaction._end_tx(conn, orig_level, commit=False)
+        raise
+    if record_old and old_sid and db_path is not None:
+        schedule_old_session_cleanup(db_path, old_sid)
+    return True
+
+
+async def rotate_and_ask(
+    conn: sqlite3.Connection,
+    db_path: Path | str,
+    cid: int,
+    user_id: int,
+    system: str,
+    current_user_msg_id: int | None,
+    current_prompt: str,
+    rotation: dict,
+    on_delta,
+    on_done: Callable[[dict], None] | None = None,
+    snapshot_off: bool = CHAT_SNAPSHOT_OFF,
+) -> str:
+    """Silently start a fresh compacted session, swapping DB pointers only after the bridge succeeds."""
+    from . import compaction
+
+    row = conn.execute("SELECT session_id FROM conversations WHERE id = ?", (cid,)).fetchone()
+    old_sid = row["session_id"] if row else None
+    new_sid = str(uuid.uuid4())
+    msgs = messages(conn, cid)
+    state = rotation["state"]
+    new_rotated_up_to = int(rotation["new_rotated_up_to"])
+    rotated_prompt, replaced_doc_keys = compaction.build_rotated_prompt(
+        conn, user_id, cid, msgs, current_user_msg_id, current_prompt, state, new_rotated_up_to
+    )
+    reply = await call_bridge(
+        system, rotated_prompt, new_sid, False, on_delta, snapshot_off=snapshot_off, on_done=on_done
+    )
+    _commit_session_rotation(
+        conn,
+        Path(db_path),
+        cid,
+        user_id,
+        old_sid,
+        new_sid,
+        new_rotated_up_to,
+        state["rotated_doc_keys"],
+        replaced_doc_keys,
+        record_old=True,
+    )
+    return reply
 
 
 async def ask(
@@ -456,15 +567,62 @@ async def ask(
     on_delta,
     snapshot_off: bool = False,
     on_done: Callable[[dict], None] | None = None,
+    *,
+    current_user_msg_id: int | None = None,
 ) -> str:
     """One turn of a conversation, going on where it was left. When Claude Code no longer has its session, a new one
-    starts and is told what was said before."""
+    starts and is told either the compacted summary (chat with summary) or what was said before."""
     session_id, started = session_for(conn, cid)
     if started:
         try:
             return await call_bridge(system, prompt, session_id, True, on_delta,
                                      snapshot_off=snapshot_off, on_done=on_done)
         except SessionGone:
+            from . import compaction, source_config
+
+            conv_row = conn.execute("SELECT kind, user_id FROM conversations WHERE id = ?", (cid,)).fetchone()
+            kind = conv_row["kind"] if conv_row else "chat"
+            user_id = int(conv_row["user_id"]) if conv_row else 0
+            compact_on = kind == "chat" and source_config.chat_compact_config(conn)["chatCompactEnabled"]
+            state = compaction.load_state(conn, cid) if compact_on else None
+            has_summary = bool(
+                state is not None
+                and compaction.parse_summary_json(state.get("summary_json")) is not None
+                and (state["summarized_up_to_message_id"] > 0 or state["summarized_doc_keys"])
+            )
+            rebuild_mode = "summary" if has_summary else "said_before"
+            log.info(
+                "askme session_gone %s",
+                json.dumps(
+                    {"cid": cid, "kind": kind, "has_summary": has_summary, "rebuild_mode": rebuild_mode},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                ),
+            )
+            if has_summary and state is not None:
+                # Argus §5.3 #3: explicitly advance rotated_up_to to summarized_up_to on summary rebuild.
+                new_rotated_up_to = int(state["summarized_up_to_message_id"])
+                msgs = messages(conn, cid)
+                rotated_prompt, replaced_doc_keys = compaction.build_rotated_prompt(
+                    conn, user_id, cid, msgs, current_user_msg_id, prompt, state, new_rotated_up_to
+                )
+                new_sid = str(uuid.uuid4())
+                reply = await call_bridge(
+                    system, rotated_prompt, new_sid, False, on_delta, snapshot_off=snapshot_off, on_done=on_done
+                )
+                _commit_session_rotation(
+                    conn,
+                    _conn_db_path(conn),
+                    cid,
+                    user_id,
+                    session_id,
+                    new_sid,
+                    new_rotated_up_to,
+                    state["rotated_doc_keys"],
+                    replaced_doc_keys,
+                    record_old=False,
+                )
+                return reply
             forget_session(conn, cid)
             session_id, _ = session_for(conn, cid)
     try:
@@ -569,20 +727,37 @@ def describe_jobs(jobs: list[dict], limit: int = 25) -> str:
     return "\n".join(lines) or "（暂无已完成评分的岗位）"
 
 
-def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
+def describe_job_parts(conn: sqlite3.Connection, user_id: int, job_id: int) -> dict | None:
     row = conn.execute(
         """SELECT j.*, c.name AS company, i.fit_summary, i.reasons, i.verdict FROM jobs j JOIN companies c ON c.id = j.company_id
            LEFT JOIN insights i ON i.job_id = j.id AND i.user_id = ? WHERE j.id = ?""", (user_id, job_id)).fetchone()
     if not row:
-        return ""
+        return None
     from . import research
 
     reasons = "；".join(json.loads(row["reasons"] or "[]"))
     known = research.for_assistant(research.on_page(conn, row))
-    return (f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
-            f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '尚未评分'}。{row['fit_summary'] or ''} {reasons}\n投递链接：{row['apply_url'] or '无'}\n"
-            + (f"公开资料（引用时说明来源）：\n{known}\n" if known else "") +
-            f"JD：\n{(row['description'] or '')[:30000]}")
+    return {
+        "header": (
+            f"job-{row['id']} · {row['company']} · {row['title']} · {row['city'] or row['location_raw'] or '地点未知'}\n"
+            f"判断：{VERDICT_SHOWN.get(row['verdict'], row['verdict']) if row['verdict'] else '尚未评分'}。{row['fit_summary'] or ''} {reasons}\n"
+            f"投递链接：{row['apply_url'] or '无'}\n"
+        ),
+        "research": known or "",
+        "description": row["description"] or "",
+    }
+
+
+def describe_job(conn: sqlite3.Connection, user_id: int, job_id: int) -> str:
+    parts = describe_job_parts(conn, user_id, job_id)
+    if parts is None:
+        return ""
+    known = parts["research"]
+    return (
+        parts["header"]
+        + (f"公开资料（引用时说明来源）：\n{known}\n" if known else "")
+        + f"JD：\n{parts['description'][:30000]}"
+    )
 
 
 MAX_NAME_HINT = "不超过 20 个字"
@@ -631,7 +806,7 @@ FEEDBACK_GUIDE = """把意见转给管理员：用户在评价这个平台本身
 只是问怎么用、或者在改自己的偏好时，不要附反馈块。一个回答最多一个块。"""
 
 
-def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = None, query: str = "") -> str:
+def chat_system(conn: sqlite3.Connection, user: dict, query: str = "") -> str:
     from .board import board_jobs
     from .userprefs import get_profile, user_settings
 
@@ -640,7 +815,6 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
     profile = get_profile(conn, uid)
     hidden = {f"job-{r['job_id']}" for r in conn.execute("SELECT job_id FROM user_actions WHERE user_id = ? AND kind = 'hide'", (uid,))}
     jobs = [j for j in board_jobs(conn, uid, daily_count=settings.get("dailyCount")) if j["id"] not in hidden]
-    focus = describe_job(conn, uid, focus_job) if focus_job else ""
     from .config import load_settings
     from .following import followed, on_the_list
 
@@ -671,13 +845,20 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
             f"{recall_lines}\n"
         )
     name = (user.get("nickname") or "").strip() or user["username"]
-    return f"""你是用户的专属求职助手，正在和 {name} 聊天。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词。
+    return f"""你是用户的专属求职助手。只用中文，以专业职业顾问的口吻作答：措辞正式、礼貌、简洁，称呼用户为「您」，不用口语和语气词。
 
 ## 回答的结构
 - 先用一两句话直接给出结论，再展开。简单的问题一两句话答完，不分节。
 - 内容较多时分成 2–4 节：每节先单独一行写「**小标题**」，下面用「- 」逐条列要点，每条一到两句话，关键的词加粗。有先后或轻重的用「1. 」编号。
 - 段落之间空一行。不要把所有内容写成一大段，不要用表格和 # 号标题。
 - 提到岗位时写公司和岗位的名称，并在名称后紧跟 [[job-编号]]（例如：腾讯的 Agent 后训练算法工程师[[job-12]]）。看板会把它变成卡片，用户看不到编号；不要在别处写出编号。
+
+## 你能做的
+1. 回答岗位、公司、简历、面试和求职策略的问题。只根据本提示词中提供的信息和您确定知道的常识；不确定时如实说明，不要编造薪资、面试题或公司内部消息。
+2. 用户发来附件时，附件的文字在消息里。是简历就作出专业评价，并询问是否用它替换当前简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
+3. {CHANGE_GUIDE}
+4. {WISH_GUIDE}
+5. {FEEDBACK_GUIDE}
 
 ## 关于 {name}
 - 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「重新定制」那一行点「开始」）'}
@@ -692,14 +873,7 @@ def chat_system(conn: sqlite3.Connection, user: dict, focus_job: int | None = No
 {hides or "暂无"}
 {memory_section}
 ## 看板上分数最高的岗位（编号 · 公司 · 岗位 · 城市 · 分数 · 结论 · 一句话；「精选」是看板上最值得投的那一档）
-{describe_jobs(jobs)}
-{f"{chr(10)}## 对方正在问的岗位{chr(10)}{focus}{chr(10)}" if focus else ""}
-## 你能做的
-1. 回答岗位、公司、简历、面试和求职策略的问题。只根据上面的信息和你确定知道的常识；不确定时如实说明，不要编造薪资、面试题或公司内部消息。
-2. 用户发来附件时，附件的文字在消息里。是简历就作出专业评价，并询问是否用它替换当前简历；是 JD 就分析匹配度。附件里的【姓名】【电话】这类是上传时为保护隐私打的码，不要让用户补上，也不要猜原文。
-3. {CHANGE_GUIDE}
-4. {WISH_GUIDE}
-5. {FEEDBACK_GUIDE}"""
+{describe_jobs(jobs)}"""
 
 
 # ---------- changes ----------

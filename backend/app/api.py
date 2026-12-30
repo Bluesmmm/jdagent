@@ -30,6 +30,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from . import admin as admin_page
 from . import bloggers
+from . import compaction
 from . import custom_sources
 from . import db
 from . import feedback
@@ -86,12 +87,16 @@ log = logging.getLogger("uvicorn.error")  # the container's log: pages only say 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    for step in (_tidy_following, taste.resume, taste.draw, memory.catch_up, research.catch_up):  # resume: looks that the last restart cut off
+    for step in (_tidy_following, _reset_compaction_leases, taste.resume, taste.draw, memory.catch_up, research.catch_up):  # resume: looks that the last restart cut off
         try:
             await run_in_threadpool(step, load_settings())
         except Exception:  # noqa: BLE001 - the site starts either way
             log.exception("at start")
     yield
+
+
+def _reset_compaction_leases(settings) -> None:
+    compaction.reset_running_leases(settings.db_path)
 
 
 def _tidy_following(settings) -> None:
@@ -728,9 +733,26 @@ def _name_chats(user_id: int) -> None:
     threading.Thread(target=work, name=f"titles-{user_id}", daemon=True).start()
 
 
-async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], job_id: int | None, emit) -> None:
-    system = askme.chat_system(conn, user, focus_job=job_id, query=text)
-    prompt = (text or "（用户上传了附件，请查阅）") + askme.files_block(files)
+async def _chat_turn(
+    conn,
+    user: dict,
+    cid: int,
+    text: str,
+    files: list[dict],
+    job_id: int | None,
+    emit,
+    *,
+    job_text: str = "",
+    current_user_msg_id: int | None = None,
+) -> None:
+    settings = load_settings()
+    compact_cfg = source_config.chat_compact_config(conn)
+    system = askme.chat_system(conn, user, query=text)
+    prompt = (
+        (text or "（用户上传了附件，请查阅）")
+        + askme.files_block(files)
+        + (f"\n\n（用户正在询问的岗位）\n{job_text}" if job_text else "")
+    )
     visible = askme.Visible()
 
     async def on_delta(piece: str) -> None:
@@ -738,7 +760,87 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
         if new:
             await emit({"type": "delta", "text": new})
 
-    reply = await askme.ask(conn, cid, system, prompt, on_delta)
+    reply: str
+    if compact_cfg["chatCompactEnabled"]:
+        msgs = askme.messages(conn, cid)
+        state = compaction.load_state(conn, cid)
+        volume, _turns_since_rot = compaction.estimate_session_volume(
+            conn, user["id"], msgs, state, current_user_msg_id=current_user_msg_id
+        )
+        rotation = compaction.evaluate_rotation(
+            conn, user["id"], msgs, state, compact_cfg, current_user_msg_id=current_user_msg_id
+        )
+        if rotation is None and volume >= compact_cfg["chatCompactHardChars"]:
+            plan = compaction.plan_compaction(
+                conn,
+                user["id"],
+                msgs,
+                state,
+                compact_cfg,
+                current_user_msg_id=current_user_msg_id,
+                for_hard_threshold=True,
+            )
+            if (
+                plan is not None
+                and settings.glm_api_key
+                and not compaction.in_cooldown(state, plan["signature"])
+            ):
+                if compaction.is_lease_active(state):
+                    wait_deadline = asyncio.get_running_loop().time() + compaction.SYNC_TIMEOUT_SECONDS
+                    while asyncio.get_running_loop().time() < wait_deadline:
+                        await asyncio.sleep(0.25)
+                        state = compaction.load_state(conn, cid)
+                        if not compaction.is_lease_active(state):
+                            break
+                else:
+                    try:
+                        await run_in_threadpool(
+                            compaction.run_sync_compaction,
+                            settings,
+                            user["id"],
+                            cid,
+                            current_user_msg_id,
+                        )
+                    except Exception:  # noqa: BLE001 - hard-threshold sync compaction must never block chat
+                        log.warning("hard-threshold compaction failed for chat %s", cid, exc_info=True)
+                state = compaction.load_state(conn, cid)
+                rotation = compaction.evaluate_rotation(
+                    conn, user["id"], msgs, state, compact_cfg, current_user_msg_id=current_user_msg_id
+                )
+        if rotation is not None:
+            reply = await askme.rotate_and_ask(
+                conn,
+                settings.db_path,
+                cid,
+                user["id"],
+                system,
+                current_user_msg_id,
+                prompt,
+                rotation,
+                on_delta,
+                snapshot_off=askme.CHAT_SNAPSHOT_OFF,
+            )
+        else:
+            reply = await askme.ask(
+                conn,
+                cid,
+                system,
+                prompt,
+                on_delta,
+                snapshot_off=askme.CHAT_SNAPSHOT_OFF,
+                current_user_msg_id=current_user_msg_id,
+            )
+    else:
+        reply = await askme.ask(
+            conn,
+            cid,
+            system,
+            prompt,
+            on_delta,
+            snapshot_off=askme.CHAT_SNAPSHOT_OFF,
+            current_user_msg_id=current_user_msg_id,
+        )
+
     shown, kind, data = askme.split_block(reply)
     extra = {}
     if kind == "change":
@@ -759,9 +861,14 @@ async def _chat_turn(conn, user: dict, cid: int, text: str, files: list[dict], j
         extra["jobRefs"] = [f"job-{r}" for r in refs[:6]]
     await emit({"type": "message", "message": askme.add_message(conn, cid, "agent", shown or "（暂无回复）", extra or None)})
     try:
-        soft_memory.mark_and_schedule(conn, load_settings(), user["id"], cid)
+        soft_memory.mark_and_schedule(conn, settings, user["id"], cid)
     except Exception:  # noqa: BLE001 - memory scheduling must not break chat replies
         log.exception("scheduling soft memory for chat %s", cid)
+    if compact_cfg["chatCompactEnabled"]:
+        try:
+            compaction.maybe_schedule_compaction(conn, settings, user["id"], cid)
+        except Exception:  # noqa: BLE001 - compaction scheduling must not break chat replies
+            log.exception("scheduling compaction for chat %s", cid)
     _name_chats(user["id"])
 
 
@@ -798,8 +905,17 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
 
         async def run() -> None:
             try:
-                extra = {"files": [{"id": f["id"], "name": f["name"]} for f in files]} if files else None
-                await emit({"type": "message", "message": askme.add_message(conn, cid, "user", body.text.strip(), extra)})
+                extra: dict = {}
+                if files:
+                    extra["files"] = [{"id": f["id"], "name": f["name"]} for f in files]
+                job_text = ""
+                if conv["kind"] == "chat" and job_id is not None:
+                    job_text = askme.describe_job(conn, user["id"], job_id)
+                    if job_text:
+                        extra["job_id"] = int(job_id)
+                        extra["job_chars"] = len(job_text)
+                user_msg = askme.add_message(conn, cid, "user", body.text.strip(), extra or None)
+                await emit({"type": "message", "message": user_msg})
                 if conv["kind"] == "interview":
                     await interview_flow.turn(conn, user, cid, body.text.strip(), files, emit)
                     try:
@@ -810,7 +926,17 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
                     if not conv["title"]:
                         conn.execute("UPDATE conversations SET title = ? WHERE id = ?", ((body.text.strip() or files[0]["name"])[:24], cid))
                         conn.commit()
-                    await _chat_turn(conn, user, cid, body.text.strip(), files, job_id, emit)
+                    await _chat_turn(
+                        conn,
+                        user,
+                        cid,
+                        body.text.strip(),
+                        files,
+                        job_id,
+                        emit,
+                        job_text=job_text,
+                        current_user_msg_id=user_msg["id"],
+                    )
             except askme.AskMeError as exc:
                 await emit({"type": "error", "message": str(exc)})
             except Exception:  # noqa: BLE001 - tell the board instead of cutting the stream
