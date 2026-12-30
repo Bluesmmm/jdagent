@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import socket
 import socketserver
 import struct
@@ -31,10 +32,12 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 ALLOWED_UIDS = {10001, 0}  # the web container's user, and root for checks
 MAX_RUNNING = 3
 WAIT_FOR_SLOT = 90
+FORGET_WAIT = 5.0
 TIMEOUT = 300
 SEARCHING = 2  # turns that search the web, at once
 WAIT_FOR_SEARCH = 600
@@ -48,6 +51,83 @@ SEARCH = ["--tools", "WebSearch", "--allowedTools", "WebSearch"]
 
 slots = threading.BoundedSemaphore(MAX_RUNNING)
 search_slots = threading.BoundedSemaphore(SEARCHING)
+_locks_guard = threading.Lock()
+_session_locks: dict[str, list] = {}  # session_id -> [threading.Lock, refcount]
+
+
+def _log_event(**fields) -> None:
+    print(json.dumps(fields, ensure_ascii=False, separators=(",", ":")), file=sys.stderr, flush=True)
+
+
+def _acquire_session_lock(session_id: str, deadline: float) -> tuple[threading.Lock | None, int]:
+    t0 = time.monotonic()
+    with _locks_guard:
+        entry = _session_locks.get(session_id)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _session_locks[session_id] = entry
+        entry[1] += 1
+        lock = entry[0]
+    try:
+        remaining = deadline - time.monotonic()
+        got = remaining > 0 and lock.acquire(timeout=remaining)
+    except BaseException:
+        with _locks_guard:
+            entry[1] -= 1
+            if entry[1] <= 0 and _session_locks.get(session_id) is entry:
+                _session_locks.pop(session_id, None)
+        raise
+    wait_ms = int((time.monotonic() - t0) * 1000)
+    if not got:
+        with _locks_guard:
+            entry[1] -= 1
+            if entry[1] <= 0 and _session_locks.get(session_id) is entry:
+                _session_locks.pop(session_id, None)
+        return None, wait_ms
+    return lock, wait_ms
+
+
+def _release_session_lock(session_id: str, lock: threading.Lock) -> None:
+    lock.release()
+    with _locks_guard:
+        entry = _session_locks.get(session_id)
+        if entry is not None and entry[0] is lock:
+            entry[1] -= 1
+            if entry[1] <= 0:
+                _session_locks.pop(session_id, None)
+
+
+def _peer_closed(sock: socket.socket) -> bool:
+    try:
+        peek = sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+    except BlockingIOError:
+        return False
+    except (ConnectionError, OSError):
+        return True
+    return peek == b""
+
+
+def _kill_proc_group(proc: subprocess.Popen, kill_lock: threading.Lock, state: dict) -> None:
+    with kill_lock:
+        if state["reaped"]:
+            return
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, OSError):
+            pass
+
+
+def _extract_usage_fields(msg: dict) -> dict:
+    out: dict = {}
+    for key in ("usage", "modelUsage"):
+        val = msg.get(key)
+        if isinstance(val, dict):
+            out[key] = val
+    for key in ("duration_ms", "num_turns", "total_cost_usd"):
+        val = msg.get(key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            out[key] = val
+    return out
 
 
 def records(session_id: str) -> list[str]:
@@ -109,60 +189,196 @@ class Handler(socketserver.StreamRequestHandler):
         try:
             req = json.loads(self.rfile.readline(MAX_LINE))
             if "forget" in req:
-                self.forget(req["forget"])
+                try:
+                    self.forget(req["forget"])
+                except ConnectionError:
+                    pass
                 return
             session_id, system, prompt = req["session_id"], req["system"], req["prompt"]
             search = req.get("search") is True
             resume = bool(req.get("resume")) and not search
+            snapshot_off = (not search) and (req.get("snapshot_off") is True)
             if not (isinstance(session_id, str) and UUID.match(session_id) and isinstance(system, str)
                     and isinstance(prompt, str) and prompt.strip()):
                 raise ValueError
         except (ValueError, KeyError, TypeError):
-            self.send({"type": "error", "message": "请求格式有误"})
+            try:
+                self.send({"type": "error", "message": "请求格式有误"})
+            except ConnectionError:
+                pass
             return
-        line, patience = (search_slots, WAIT_FOR_SEARCH) if search else (slots, WAIT_FOR_SLOT)
-        if not line.acquire(timeout=patience):
-            self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
+        if search:
+            t_slot = time.monotonic()
+            got_slot = search_slots.acquire(timeout=WAIT_FOR_SEARCH)
+            slot_wait_ms = int((time.monotonic() - t_slot) * 1000)
+            if not got_slot:
+                _log_event(event="slot_timeout", session_id=session_id[:8], search=True,
+                           lock_wait_ms=0, slot_wait_ms=slot_wait_ms)
+                try:
+                    self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
+                except ConnectionError:
+                    pass
+                return
+            try:
+                self.run(session_id, False, system, prompt, search=True, snapshot_off=False,
+                         lock_wait_ms=0, slot_wait_ms=slot_wait_ms)
+            except ConnectionError:
+                pass
+            finally:
+                search_slots.release()
+                try:
+                    delete_records([session_id])
+                except OSError as exc:
+                    _log_event(event="cleanup_error", session_id=session_id[:8], error=type(exc).__name__)
             return
+
+        deadline = time.monotonic() + WAIT_FOR_SLOT
+        session_lock, lock_wait_ms = _acquire_session_lock(session_id, deadline)
+        if session_lock is None:
+            _log_event(event="lock_timeout", session_id=session_id[:8], resume=resume,
+                       snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=0)
+            try:
+                self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
+            except ConnectionError:
+                pass
+            return
+        got_slot = False
         try:
-            self.run(session_id, resume, system, prompt, search)
-        except (BrokenPipeError, ConnectionResetError):
-            pass  # the board went away; the process was stopped below
+            t_slot = time.monotonic()
+            remaining = deadline - t_slot
+            got_slot = remaining > 0 and slots.acquire(timeout=remaining)
+            slot_wait_ms = int((time.monotonic() - t_slot) * 1000)
+            if not got_slot:
+                _log_event(event="slot_timeout", session_id=session_id[:8], resume=resume,
+                           snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms)
+                try:
+                    self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
+                except ConnectionError:
+                    pass
+                return
+            self.run(session_id, resume, system, prompt, search=False, snapshot_off=snapshot_off,
+                     lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms)
+        except ConnectionError:
+            pass
         finally:
-            line.release()
-            if search:
-                delete_records([session_id])
+            if got_slot:
+                slots.release()
+            _release_session_lock(session_id, session_lock)
 
     def forget(self, session_ids) -> None:
         if not (isinstance(session_ids, list) and all(isinstance(s, str) and UUID.fullmatch(s) for s in session_ids)):
             raise ValueError
+        ordered = sorted(set(session_ids))
+        deadline = time.monotonic() + FORGET_WAIT
+        acquired: list[tuple[str, threading.Lock]] = []
         try:
-            delete_records(session_ids)
-        except OSError as exc:
-            self.send({"type": "error", "message": f"删除失败：{exc.strerror}"})
-            return
-        self.send({"type": "done"})
+            for sid in ordered:
+                lock, wait_ms = _acquire_session_lock(sid, deadline)
+                if lock is None:
+                    _log_event(event="forget_lock_timeout", session_id=sid[:8], lock_wait_ms=wait_ms,
+                               pending=len(ordered))
+                    self.send({"type": "error", "message": "助手服务繁忙，请稍后重试"})
+                    return
+                acquired.append((sid, lock))
+            try:
+                delete_records(ordered)
+            except OSError as exc:
+                _log_event(event="forget_error", count=len(ordered), error=type(exc).__name__)
+                self.send({"type": "error", "message": f"删除失败：{exc.strerror}"})
+                return
+            self.send({"type": "done"})
+        finally:
+            for sid, lock in reversed(acquired):
+                _release_session_lock(sid, lock)
 
-    def run(self, session_id: str, resume: bool, system: str, prompt: str, search: bool = False) -> None:
+    def run(
+        self,
+        session_id: str,
+        resume: bool,
+        system: str,
+        prompt: str,
+        search: bool = False,
+        snapshot_off: bool = False,
+        lock_wait_ms: int = 0,
+        slot_wait_ms: int = 0,
+    ) -> None:
+        started = time.monotonic()
+        if _peer_closed(self.request):
+            _log_event(event="dead_connection", session_id=session_id[:8], resume=resume,
+                       snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms)
+            return
         if resume and not still_has(session_id):
+            _log_event(event="session_gone", session_id=session_id[:8], resume=resume,
+                       snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms)
             self.send({"type": "error", "gone": True, "message": "该对话记录已不存在"})
             return
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
-            f.write(system)
-            system_file = f.name
-        args = [self.server.claude, *FLAGS, *(SEARCH if search else CHAT), "--system-prompt-file", system_file,
-                "--resume" if resume else "--session-id", session_id]
-        proc = subprocess.Popen(args, cwd=self.server.workdir, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
-        timer = threading.Timer(TIMEOUT, proc.kill)
-        timer.start()
+        delivered = False
+        system_file: str | None = None
+        proc: subprocess.Popen | None = None
+        timer: threading.Timer | None = None
+        stderr_reader: threading.Thread | None = None
+        kill_lock = threading.Lock()
+        state = {"done": False, "reaped": False, "timed_out": False}
         final, failed, err_tail = None, False, []
         seen, read = {}, ""
-        stderr_reader = threading.Thread(target=lambda: err_tail.extend(proc.stderr.read().splitlines()[-5:]), daemon=True)
-        stderr_reader.start()
+        telemetry: dict = {}
+        disconnected = False
         try:
-            proc.stdin.write(prompt)
-            proc.stdin.close()
+            with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as f:
+                f.write(system)
+                system_file = f.name
+            args = [
+                self.server.claude,
+                *FLAGS,
+                *(SEARCH if search else CHAT),
+                *(["--system-prompt-snapshot", "off"] if (not search and snapshot_off is True) else []),
+                "--system-prompt-file",
+                system_file,
+                "--resume" if resume else "--session-id",
+                session_id,
+            ]
+            proc = subprocess.Popen(
+                args,
+                cwd=self.server.workdir,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                encoding="utf-8",
+                bufsize=1,
+                start_new_session=True,
+            )
+
+            def _on_timeout() -> None:
+                with kill_lock:
+                    if state["done"] or state["reaped"]:
+                        return
+                    state["timed_out"] = True
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except (ProcessLookupError, OSError):
+                        pass
+
+            timer = threading.Timer(TIMEOUT, _on_timeout)
+            timer.daemon = True
+            timer.start()
+            stderr_reader = threading.Thread(
+                target=lambda: err_tail.extend(proc.stderr.read().splitlines()[-5:]),
+                daemon=True,
+            )
+            stderr_reader.start()
+
+            stdin_failed = False
+            try:
+                proc.stdin.write(prompt)
+            except (BrokenPipeError, OSError):
+                stdin_failed = True
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+
             for line in proc.stdout:
                 try:
                     msg = json.loads(line)
@@ -172,7 +388,11 @@ class Handler(socketserver.StreamRequestHandler):
                     event = msg.get("event") or {}
                     delta = event.get("delta") or {}
                     if event.get("type") == "content_block_delta" and delta.get("type") == "text_delta" and delta.get("text"):
-                        self.send({"type": "delta", "text": delta["text"]})
+                        try:
+                            self.send({"type": "delta", "text": delta["text"]})
+                        except ConnectionError:
+                            disconnected = True
+                            break
                 elif msg.get("type") == "user" and search:
                     pages, said = searched(msg)
                     seen.update({p["url"]: p for p in pages})
@@ -180,25 +400,115 @@ class Handler(socketserver.StreamRequestHandler):
                 elif msg.get("type") == "result":
                     final = msg.get("result")
                     failed = bool(msg.get("is_error"))
+                    telemetry = _extract_usage_fields(msg)
+
+            if disconnected or stdin_failed:
+                _kill_proc_group(proc, kill_lock, state)
             proc.wait()
-        except (BrokenPipeError, ConnectionResetError):
-            proc.kill()
-            raise
-        finally:
-            timer.cancel()
+            with kill_lock:
+                state["done"] = True
+                state["reaped"] = True
+            if timer is not None:
+                timer.cancel()
+            if stderr_reader is not None:
+                stderr_reader.join(timeout=2)
+
+            if disconnected:
+                _log_event(event="client_disconnected", session_id=session_id[:8], resume=resume,
+                           snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms,
+                           phase="delta")
+                return
+
+            if state["timed_out"]:
+                _log_event(event="cli_timeout", session_id=session_id[:8], resume=resume,
+                           snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms,
+                           elapsed_ms=int((time.monotonic() - started) * 1000))
+
+            if stdin_failed or final is None or failed or proc.returncode not in (0, None):
+                detail = (
+                    (final if isinstance(final, str) and failed else "")
+                    or " ".join(err_tail)[-300:]
+                    or f"退出码 {proc.returncode}"
+                )
+                _log_event(event="turn_error", session_id=session_id[:8], resume=resume,
+                           snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms,
+                           returncode=proc.returncode, stdin_failed=stdin_failed,
+                           timed_out=state["timed_out"], detail=detail[:200])
+                try:
+                    self.send({"type": "error", "message": "助手服务异常，请稍后重试", "detail": detail})
+                except ConnectionError:
+                    disconnected = True
+                    _log_event(event="client_disconnected", session_id=session_id[:8], resume=resume,
+                               snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms,
+                               phase="error")
+                return
+
+            done_msg = {
+                "type": "done",
+                "text": final,
+                **({"seen": list(seen.values()), "read": read} if search else {}),
+                **telemetry,
+            }
             try:
-                os.unlink(system_file)
-            except OSError:
-                pass
-        stderr_reader.join(timeout=2)
-        if final is None or failed or proc.returncode not in (0, None):
-            detail = (final if isinstance(final, str) and failed else "") or " ".join(err_tail)[-300:] or f"退出码 {proc.returncode}"
-            print(f"a turn failed: {detail}", file=sys.stderr, flush=True)  # journalctl -u askme-bridge
-            self.send({"type": "error", "message": "助手服务异常，请稍后重试", "detail": detail})
-            if not resume:  # the board starts again with a new session, so nobody will come back to this one
-                delete_records([session_id])
-            return
-        self.send({"type": "done", "text": final, **({"seen": list(seen.values()), "read": read} if search else {})})
+                self.send(done_msg)
+                delivered = True
+            except ConnectionError:
+                disconnected = True
+                _log_event(event="client_disconnected", session_id=session_id[:8], resume=resume,
+                           snapshot_off=snapshot_off, lock_wait_ms=lock_wait_ms, slot_wait_ms=slot_wait_ms,
+                           phase="done")
+                return
+            usage_summary = (
+                {k: v for k, v in telemetry["usage"].items() if isinstance(v, (int, float)) and not isinstance(v, bool)}
+                if "usage" in telemetry
+                else None
+            )
+            _log_event(
+                event="turn_done",
+                session_id=session_id[:8],
+                resume=resume,
+                snapshot_off=snapshot_off,
+                lock_wait_ms=lock_wait_ms,
+                slot_wait_ms=slot_wait_ms,
+                duration_ms=telemetry.get("duration_ms", int((time.monotonic() - started) * 1000)),
+                prompt_chars=len(prompt),
+                system_chars=len(system),
+                usage=usage_summary,
+            )
+        finally:
+            if timer is not None:
+                timer.cancel()
+            if proc is not None:
+                with kill_lock:
+                    already_reaped = state["reaped"]
+                if not already_reaped:
+                    _kill_proc_group(proc, kill_lock, state)
+                    proc.wait()
+                    with kill_lock:
+                        state["done"] = True
+                        state["reaped"] = True
+                if proc.stdout is not None:
+                    try:
+                        proc.stdout.close()
+                    except OSError:
+                        pass
+            if stderr_reader is not None and stderr_reader.is_alive():
+                stderr_reader.join(timeout=2)
+            if proc is not None and proc.stderr is not None and (stderr_reader is None or not stderr_reader.is_alive()):
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+            if system_file is not None:
+                try:
+                    os.unlink(system_file)
+                except OSError:
+                    pass
+            if proc is not None and not search and not resume and not delivered:
+                try:
+                    delete_records([session_id])
+                except OSError as exc:
+                    _log_event(event="cleanup_error", session_id=session_id[:8], error=type(exc).__name__)
 
 
 class Bridge(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

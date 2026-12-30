@@ -8,12 +8,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import socket
 import sqlite3
+import threading
+import time
 import uuid
 from pathlib import Path
+from typing import Callable
 
 from . import db
 from .db import now_iso
@@ -21,7 +25,10 @@ from .names import keys_of
 from .places import place_label
 from .prefs import MAX_OWN, SALARY_UNITS, clean_name, new_names, salary_text, wlb_min_score
 
+log = logging.getLogger("uvicorn.error")
+
 SOCKET = os.environ.get("ASKME_SOCKET", "/askme/askme.sock")
+BRIDGE_READ_TIMEOUT = 420
 WEIGHTS = {3: "优先", 2: "可接受", 1: "次要", 0: "不考虑"}
 SMALL = {"keep": "正常", "downrank": "次要", "hide": "不考虑"}
 WLB = {"any": "不限", "mid": "中等及以上", "good": "仅限良好"}
@@ -46,24 +53,43 @@ class SessionGone(AskMeError):
 
 
 # ---------- the bridge ----------
-async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, on_delta) -> str:
+async def call_bridge(
+    system: str,
+    prompt: str,
+    session_id: str,
+    resume: bool,
+    on_delta,
+    snapshot_off: bool = False,
+    on_done: Callable[[dict], None] | None = None,
+) -> str:
     """One turn of a Claude Code session. `on_delta(text)` is awaited for each piece of the reply as it is written."""
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_unix_connection(SOCKET, limit=16 * 1024 * 1024), 5)
     except (OSError, asyncio.TimeoutError) as exc:
         raise AskMeError("助手服务暂不可用，请稍后重试") from exc
     try:
-        req = {"session_id": session_id, "resume": resume, "system": system, "prompt": prompt}
+        req = {
+            "session_id": session_id,
+            "resume": resume,
+            "system": system,
+            "prompt": prompt,
+            "snapshot_off": bool(snapshot_off is True),
+        }
         writer.write((json.dumps(req, ensure_ascii=False) + "\n").encode("utf-8"))
         await writer.drain()
         while True:
-            line = await asyncio.wait_for(reader.readline(), 330)
+            line = await asyncio.wait_for(reader.readline(), BRIDGE_READ_TIMEOUT)
             if not line:
                 raise AskMeError("连接已中断，请重新发送")
             msg = json.loads(line)
             if msg.get("type") == "delta":
                 await on_delta(msg.get("text") or "")
             elif msg.get("type") == "done":
+                if on_done is not None:
+                    try:
+                        on_done(msg)
+                    except Exception:  # noqa: BLE001 - callback errors must not break the reply or forget the session
+                        log.warning("askme on_done callback failed for session %s", session_id[:8], exc_info=True)
                 return msg.get("text") or ""
             elif msg.get("type") == "error":
                 raise (SessionGone if msg.get("gone") else AskMeError)(msg.get("message") or "助手服务异常，请稍后重试")
@@ -71,6 +97,110 @@ async def call_bridge(system: str, prompt: str, session_id: str, resume: bool, o
         raise AskMeError("助手响应超时，请重新发送") from exc
     finally:
         writer.close()
+
+
+_cleanup_guard = threading.Lock()
+_cleanup_threads: set[threading.Thread] = set()
+
+
+def _start_cleanup_thread(name: str, target: Callable[[], None]) -> threading.Thread:
+    def _runner() -> None:
+        try:
+            target()
+        except Exception:  # noqa: BLE001 - background cleanup must never escape
+            log.warning("askme background cleanup %s failed", name, exc_info=True)
+        finally:
+            with _cleanup_guard:
+                _cleanup_threads.discard(threading.current_thread())
+
+    thread = threading.Thread(target=_runner, name=name, daemon=True)
+    with _cleanup_guard:
+        _cleanup_threads.add(thread)
+    thread.start()
+    return thread
+
+
+def wait_cleanup_threads(timeout: float = 5.0) -> bool:
+    """Join all registered background cleanup threads (primarily for deterministic test teardown)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        with _cleanup_guard:
+            pending = list(_cleanup_threads)
+        if not pending:
+            return True
+        for thread in pending:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            thread.join(timeout=remaining)
+
+
+def _mark_old_session_deleted(db_path: Path | str, session_id: str) -> None:
+    wconn = db.connect(Path(db_path))
+    try:
+        wconn.execute(
+            "UPDATE conversation_old_sessions SET deleted_at = ? WHERE session_id = ? AND deleted_at IS NULL",
+            (now_iso(), session_id),
+        )
+        wconn.commit()
+    finally:
+        wconn.close()
+
+
+def schedule_old_session_cleanup(db_path: Path | str, old_sid: str) -> threading.Thread | None:
+    """Asynchronously delete an already-recorded old session file, then mark `deleted_at`."""
+    if not old_sid:
+        return None
+
+    def _work() -> None:
+        try:
+            delete_records([old_sid])
+        except Exception as exc:  # noqa: BLE001 - leave deleted_at NULL for daily catch-up
+            log.warning("failed to delete old session %s: %s", old_sid[:8], type(exc).__name__)
+            return
+        _mark_old_session_deleted(db_path, old_sid)
+
+    return _start_cleanup_thread(f"old-sid-{old_sid[:8]}", _work)
+
+
+def schedule_orphan_session_cleanup(
+    db_path: Path | str,
+    conversation_id: int,
+    user_id: int,
+    new_sid: str,
+) -> threading.Thread | None:
+    """Record an orphan rotated session first (R2-I1), then delete its `.jsonl` and mark `deleted_at`."""
+    if not new_sid:
+        return None
+
+    def _work() -> None:
+        wconn = db.connect(Path(db_path))
+        try:
+            try:
+                wconn.execute(
+                    """INSERT OR IGNORE INTO conversation_old_sessions
+                       (session_id, conversation_id, user_id, created_at, deleted_at)
+                       VALUES (?, ?, ?, ?, NULL)""",
+                    (new_sid, conversation_id, user_id, now_iso()),
+                )
+                wconn.commit()
+            except sqlite3.IntegrityError:
+                wconn.rollback()
+                log.warning(
+                    "orphan session %s for conversation %s could not be recorded due to IntegrityError",
+                    new_sid,
+                    conversation_id,
+                )
+        finally:
+            wconn.close()
+        try:
+            delete_records([new_sid])
+        except Exception as exc:  # noqa: BLE001 - recorded row stays deleted_at NULL for daily catch-up
+            log.warning("failed to delete orphan session %s: %s", new_sid[:8], type(exc).__name__)
+            return
+        _mark_old_session_deleted(db_path, new_sid)
+
+    return _start_cleanup_thread(f"orphan-sid-{new_sid[:8]}", _work)
 
 
 def delete_records(session_ids: list[str]) -> None:
@@ -318,18 +448,28 @@ def said_before(conn: sqlite3.Connection, cid: int) -> str:
             + "\n\n".join(reversed(turns)) + "\n\n（之前的到这里。用户刚发来：）\n\n")
 
 
-async def ask(conn: sqlite3.Connection, cid: int, system: str, prompt: str, on_delta) -> str:
+async def ask(
+    conn: sqlite3.Connection,
+    cid: int,
+    system: str,
+    prompt: str,
+    on_delta,
+    snapshot_off: bool = False,
+    on_done: Callable[[dict], None] | None = None,
+) -> str:
     """One turn of a conversation, going on where it was left. When Claude Code no longer has its session, a new one
     starts and is told what was said before."""
     session_id, started = session_for(conn, cid)
     if started:
         try:
-            return await call_bridge(system, prompt, session_id, True, on_delta)
+            return await call_bridge(system, prompt, session_id, True, on_delta,
+                                     snapshot_off=snapshot_off, on_done=on_done)
         except SessionGone:
             forget_session(conn, cid)
             session_id, _ = session_for(conn, cid)
     try:
-        return await call_bridge(system, said_before(conn, cid) + prompt, session_id, False, on_delta)
+        return await call_bridge(system, said_before(conn, cid) + prompt, session_id, False, on_delta,
+                                 snapshot_off=snapshot_off, on_done=on_done)
     except AskMeError:
         forget_session(conn, cid)
         raise
