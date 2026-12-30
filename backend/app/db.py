@@ -240,6 +240,40 @@ CREATE TABLE IF NOT EXISTS user_files (       -- files you uploaded in the chat,
   created_at     TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS conversation_compactions (
+  conversation_id            INTEGER PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
+  summary_json               TEXT,
+  summarized_up_to_message_id INTEGER NOT NULL DEFAULT 0,
+  rotated_up_to_message_id   INTEGER NOT NULL DEFAULT 0,
+  summarized_doc_keys        TEXT NOT NULL DEFAULT '[]',
+  rotated_doc_keys           TEXT NOT NULL DEFAULT '[]',
+  source_chars               INTEGER NOT NULL DEFAULT 0,
+  model                      TEXT,
+  version                    INTEGER NOT NULL DEFAULT 1,
+  status                     TEXT NOT NULL DEFAULT 'idle',
+  lease_token                TEXT,
+  lease_until                TEXT,
+  cooldown_until             TEXT,
+  failed_signature           TEXT,
+  updated_at                 TEXT NOT NULL,
+  error_note                 TEXT
+);
+
+CREATE TABLE IF NOT EXISTS conversation_old_sessions (
+  session_id      TEXT PRIMARY KEY,
+  conversation_id INTEGER NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id         INTEGER NOT NULL,
+  created_at      TEXT NOT NULL,
+  deleted_at      TEXT
+);
+
+CREATE INDEX IF NOT EXISTS messages_conv_id ON messages (conversation_id);
+CREATE INDEX IF NOT EXISTS conversations_user_updated ON conversations (user_id, updated_at);
+CREATE INDEX IF NOT EXISTS user_files_user ON user_files (user_id);
+CREATE INDEX IF NOT EXISTS old_sessions_conv ON conversation_old_sessions (conversation_id);
+CREATE INDEX IF NOT EXISTS old_sessions_user ON conversation_old_sessions (user_id);
+CREATE INDEX IF NOT EXISTS old_sessions_pending ON conversation_old_sessions (deleted_at) WHERE deleted_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS site_logins (       -- per account: its own login on BOSS直聘 / 脉脉 / LinkedIn
   user_id        INTEGER NOT NULL,
   site           TEXT NOT NULL,               -- boss / maimai / linkedin

@@ -170,6 +170,11 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
         conn.execute("DELETE FROM scores WHERE resume_id IN (SELECT id FROM resumes WHERE user_id = ?)", (user_id,))
         conn.execute("DELETE FROM messages WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
                      (user_id,))
+        conn.execute(
+            "DELETE FROM conversation_compactions WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
+            (user_id,),
+        )
+        conn.execute("DELETE FROM conversation_old_sessions WHERE user_id = ?", (user_id,))
         for table in ("insights", "user_jobs", "user_actions", "profiles", "user_files", "conversations", "preferences",
                       "resumes", "site_logins", "site_wishes", "feedback", "user_companies", "company_suggestions",
                       "user_bloggers", "blogger_suggestions", "blogger_batches", "company_tastes", "company_batches", "hides", "hide_lessons",
@@ -188,6 +193,7 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
     from . import soft_memory
 
+    soft_memory._cancel_user_timers(user_id)
     soft_memory.unlink_user_files(conn, mem_file, user_id)
     return True
 

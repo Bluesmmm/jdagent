@@ -182,15 +182,29 @@ def delete_conversation(conn: sqlite3.Connection, conv: dict) -> None:
     """Delete a past chat for good: what was said in it, its title, the text of the files sent in it, and Claude
     Code's own record of it (first: when that can't be deleted, nothing is). What stays is that so many messages and
     files were sent, and when: the daily limits and the 平台 page count them."""
-    delete_records([conv["session_id"]] if conv["session_id"] else [])
+    from . import soft_memory
+
+    old_sids = [
+        r["session_id"]
+        for r in conn.execute(
+            "SELECT session_id FROM conversation_old_sessions WHERE conversation_id = ? AND deleted_at IS NULL",
+            (conv["id"],),
+        )
+    ]
+    sids = list(dict.fromkeys(sid for sid in (conv["session_id"], *old_sids) if sid))
+    delete_records(sids)
     files = [f["id"] for m in messages(conn, conv["id"]) for f in m.get("files") or []]
     with conn:
         conn.executemany("UPDATE user_files SET name = '', text = '' WHERE id = ? AND user_id = ?",
                          [(fid, conv["user_id"]) for fid in files])
         conn.execute("DELETE FROM messages WHERE conversation_id = ? AND role != 'user'", (conv["id"],))
         conn.execute("UPDATE messages SET text = '', extra = NULL WHERE conversation_id = ?", (conv["id"],))
+        conn.execute("DELETE FROM conversation_compactions WHERE conversation_id = ?", (conv["id"],))
+        conn.execute("DELETE FROM conversation_old_sessions WHERE conversation_id = ?", (conv["id"],))
+        conn.execute("DELETE FROM memory_rollouts WHERE conversation_id = ?", (conv["id"],))
         conn.execute("UPDATE conversations SET title = NULL, session_id = NULL, deleted_at = ? WHERE id = ?",
                      (now_iso(), conv["id"]))
+    soft_memory.cancel_timer(conv["id"])
 
 
 def add_message(conn: sqlite3.Connection, cid: int, role: str, text: str, extra: dict | None = None) -> dict:
@@ -262,8 +276,21 @@ def session_for(conn: sqlite3.Connection, cid: int) -> tuple[str, bool]:
 
 
 def sessions_of(conn: sqlite3.Connection, user_id: int) -> list[str]:
-    return [r["session_id"] for r in conn.execute(
-        "SELECT session_id FROM conversations WHERE user_id = ? AND session_id IS NOT NULL", (user_id,))]
+    current = [
+        r["session_id"]
+        for r in conn.execute(
+            "SELECT session_id FROM conversations WHERE user_id = ? AND session_id IS NOT NULL",
+            (user_id,),
+        )
+    ]
+    old = [
+        r["session_id"]
+        for r in conn.execute(
+            "SELECT session_id FROM conversation_old_sessions WHERE user_id = ? AND deleted_at IS NULL",
+            (user_id,),
+        )
+    ]
+    return list(dict.fromkeys(sid for sid in (*current, *old) if sid))
 
 
 def forget_session(conn: sqlite3.Connection, cid: int) -> None:

@@ -13,6 +13,7 @@ and 15:30.
 from __future__ import annotations
 
 import json
+import logging
 import sys
 
 from . import db
@@ -27,6 +28,49 @@ from .net import web_client
 from .pipeline import collect, pay_again, place_again, prune_old_jobs, refresh_filters, score_pending, scoring_users
 from .userprefs import user_settings as _settings
 from .x_source import run_x
+
+log = logging.getLogger(__name__)
+
+
+def _is_bridge_unavailable(exc: BaseException) -> bool:
+    cur: BaseException | None = exc
+    seen: set[int] = set()
+    while cur is not None and id(cur) not in seen:
+        if isinstance(cur, (ConnectionRefusedError, FileNotFoundError)):
+            return True
+        seen.add(id(cur))
+        cur = cur.__cause__
+    return False
+
+
+def _cleanup_old_sessions(conn) -> dict:
+    from . import askme
+
+    rows = conn.execute(
+        "SELECT session_id FROM conversation_old_sessions WHERE deleted_at IS NULL ORDER BY created_at ASC, session_id ASC"
+    ).fetchall()
+    deleted = 0
+    failed = 0
+    skipped = 0
+    for idx, row in enumerate(rows):
+        sid = row["session_id"]
+        try:
+            askme.delete_records([sid])
+        except Exception as exc:  # noqa: BLE001 - best-effort cleanup; never block scheduled web run
+            if _is_bridge_unavailable(exc):
+                skipped = len(rows) - idx
+                log.warning("askme bridge unavailable while cleaning old sessions; skipping %d remaining", skipped)
+                break
+            failed += 1
+            log.warning("failed to delete old session %s: %s", sid[:8], type(exc).__name__)
+            continue
+        conn.execute(
+            "UPDATE conversation_old_sessions SET deleted_at = ? WHERE session_id = ? AND deleted_at IS NULL",
+            (db.now_iso(), sid),
+        )
+        conn.commit()
+        deleted += 1
+    return {"deleted": deleted, "failed": failed, "skipped": skipped}
 
 
 def score_everyone(conn, settings: Settings, llm: GLMClient) -> dict:
@@ -74,6 +118,7 @@ def run_web(conn, settings: Settings) -> dict:
         report["score"] = score_everyone(conn, settings, GLMClient(settings, conn))
     if web_due:
         report["research"] = research.every_round(conn, settings)
+    report["oldSessions"] = _cleanup_old_sessions(conn)
     return report
 
 

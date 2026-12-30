@@ -714,6 +714,14 @@ def delete_item(conn: sqlite3.Connection, settings: Settings | None, user_id: in
     return True
 
 
+def cancel_timer(cid: int) -> None:
+    """Cancel and remove any pending debounce timer for a single conversation."""
+    with _timer_guard:
+        entry = _timers.pop(cid, None)
+        if entry:
+            entry[1].cancel()
+
+
 def _cancel_user_timers(user_id: int) -> None:
     with _timer_guard:
         to_drop = [cid for cid, (uid, _) in _timers.items() if uid == user_id]
@@ -745,7 +753,7 @@ def mark_and_schedule(
 ) -> bool:
     """Mark a conversation `pending` when new messages arrived and debounce background extraction."""
     conv = conn.execute(
-        "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ?",
+        "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
         (conversation_id, user_id),
     ).fetchone()
     if conv is None:
@@ -919,7 +927,7 @@ def extract_conversation(
     if not generate_enabled(conn, user_id):
         return "disabled"
     conv = conn.execute(
-        "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ?",
+        "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
         (conversation_id, user_id),
     ).fetchone()
     if conv is None:
@@ -930,11 +938,16 @@ def extract_conversation(
     ).fetchone()
     last_id = int(rollout["last_message_id"]) if rollout else 0
     if rollout is None:
-        conn.execute(
-            """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
-               VALUES (?, ?, ?, 0, '', '[]', 'pending')""",
-            (conversation_id, user_id, conv["kind"]),
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
+               SELECT id, user_id, kind, 0, '', '[]', 'pending'
+               FROM conversations
+               WHERE id = ? AND user_id = ? AND deleted_at IS NULL""",
+            (conversation_id, user_id),
         )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return "noop"
         conn.commit()
     new_rows = conn.execute(
         "SELECT id, role, text, extra FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
@@ -954,13 +967,17 @@ def extract_conversation(
     dialogue, contains_external, user_texts, max_id = _build_dialogue_snippet(new_rows, prev_agent)
     now = now_iso()
     if _is_trivial_turn(user_texts):
-        conn.execute(
+        cur = conn.execute(
             """UPDATE memory_rollouts
                SET last_message_id = ?, contains_external = MAX(contains_external, ?),
                    status = 'skipped', extracted_at = ?, error_note = NULL
-               WHERE conversation_id = ?""",
-            (max_id, int(contains_external), now, conversation_id),
+               WHERE conversation_id = ?
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (max_id, int(contains_external), now, conversation_id, conversation_id),
         )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return "noop"
         conn.commit()
         return "skipped"
 
@@ -986,23 +1003,33 @@ def extract_conversation(
             summary, packed = _clean_extracted_candidates(raw)
             old_summary = (rollout["summary"] if rollout else "") or ""
             merged_summary = (f"{old_summary}；{summary}" if old_summary and summary else summary or old_summary)[-MAX_SUMMARY_CHARS:]
-            conn.execute(
+            cur = conn.execute(
                 """UPDATE memory_rollouts
                    SET last_message_id = ?, summary = ?, candidates = ?,
                        contains_external = MAX(contains_external, ?),
                        status = 'extracted', extracted_at = ?, error_note = NULL
-                   WHERE conversation_id = ?""",
-                (max_id, merged_summary, json.dumps(packed, ensure_ascii=False), int(contains_external), now, conversation_id),
+                   WHERE conversation_id = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (max_id, merged_summary, json.dumps(packed, ensure_ascii=False), int(contains_external), now, conversation_id, conversation_id),
             )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return "noop"
             conn.commit()
             return "extracted"
         except (LLMError, AttributeError, TypeError, ValueError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"[:200]
             continue
-    conn.execute(
-        "UPDATE memory_rollouts SET status = 'failed', error_note = ? WHERE conversation_id = ?",
-        (last_error or "提取失败", conversation_id),
+    cur = conn.execute(
+        """UPDATE memory_rollouts
+           SET status = 'failed', error_note = ?
+           WHERE conversation_id = ?
+             AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+        (last_error or "提取失败", conversation_id, conversation_id),
     )
+    if cur.rowcount != 1:
+        conn.rollback()
+        return "noop"
     conn.commit()
     return "failed"
 
@@ -1198,7 +1225,11 @@ def consolidate_user(
     today = _today(now_dt)
     cfg = memory_config(conn)
     rows = conn.execute(
-        "SELECT conversation_id, candidates FROM memory_rollouts WHERE user_id = ? AND status = 'extracted' ORDER BY extracted_at ASC, conversation_id ASC",
+        """SELECT r.conversation_id, r.candidates
+           FROM memory_rollouts r
+           JOIN conversations c ON c.id = r.conversation_id
+           WHERE r.user_id = ? AND r.status = 'extracted' AND c.deleted_at IS NULL
+           ORDER BY r.extracted_at ASC, r.conversation_id ASC""",
         (user_id,),
     ).fetchall()
     if not rows:
@@ -1333,8 +1364,9 @@ def catch_up_pending(
                   (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id) AS last_at
            FROM conversations c
            LEFT JOIN memory_rollouts r ON r.conversation_id = c.id
-           WHERE (r.status IN ('pending', 'extracted'))
-              OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user' AND m.id > COALESCE(r.last_message_id, 0))
+           WHERE c.deleted_at IS NULL
+             AND (r.status IN ('pending', 'extracted')
+                  OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user' AND m.id > COALESCE(r.last_message_id, 0)))
            ORDER BY c.id ASC""",
     ).fetchall()
     extracted = 0
@@ -1509,10 +1541,11 @@ def recall_rollouts(conn: sqlite3.Connection, user_id: int, query: str, limit: i
     if not use_enabled(conn, user_id) or not _RECALL_RE.search(query or ""):
         return []
     rows = conn.execute(
-        """SELECT conversation_id, kind, summary, extracted_at
-           FROM memory_rollouts
-           WHERE user_id = ? AND summary != ''
-           ORDER BY COALESCE(extracted_at, '') DESC, conversation_id DESC
+        """SELECT r.conversation_id, r.kind, r.summary, r.extracted_at
+           FROM memory_rollouts r
+           JOIN conversations c ON c.id = r.conversation_id
+           WHERE r.user_id = ? AND r.summary != '' AND c.deleted_at IS NULL
+           ORDER BY COALESCE(r.extracted_at, '') DESC, r.conversation_id DESC
            LIMIT 30""",
         (user_id,),
     ).fetchall()
