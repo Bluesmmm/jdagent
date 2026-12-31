@@ -180,14 +180,6 @@ docker-compose.yml    # web + browser service orchestration
 
 </details>
 
-## Roadmap
-
-- [ ] Broader cross-source keyword search
-- [ ] Fewer redundant re-scoring passes
-- [ ] Longer Ask Me conversations with automatic summarization
-- [ ] Role-specific resume tailoring suggestions
-- [ ] Email / Feishu alerts and Feishu sign-in
-
 ---
 
 <div align="center">
