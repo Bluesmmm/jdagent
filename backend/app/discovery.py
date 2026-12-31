@@ -133,11 +133,22 @@ class Discovery:
 
     def _ask(self, purpose: str, prompt: str) -> list[dict]:
         messages = [{"role": "user", "content": prompt}]
-        for model in (self.model, self.fallback_model):
+        models = tuple(m for m in dict.fromkeys((self.model, self.fallback_model)) if m)
+        for model in models:
             try:
-                out = self.llm.chat_json(purpose=purpose, model=model, messages=messages, reasoning_effort="high", max_tokens=8192)
+                out = self.llm.chat_json(
+                    purpose=purpose,
+                    model=model,
+                    messages=messages,
+                    reasoning_effort="low",
+                    max_tokens=4096,
+                    attempts=2,
+                    timeout=90.0,
+                )
                 return [c for c in (out.get("companies") or []) if isinstance(c, dict) and c.get("name")]
-            except LLMError:
+            except LLMError as exc:
+                if exc.is_content_refusal or exc.status_code in (400, 401, 403, 422):
+                    break
                 continue
         return []
 
@@ -487,7 +498,8 @@ class Discovery:
         avoid_parts = "\n".join(filter(None, [memory.for_finding(self.conn, user_id), f"求职者偏好记忆（参考）：\n{soft_note}" if soft_note else ""]))
         avoid, hidden = without(ruled_out(prefs), avoid_parts), memory.hidden_keys(self.conn, user_id)
         known = self.known_keys(user_id)
-        names = [c["name"] for c in taste.listed(self.conn, user_id)] + [r["name"] for r in self.conn.execute(
+        listed_names = [c["name"] for c in taste.listed(self.conn, user_id)][-taste.MAX_LISTED:]
+        names = listed_names + [r["name"] for r in self.conn.execute(
             "SELECT name FROM company_suggestions WHERE user_id = ? ORDER BY id DESC LIMIT 150", (user_id,))]
         names = list(dict.fromkeys(names))
 

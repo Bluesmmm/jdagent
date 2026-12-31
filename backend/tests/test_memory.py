@@ -380,3 +380,27 @@ def test_everyones_own(board):
     memory.understand(conn, Judge(avoid=["一二三四五"]), "big", "small", uid)
     assert delete_account(conn, uid)
     assert not conn.execute("SELECT (SELECT COUNT(*) FROM hides) + (SELECT COUNT(*) FROM hide_lessons)").fetchone()[0]
+
+
+def test_for_finding_respects_max_chars_budget(board):
+    conn, uid, _ = board
+    long_words = "排" * memory.MAX_WORDS
+    for i in range(25):
+        conn.execute(
+            """INSERT INTO hides (user_id, kind, ref, company, title, about, reasons, words, whole, created_at)
+               VALUES (?, 'name', 0, ?, '', '', '["公司口碑或稳定性"]', ?, 1, ?)""",
+            (uid, f"长隐藏公司{i:02d}", long_words, f"2026-12-{25 - i:02d}T00:00:00+00:00"),
+        )
+    conn.execute(
+        """INSERT INTO hide_lessons (user_id, avoid, based_on, version, created_at)
+           VALUES (?, ?, 'stamp', ?, '2026-12-25T00:00:00+00:00')""",
+        (uid, json.dumps(["共同特征甲乙丙丁戊己庚"], ensure_ascii=False), memory.GUESS_VERSION),
+    )
+    conn.commit()
+    text = memory.for_finding(conn, uid)
+    assert len(text) <= memory.MAX_FINDING_CHARS
+    assert text.startswith("他不感兴趣的公司（括号里是原因）：长隐藏公司00（")
+    assert "长隐藏公司01（" in text
+    assert "长隐藏公司24" not in text
+    assert "它们的共同特征：共同特征甲乙丙丁戊己庚。" in text
+    assert text.endswith("不要推荐这些公司，也不要推荐同样原因会被他排除的公司。")

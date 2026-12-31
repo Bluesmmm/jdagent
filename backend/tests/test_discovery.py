@@ -191,3 +191,113 @@ def test_claude_code_searches_for_companies_and_must_name_a_page_it_saw(tmp_path
     assert len(asked) == 1 and "日本" in asked[0] and "OpenAI" in asked[0]
     assert finder.web_search("Sakana AI careers jobs") == [{"title": "Sakana AI Jobs", "url": page, "site": "", "snippet": "", "date": ""}]
     assert conn.execute("SELECT COALESCE(SUM(cost_cny), 0) FROM llm_calls").fetchone()[0] == 0
+
+
+def test_discovery_ask_params_dedup_and_error_fallback_rules(tmp_path):
+    from app.llm import LLMError, LLMFormatError
+
+    class RecordingLLM:
+        def __init__(self, *outcomes):
+            self.outcomes = list(outcomes)
+            self.calls = []
+
+        def chat_json(self, **kw):
+            self.calls.append(kw)
+            item = self.outcomes.pop(0)
+            if isinstance(item, Exception):
+                raise item
+            return item
+
+    # 1. Deduplicates identical model/fallback_model and passes bounded parameters.
+    llm = RecordingLLM(LLMError("timeout: ReadTimeout", retryable=True))
+    d = Discovery(None, None, llm, None, "glm-5.3-flash", "glm-5.3-flash")
+    assert d._ask("discover-model", "prompt") == []
+    assert len(llm.calls) == 1
+    assert llm.calls[0]["reasoning_effort"] == "low"
+    assert llm.calls[0]["max_tokens"] == 4096
+    assert llm.calls[0]["attempts"] == 2
+    assert llm.calls[0]["timeout"] == 90.0
+
+    # 2. Content refusal (1301) and non-retryable client 4xx abort immediately without fallback.
+    for exc in (
+        LLMError("HTTP 400: code=1301", status_code=400, error_code="1301", retryable=False),
+        LLMError("HTTP 400: code=1210", status_code=400, error_code="1210", retryable=False),
+        LLMError("HTTP 401: api_error", status_code=401, retryable=False),
+        LLMError("HTTP 403: api_error", status_code=403, retryable=False),
+        LLMError("HTTP 422: api_error", status_code=422, retryable=False),
+    ):
+        llm = RecordingLLM(exc, {"companies": [{"name": "Should Not Run"}]})
+        d = Discovery(None, None, llm, None, "glm-5.4", "glm-5.3-flash")
+        assert d._ask("discover-model", "prompt") == []
+        assert len(llm.calls) == 1 and llm.calls[0]["model"] == "glm-5.4"
+
+    # 3. Retryable timeout and LLMFormatError still fall back to the distinct secondary model.
+    for exc in (
+        LLMError("重试 2 次仍失败：timeout: ReadTimeout", retryable=True),
+        LLMFormatError("输出被截断", "{"),
+    ):
+        llm = RecordingLLM(exc, {"companies": [{"name": "Fallback Co"}]})
+        d = Discovery(None, None, llm, None, "glm-5.4", "glm-5.3-flash")
+        assert [c["name"] for c in d._ask("discover-model", "prompt")] == ["Fallback Co"]
+        assert [c["model"] for c in llm.calls] == ["glm-5.4", "glm-5.3-flash"]
+
+
+def test_discovery_caps_listed_names_at_max_listed(tmp_path):
+    from app import taste
+
+    conn = db.connect(tmp_path / "cap.db")
+    conn.executemany(
+        "INSERT INTO companies (name, origin, ats, active, created_at) VALUES (?, 'list', 'unmapped', 1, 'x')",
+        [(f"ListCo{i:03d}",) for i in range(taste.MAX_LISTED + 35)],
+    )
+    conn.commit()
+    asked = []
+
+    class CaptureLLM:
+        def chat_json(self, *, purpose, model, messages, **kw):
+            asked.append((purpose, messages[-1]["content"]))
+            return {"companies": []}
+
+    http = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"search_result": []})))
+    Discovery(conn, http, CaptureLLM(), "key", "glm-5.4", "glm-5.3-flash").run(default_settings(), today=date(2026, 12, 18))
+    prompt = next(text for p, text in asked if p == "discover-model")
+    assert "ListCo000" not in prompt and "ListCo034" not in prompt
+    assert "ListCo035" in prompt and f"ListCo{taste.MAX_LISTED + 34:03d}" in prompt
+
+
+def test_daily_run_discover_closes_glm_client(tmp_path, monkeypatch):
+    from app import daily
+    from app.auth import create_user
+    from app.config import load_settings
+    from app.userprefs import save_resume
+
+    db_path = tmp_path / "daily.db"
+    monkeypatch.setenv("APP_DB", str(db_path))
+    monkeypatch.setenv("GLM_API_KEY", "test-key")
+    conn = db.connect(db_path)
+    create_user(conn, "owner", "owner-password", admin=True)
+    save_resume(conn, 1, "后训练")
+    db.save_preferences(conn, default_settings(), "test")
+
+    closed = []
+
+    class TrackingClient:
+        def __init__(self, settings, conn):
+            self.user_id = None
+
+        def close(self):
+            closed.append(self.user_id)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            self.close()
+
+    monkeypatch.setattr(daily, "GLMClient", TrackingClient)
+    monkeypatch.setattr(daily, "Discovery", lambda *a, **k: type("D", (), {"run": lambda self, p, **kw: {"saved": []}})())
+    try:
+        daily.run_discover(conn, load_settings())
+    finally:
+        conn.close()
+    assert closed == [1]

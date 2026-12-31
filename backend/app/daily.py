@@ -159,26 +159,27 @@ def run_discover(conn, settings: Settings) -> dict:
         out["memory"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
     with web_client(settings) as http:
         for uid in scoring_users(conn):
-            llm = for_user(GLMClient(settings, conn), uid)
-            report: dict = {}
-            if board.get("官网") is not False and len(taste.waiting(conn, uid)) < taste.READY_BATCHES:
-                try:
-                    report["companies"] = Discovery(conn, http, llm, settings.glm_api_key, settings.analysis_model,
-                                                    settings.analysis_fallback_model).run(
-                        _settings(conn, uid), user_id=uid, profile=get_profile(conn, uid))
-                except Exception as exc:  # discovery is a bonus; never fail the run over it
-                    report["companies"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
-            followed = conn.execute("SELECT COUNT(*) FROM user_bloggers WHERE user_id = ?", (uid,)).fetchone()[0]
-            pending = conn.execute("SELECT COUNT(*) FROM blogger_suggestions WHERE user_id = ? AND status = 'new'",
-                                   (uid,)).fetchone()[0]
-            from .source_config import effective_x_token
+            with GLMClient(settings, conn) as llm:
+                for_user(llm, uid)
+                report: dict = {}
+                if board.get("官网") is not False and len(taste.waiting(conn, uid)) < taste.READY_BATCHES:
+                    try:
+                        report["companies"] = Discovery(conn, http, llm, settings.glm_api_key, settings.analysis_model,
+                                                        settings.analysis_fallback_model).run(
+                            _settings(conn, uid), user_id=uid, profile=get_profile(conn, uid))
+                    except Exception as exc:  # discovery is a bonus; never fail the run over it
+                        report["companies"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                followed = conn.execute("SELECT COUNT(*) FROM user_bloggers WHERE user_id = ?", (uid,)).fetchone()[0]
+                pending = conn.execute("SELECT COUNT(*) FROM blogger_suggestions WHERE user_id = ? AND status = 'new'",
+                                       (uid,)).fetchone()[0]
+                from .source_config import effective_x_token
 
-            if board.get("X 直招") is True and effective_x_token(conn, settings) and followed < BLOGGERS_ENOUGH and pending < PENDING_ENOUGH:
-                try:
-                    report["bloggers"] = bloggers.suggest(conn, settings, http, llm, uid)
-                except Exception as exc:  # noqa: BLE001 - a bonus too
-                    report["bloggers"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
-            out[uid] = report
+                if board.get("X 直招") is True and effective_x_token(conn, settings) and followed < BLOGGERS_ENOUGH and pending < PENDING_ENOUGH:
+                    try:
+                        report["bloggers"] = bloggers.suggest(conn, settings, http, llm, uid)
+                    except Exception as exc:  # noqa: BLE001 - a bonus too
+                        report["bloggers"] = {"error": f"{type(exc).__name__}: {exc}"[:300]}
+                out[uid] = report
     return {"discover": out}
 
 

@@ -38,6 +38,7 @@ _NO_DISLIKE = {"已投递或已了解", "已了解，无需推荐"}  # hidden, b
 UNKNOWN = "?"
 GUESS_VERSION = 2  # raise when PROMPT changes what a guess says: the guesses are made again once
 MAX_WORDS = 200
+MAX_FINDING_CHARS = 1500
 MAX_TOLD = 40  # hidden things the model is told of at once
 WAIT = 20  # seconds after the last one, before the reasons are worked out: people hide several in a row
 log = logging.getLogger("uvicorn.error")  # the container's log
@@ -312,8 +313,23 @@ def for_finding(conn: sqlite3.Connection, user_id: int) -> str:
     groups, avoid = _against(conn, user_id), lessons(conn, user_id)["avoid"]
     if not groups:
         return ""
-    return (f"他不感兴趣的公司（括号里是原因）：{'、'.join(_told(g) for g in groups[:25])}。"
-            + (f"它们的共同特征：{'；'.join(avoid)}。" if avoid else "") + "不要推荐这些公司，也不要推荐同样原因会被他排除的公司。")
+    prefix = "他不感兴趣的公司（括号里是原因）："
+    tail = "。" + (f"它们的共同特征：{'；'.join(avoid)}。" if avoid else "") + "不要推荐这些公司，也不要推荐同样原因会被他排除的公司。"
+    budget = max(0, MAX_FINDING_CHARS - len(prefix) - len(tail))
+    parts: list[str] = []
+    used = 0
+    for g in groups[:25]:
+        entry = _told(g)
+        need = len(entry) + (1 if parts else 0)
+        if used + need <= budget:
+            parts.append(entry)
+            used += need
+        elif not parts and budget > 0:
+            parts.append(entry[:budget])
+            break
+        else:
+            break
+    return prefix + "、".join(parts) + tail
 
 
 def for_scoring(conn: sqlite3.Connection, user_id: int) -> str:
