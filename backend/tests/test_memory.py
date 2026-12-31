@@ -276,15 +276,17 @@ def test_a_company_turned_down_in_the_recommendations(board, monkeypatch):
 
 def test_what_was_hidden_before_there_was_a_memory_is_taken_in(board):
     conn, uid, _ = board
+    recent_day = (datetime.now(timezone.utc) - timedelta(days=1)).date()
+    older_day = recent_day - timedelta(days=1)
     for n, title in enumerate(("算法工程师", "资深算法工程师", "后训练专家")):
-        conn.execute("INSERT INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'hide', ?)", (uid, jid(conn, title), f"2026-12-23T0{n}:00:00+00:00"))
+        conn.execute("INSERT INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, 'hide', ?)", (uid, jid(conn, title), f"{recent_day.isoformat()}T0{n}:00:00+00:00"))
     conn.execute("""INSERT INTO company_suggestions (user_id, name, name_key, regions, evidence, source, status, created_at, decided_at)
-                    VALUES (?, '暮云科技', 'k', '["北京"]', '[]', 'model', 'dismissed', 'x', '2026-12-22T00:00:00+00:00')""", (uid,))
+                    VALUES (?, '暮云科技', 'k', '["北京"]', '[]', 'model', 'dismissed', 'x', ?)""", (uid, f"{older_day.isoformat()}T00:00:00+00:00"))
     conn.commit()
     assert memory.gather(conn) == [uid]
     page = memory.overview(conn, uid)
     assert [(i["company"], i["jobs"], i["whole"], i["at"][:10]) for i in page["items"]] == [
-        ("某大型互联网公司", 1, False, "2026-12-23"), ("北京晨曦", 2, True, "2026-12-23"), ("暮云科技", 0, False, "2026-12-22")]
+        ("某大型互联网公司", 1, False, recent_day.isoformat()), ("北京晨曦", 2, True, recent_day.isoformat()), ("暮云科技", 0, False, older_day.isoformat())]
     memory.understand(conn, Judge(), "big", "small", uid)
     assert memory.gather(conn) == [] and len(memory.overview(conn, uid)["items"]) == 3  # once
 

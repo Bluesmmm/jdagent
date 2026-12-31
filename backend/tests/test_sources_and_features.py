@@ -86,7 +86,7 @@ def test_recompute_verdicts_v2_migration_and_idempotency(tmp_path):
 def test_expire_hidden_jobs_and_gather_and_retention_config(tmp_path):
     conn = db.connect(tmp_path / "h.db")
     user = create_user(conn, "u1", "a-long-password", admin=True)
-    now = datetime(2026, 12, 24, 12, 0, 0, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
     conn.execute("INSERT INTO companies (name, short_name, created_at) VALUES ('CompA', 'CompA', ?)", (_iso(now),))
     cid = conn.execute("SELECT id FROM companies WHERE name = 'CompA'").fetchone()["id"]
     for jid in (1, 2, 3):
