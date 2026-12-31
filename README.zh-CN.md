@@ -180,14 +180,6 @@ docker-compose.yml    # web 与 browser 服务编排
 
 </details>
 
-## 后续规划
-
-- [ ] 扩大跨来源关键词搜索召回
-- [ ] 减少重复评分开销
-- [ ] 为长 Ask Me 对话增加自动摘要
-- [ ] 支持按岗位定制简历建议
-- [ ] 增加邮件 / 飞书提醒与飞书登录
-
 ---
 
 <div align="center">
