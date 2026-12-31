@@ -106,10 +106,22 @@ def remember_name(conn: sqlite3.Connection, user_id: int, company: str, words: s
     return explain(conn, user_id, row["id"], [], words, True) or row
 
 
+def _after_clear(ts: str | None, cutoff: datetime | None) -> bool:
+    if cutoff is None:
+        return True
+    from . import soft_memory
+
+    dt = soft_memory._parse_iso_utc(ts)
+    return dt is not None and dt > cutoff
+
+
 def _keep(conn: sqlite3.Connection, user_id: int, kind: str, ref: int, what: dict, at: str | None) -> dict:
+    from . import soft_memory
+
+    created = at if at is not None else soft_memory._utc_iso()
     conn.execute("""INSERT INTO hides (user_id, kind, ref, company, company_id, title, about, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (user_id, kind, ref, company) DO UPDATE SET title = excluded.title, about = excluded.about""",
-                 (user_id, kind, ref, what["company"], what.get("company_id"), what.get("title") or "", what.get("about") or "", at or now_iso()))
+                 (user_id, kind, ref, what["company"], what.get("company_id"), what.get("title") or "", what.get("about") or "", created))
     row = conn.execute("SELECT * FROM hides WHERE user_id = ? AND kind = ? AND ref = ? AND company = ?", (user_id, kind, ref, what["company"])).fetchone()
     if not row["whole"] and _enough(conn, user_id, row):
         _whole(conn, user_id, row, True)
@@ -401,10 +413,15 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
     with soft_memory.user_file_lock(conn, None, user_id, lock_name=f"hide_{user_id}"):
         if not soft_memory.generate_enabled(conn, user_id):
             return False
-        rows, known = _rows(conn, user_id), lessons(conn, user_id)
-        if known["version"] < GUESS_VERSION:  # guessed by an older prompt: guessed again
-            conn.execute("UPDATE hides SET guess = '' WHERE user_id = ? AND reasons = '[]' AND words = ''", (user_id,))
-            rows, known = _rows(conn, user_id), {**known, "based_on": ""}
+        cutoff = soft_memory.cleared_before_at(conn, user_id)
+        rows = [r for r in _rows(conn, user_id) if _after_clear(r["created_at"], cutoff)]
+        known = lessons(conn, user_id)
+        if known["version"] < GUESS_VERSION and rows:  # guessed by an older prompt: guessed again
+            ids = [r["id"] for r in rows]
+            marks = ",".join("?" * len(ids))
+            conn.execute(f"UPDATE hides SET guess = '' WHERE id IN ({marks}) AND reasons = '[]' AND words = ''", ids)
+            rows = [r for r in _rows(conn, user_id) if _after_clear(r["created_at"], cutoff)]
+            known = {**known, "based_on": ""}
         stamp = _stamp(rows)
         if not rows or stamp == known["based_on"] and not any(not r["guess"] and _why(r)[1] for r in rows[:MAX_TOLD]):
             if known["avoid"] and not rows:
@@ -423,11 +440,21 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
         prompt = PROMPT.format(about=f"求职者：{about}\n" if about else "", liked="、".join(_liked(conn, user_id)) or "（还没有）", lines="\n".join(lines), unknown=UNKNOWN,
                                kept=f"以前归纳的是：{'；'.join(known['avoid'])}。仍然成立的保留原文。" if known["avoid"] else "",
                                refused=f"他已经否定、不要再写的：{'；'.join(known['refused'])}。" if known["refused"] else "")
-        for m in (model, fallback_model):
+        primary = (model or "").strip()
+        if not primary:
+            from .config import load_settings
+
+            primary = (load_settings().memory_model or "").strip()
+        models = tuple(m for m in dict.fromkeys((primary, (fallback_model or "").strip())) if m)
+        for m in models:
             try:
                 out = llm.chat_json(purpose="hide-reasons", model=m, reasoning_effort="low", max_tokens=4096, messages=[{"role": "user", "content": prompt}])
                 why, avoid = dict(out.get("why") or {}), list(out.get("avoid") or [])
-            except (LLMError, AttributeError, TypeError, ValueError):
+            except LLMError as exc:
+                if exc.is_content_refusal or exc.status_code in (400, 401, 403, 422):
+                    break
+                continue
+            except (AttributeError, TypeError, ValueError):
                 continue
             for n, r in enumerate(told, 1):
                 if r["guess"] or not _why(r)[1]:
@@ -459,7 +486,15 @@ def refuse(conn: sqlite3.Connection, user_id: int, trait: str) -> None:
 
 
 _due: dict[int, float] = {}  # accounts whose reasons are being worked out, and from when
+_due_tokens: dict[int, object] = {}
 _lock = threading.Lock()
+
+
+def cancel_user_timer(user_id: int) -> None:
+    """Cancel and drop any pending hide-reasons timer for `user_id`."""
+    with _lock:
+        _due.pop(user_id, None)
+        _due_tokens.pop(user_id, None)
 
 
 def about(conn: sqlite3.Connection, user_id: int) -> str:
@@ -479,18 +514,26 @@ def start(settings, user_id: int, wait: float = WAIT) -> None:
     """Works the reasons out in the background, once nothing more has been hidden for a moment."""
     if not settings.glm_api_key:
         return
+    token = object()
     with _lock:
         going = user_id in _due
         _due[user_id] = time.monotonic() + wait
-    if going:  # the one at work waits a little longer
-        return
+        if going:  # the one at work waits a little longer
+            return
+        _due_tokens[user_id] = token
 
     def work() -> None:
         from . import db
         from .llm import for_user
 
         try:
-            while (left := _due[user_id] - time.monotonic()) > 0:
+            while True:
+                with _lock:
+                    if _due_tokens.get(user_id) is not token or user_id not in _due:
+                        return
+                    left = _due[user_id] - time.monotonic()
+                if left <= 0:
+                    break
                 time.sleep(left)
             conn = db.connect(settings.db_path)
             try:
@@ -498,36 +541,59 @@ def start(settings, user_id: int, wait: float = WAIT) -> None:
 
                 if not soft_memory.generate_enabled(conn, user_id):
                     return
-                understand(conn, for_user(GLMClient(settings, conn), user_id), settings.analysis_model, settings.analysis_fallback_model,
-                           user_id, about(conn, user_id))
+                with _lock:
+                    if _due_tokens.get(user_id) is not token:
+                        return
+                with GLMClient(settings, conn) as llm:
+                    understand(conn, for_user(llm, user_id), settings.memory_model, settings.analysis_fallback_model,
+                               user_id, about(conn, user_id))
             finally:
                 conn.close()
         except Exception:  # noqa: BLE001 - tried again with the next one hidden, and at the daily run
             log.exception("hide reasons")
         finally:
-            _due.pop(user_id, None)
+            with _lock:
+                if _due_tokens.get(user_id) is token:
+                    _due.pop(user_id, None)
+                    _due_tokens.pop(user_id, None)
 
     threading.Thread(target=work, name=f"hides-{user_id}", daemon=True).start()
 
 
 def gather(conn: sqlite3.Connection) -> list[int]:
     """Takes in what was hidden before there was a memory, oldest first. Returns the accounts with something to work out."""
+    from . import soft_memory
+
     expire_hidden_jobs(conn)
+    cutoffs: dict[int, datetime | None] = {}
+
+    def _cutoff(uid: int) -> datetime | None:
+        if uid not in cutoffs:
+            cutoffs[uid] = soft_memory.cleared_before_at(conn, uid)
+        return cutoffs[uid]
+
     for r in conn.execute("""SELECT a.user_id, a.job_id, a.created_at FROM user_actions a WHERE a.kind = 'hide' AND NOT EXISTS (
                                  SELECT 1 FROM hides h WHERE h.user_id = a.user_id AND h.kind = 'job' AND h.ref = a.job_id) ORDER BY a.created_at""").fetchall():
+        if not _after_clear(r["created_at"], _cutoff(r["user_id"])):
+            continue
         remember(conn, r["user_id"], "job", r["job_id"], r["created_at"])
     for r in conn.execute("""SELECT s.user_id, s.id, s.decided_at FROM company_suggestions s WHERE s.status = 'dismissed' AND NOT EXISTS (
                                  SELECT 1 FROM hides h WHERE h.user_id = s.user_id AND h.kind = 'company' AND h.ref = s.id) ORDER BY s.decided_at""").fetchall():
+        if not _after_clear(r["decided_at"], _cutoff(r["user_id"])):
+            continue
         remember(conn, r["user_id"], "company", r["id"], r["decided_at"])
-    from . import soft_memory
 
     out = []
     for r in conn.execute("SELECT DISTINCT user_id FROM hides").fetchall():
-        if not soft_memory.generate_enabled(conn, r["user_id"]):
+        uid = r["user_id"]
+        if not soft_memory.generate_enabled(conn, uid):
             continue
-        known = lessons(conn, r["user_id"])
-        if _stamp(_rows(conn, r["user_id"])) != known["based_on"] or known["version"] < GUESS_VERSION:
-            out.append(r["user_id"])
+        rows = [x for x in _rows(conn, uid) if _after_clear(x["created_at"], _cutoff(uid))]
+        if not rows:
+            continue
+        known = lessons(conn, uid)
+        if _stamp(rows) != known["based_on"] or known["version"] < GUESS_VERSION:
+            out.append(uid)
     return out
 
 

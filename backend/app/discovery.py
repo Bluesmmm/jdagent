@@ -489,11 +489,14 @@ class Discovery:
         words, english = directions or keywords, [k for k in keywords if k.isascii()][:2]
         title = relevant_title(directions + keywords)
         field = profile.get("summary") or ""
-        mine = taste.understand(self.conn, self.llm, self.model, self.fallback_model, user_id,
+        from .config import load_settings
+
+        mem_model = load_settings().memory_model
+        mine = taste.understand(self.conn, self.llm, mem_model, self.fallback_model, user_id,
                                 field or "想做" + "、".join(words))
         if not soft_memory.use_enabled(self.conn, user_id):
             mine = None
-        memory.understand(self.conn, self.llm, self.model, self.fallback_model, user_id, memory.about(self.conn, user_id))
+        memory.understand(self.conn, self.llm, mem_model, self.fallback_model, user_id, memory.about(self.conn, user_id))
         soft_note = soft_memory.for_discovery(self.conn, user_id=user_id)
         avoid_parts = "\n".join(filter(None, [memory.for_finding(self.conn, user_id), f"求职者偏好记忆（参考）：\n{soft_note}" if soft_note else ""]))
         avoid, hidden = without(ruled_out(prefs), avoid_parts), memory.hidden_keys(self.conn, user_id)

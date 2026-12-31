@@ -520,7 +520,7 @@ def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: 
     """From the result cards the helper saw, the links worth opening: new ones only, no interns or campus roles, none at
     a company the person hid altogether (memory.py), and when there are more than it may open, the ones the model thinks
     fit your directions best."""
-    from . import memory
+    from . import memory, soft_memory
 
     out = memory.out_keys(conn, user_id) if user_id else frozenset()
     seen: set[str] = set()
@@ -541,7 +541,8 @@ def pick(conn: sqlite3.Connection, llm: GLMClient | None, model: str, settings: 
     chosen = fresh[:max_open]
     if len(fresh) > max_open and llm is not None:
         try:
-            chosen = _rank(llm, model, settings, fresh, max_open, memory.lessons(conn, user_id)["avoid"] if user_id else ())
+            avoid = memory.lessons(conn, user_id)["avoid"] if (user_id and soft_memory.use_enabled(conn, user_id)) else ()
+            chosen = _rank(llm, model, settings, fresh, max_open, avoid)
         except (LLMError, ValueError):
             pass  # keep the site's own order
     return {"open": [c["url"] for c in chosen], "found": len(seen), "known": len(known), "skipped": len(campus)}

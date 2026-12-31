@@ -50,7 +50,6 @@ SCALAR_CONFLICT_KEYS = (
     "smallTeams",
     "agencyFilter",
     "blocked",
-    "penalty",
 )
 WEIGHT_CONFLICT_KEYS = ("directions", "companyTypes")
 CONFLICT_KEYS = SCALAR_CONFLICT_KEYS + WEIGHT_CONFLICT_KEYS
@@ -64,7 +63,6 @@ SETTING_LABELS = {
     "smallTeams": "小团队策略",
     "agencyFilter": "过滤猎头岗位",
     "blocked": "排除关键词",
-    "penalty": "扣分关键词",
     "directions": "目标方向权重",
     "companyTypes": "公司类型权重",
 }
@@ -118,9 +116,9 @@ EXTRACT_PROMPT = """你是求职偏好记忆整理助手。请从下面的新增
   ],
   "conflicts": [
     {{
-      "setting_key": "cities | salaryFloor | wlbMin | minScore | needVisa | smallTeams | agencyFilter | blocked | penalty | directions | companyTypes",
+      "setting_key": "cities | salaryFloor | wlbMin | minScore | needVisa | smallTeams | agencyFilter | blocked | directions | companyTypes",
       "target_name": "仅当 setting_key 为 directions 或 companyTypes 时填具体名称，其余留空字符串",
-      "suggested_value": "建议值：directions/companyTypes 为 0-3 整数（0不考虑 1次要 2可接受 3优先）；cities 为对象如 {{\\"新加坡\\": true}}；salaryFloor/wlbMin/minScore 为数值；needVisa/agencyFilter 为布尔；smallTeams 为 keep|downrank|hide；blocked/penalty 为字符串数组",
+      "suggested_value": "建议值：directions/companyTypes 为 0-3 整数（0不考虑 1次要 2可接受 3优先）；cities 为对象如 {{\\"新加坡\\": true}}；salaryFloor/wlbMin/minScore 为数值；needVisa/agencyFilter 为布尔；smallTeams 为 keep|downrank|hide；blocked 为要新增排除的关键词数组",
       "summary": "面向用户的简短中文说明",
       "quote": "来源对话中的用户原话摘录，不超过 120 字"
     }}
@@ -134,6 +132,82 @@ EXTRACT_PROMPT = """你是求职偏好记忆整理助手。请从下面的新增
 
 
 # ---------- paths, filename safety & locks ----------
+class _NoCommitConn:
+    """Connection proxy that defers commit/rollback to an outer atomic transaction."""
+
+    def __init__(self, real: sqlite3.Connection):
+        self._real = real
+
+    def commit(self) -> None:
+        return None
+
+    def rollback(self) -> None:
+        return None
+
+    def __getattr__(self, name: str):
+        return getattr(self._real, name)
+
+
+def _tx_conn(conn: sqlite3.Connection) -> sqlite3.Connection:
+    raw = getattr(conn, "_real", None)
+    return raw if isinstance(raw, sqlite3.Connection) else conn
+
+
+def _begin_immediate(conn: sqlite3.Connection) -> str | None:
+    """Safely enter an explicit BEGIN IMMEDIATE transaction while preserving isolation_level."""
+    target = _tx_conn(conn)
+    orig_level = target.isolation_level
+    if target.in_transaction:
+        target.rollback()
+    target.isolation_level = None
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+    except BaseException:
+        target.isolation_level = orig_level
+        raise
+    return orig_level
+
+
+def _end_tx(conn: sqlite3.Connection, orig_level: str | None, *, commit: bool) -> None:
+    target = _tx_conn(conn)
+    try:
+        if target.in_transaction:
+            conn.execute("COMMIT" if commit else "ROLLBACK")
+    finally:
+        target.isolation_level = orig_level
+
+
+def cleared_max_message_id(conn: sqlite3.Connection, user_id: int) -> int:
+    row = conn.execute(
+        "SELECT cleared_max_message_id FROM memory_behavior_state WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    return int(row[0] or 0) if row else 0
+
+
+def _parse_iso_utc(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    text = raw.strip()
+    if not text:
+        return None
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+
+
+def cleared_before_at(conn: sqlite3.Connection, user_id: int) -> datetime | None:
+    row = conn.execute(
+        "SELECT cleared_before_at FROM memory_behavior_state WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    return _parse_iso_utc(row[0]) if row and row[0] else None
+
+
 def _utc_now(now: datetime | None = None) -> datetime:
     dt = now or datetime.now(timezone.utc)
     if dt.tzinfo is None:
@@ -332,8 +406,15 @@ def _atomic_write_text(path: Path, text: str) -> None:
         raise
 
 
-def unlink_user_files(conn: sqlite3.Connection, memory_file: str | None, user_id: int, settings: Settings | None = None) -> None:
-    """Safely remove an account's markdown file and lock files if they reside inside `memories_dir`."""
+def unlink_user_files(
+    conn: sqlite3.Connection,
+    memory_file: str | None,
+    user_id: int,
+    settings: Settings | None = None,
+    *,
+    remove_locks: bool = True,
+) -> None:
+    """Safely remove an account's markdown file (and optionally lock files) inside `memories_dir`."""
     base = memories_dir(conn, settings)
     if base is None:
         return
@@ -345,13 +426,14 @@ def unlink_user_files(conn: sqlite3.Connection, memory_file: str | None, user_id
                 target.unlink()
         except (ValueError, OSError):
             pass
-    for lock_name in (f"mem_{user_id}.lock", f"hide_{user_id}.lock"):
-        lp = base / ".locks" / lock_name
-        try:
-            if lp.exists():
-                lp.unlink()
-        except OSError:
-            pass
+    if remove_locks:
+        for lock_name in (f"mem_{user_id}.lock", f"hide_{user_id}.lock"):
+            lp = base / ".locks" / lock_name
+            try:
+                if lp.exists():
+                    lp.unlink()
+            except OSError:
+                pass
 
 
 # ---------- markdown parsing, normalization & caps ----------
@@ -617,15 +699,25 @@ def set_settings(
     *,
     use_memory: bool | None = None,
     generate_memory: bool | None = None,
+    enabled: bool | None = None,
 ) -> dict:
     row = ensure_settings_row(conn, user_id)
-    new_use = int(bool(use_memory)) if use_memory is not None else int(row["use_memory"])
-    new_gen = int(bool(generate_memory)) if generate_memory is not None else int(row["generate_memory"])
+    if enabled is not None:
+        new_use = int(bool(enabled))
+        new_gen = int(bool(enabled))
+    else:
+        new_use = int(bool(use_memory)) if use_memory is not None else int(row["use_memory"])
+        new_gen = int(bool(generate_memory)) if generate_memory is not None else int(row["generate_memory"])
     conn.execute(
         "UPDATE memory_settings SET use_memory = ?, generate_memory = ?, updated_at = ? WHERE user_id = ?",
         (new_use, new_gen, now_iso(), user_id),
     )
     conn.commit()
+    if not new_gen:
+        from . import memory
+
+        _cancel_user_timers(user_id)
+        memory.cancel_user_timer(user_id)
     return get_settings(conn, user_id)
 
 
@@ -770,15 +862,58 @@ def _cancel_user_timers(user_id: int) -> None:
 
 
 def clear_all(conn: sqlite3.Connection, settings: Settings | None, user_id: int, *, commit: bool = True) -> None:
-    """Delete all soft memory DB rows and files belonging exclusively to `user_id`."""
+    """Delete soft memory data/files for `user_id` while preserving `memory_settings` switches and clear watermarks."""
+    from . import memory
+
+    with user_file_lock(conn, settings, user_id):
+        row = _get_settings_row_readonly(conn, user_id)
+        mem_file = row["memory_file"] if row else None
+        orig_level = _begin_immediate(conn) if commit else None
+        try:
+            now_str = _utc_iso()
+            max_msg_id = int(
+                conn.execute(
+                    """SELECT COALESCE(MAX(id), 0)
+                       FROM messages
+                       WHERE conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)""",
+                    (user_id,),
+                ).fetchone()[0]
+            )
+            for table in (
+                "memory_rollouts",
+                "memory_conflicts",
+                "memory_suppressed",
+                "user_behavior_events",
+                "hide_lessons",
+                "company_tastes",
+            ):
+                conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
+            conn.execute(
+                """INSERT INTO memory_behavior_state
+                   (user_id, last_event_id, last_rule_run_at, last_llm_run_at,
+                    cleared_before_at, cleared_max_message_id, stats_json, cooldowns_json, updated_at)
+                   VALUES (?, 0, NULL, NULL, ?, ?, '{}', '{}', ?)
+                   ON CONFLICT(user_id) DO UPDATE SET
+                     last_event_id = 0,
+                     last_rule_run_at = NULL,
+                     last_llm_run_at = NULL,
+                     cleared_before_at = excluded.cleared_before_at,
+                     cleared_max_message_id = MAX(memory_behavior_state.cleared_max_message_id, excluded.cleared_max_message_id),
+                     stats_json = '{}',
+                     cooldowns_json = '{}',
+                     updated_at = excluded.updated_at""",
+                (user_id, now_str, max_msg_id, now_str),
+            )
+            if commit:
+                _end_tx(conn, orig_level, commit=True)
+        except BaseException:
+            if commit:
+                _end_tx(conn, orig_level, commit=False)
+            raise
+        # Never unlink lock files while holding `user_file_lock` (preserves flock mutual exclusion).
+        unlink_user_files(conn, mem_file, user_id, settings, remove_locks=False)
     _cancel_user_timers(user_id)
-    row = _get_settings_row_readonly(conn, user_id)
-    mem_file = row["memory_file"] if row else None
-    for table in ("memory_settings", "memory_rollouts", "memory_conflicts", "memory_suppressed"):
-        conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
-    if commit:
-        conn.commit()
-    unlink_user_files(conn, mem_file, user_id, settings)
+    memory.cancel_user_timer(user_id)
 
 
 # ---------- scheduling & two-phase extraction ----------
@@ -802,7 +937,8 @@ def mark_and_schedule(
         "SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ? AND role = 'user'",
         (conversation_id,),
     ).fetchone()[0]
-    if max_user_msg_id == 0:
+    cleared_floor = cleared_max_message_id(conn, user_id)
+    if max_user_msg_id == 0 or max_user_msg_id <= cleared_floor:
         return False
     row = conn.execute(
         """SELECT status, last_message_id, failed_msg_id, next_retry_at, error_note
@@ -812,17 +948,17 @@ def mark_and_schedule(
     if row is None:
         cur = conn.execute(
             """INSERT OR IGNORE INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
-               SELECT id, user_id, kind, 0, '', '[]', 'pending'
+               SELECT id, user_id, kind, ?, '', '[]', 'pending'
                FROM conversations
                WHERE id = ? AND user_id = ? AND deleted_at IS NULL""",
-            (conversation_id, user_id),
+            (cleared_floor, conversation_id, user_id),
         )
         if cur.rowcount != 1:
             conn.rollback()
             return False
         conn.commit()
     else:
-        last_id = int(row["last_message_id"] or 0)
+        last_id = max(int(row["last_message_id"] or 0), cleared_floor)
         failed_mid = int(row["failed_msg_id"]) if row["failed_msg_id"] is not None else None
         status = row["status"]
         if max_user_msg_id <= last_id or (failed_mid is not None and max_user_msg_id <= failed_mid):
@@ -1001,183 +1137,280 @@ def extract_conversation(
     *,
     now: datetime | None = None,
 ) -> str:
-    """Phase 1: extract incremental summary + preference/conflict candidates for messages after `last_message_id`."""
+    """Phase 1: extract incremental summary + preference/conflict candidates under a short BEGIN IMMEDIATE lease."""
     from .userprefs import user_settings
 
     if not generate_enabled(conn, user_id):
         return "disabled"
+    now_dt = _utc_now(now)
+    now_str = _utc_iso(now_dt)
+    my_lease_until = _utc_iso(now_dt + timedelta(seconds=LEASE_SECONDS))
+    lease_held = False
+    lease_released = False
+
     conv = conn.execute(
         "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
         (conversation_id, user_id),
     ).fetchone()
     if conv is None:
         return "noop"
+    cleared_floor = cleared_max_message_id(conn, user_id)
     rollout = conn.execute(
         "SELECT * FROM memory_rollouts WHERE conversation_id = ?",
         (conversation_id,),
     ).fetchone()
-    last_id = int(rollout["last_message_id"]) if rollout else 0
-    if rollout is None:
-        cur = conn.execute(
-            """INSERT OR IGNORE INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
-               SELECT id, user_id, kind, 0, '', '[]', 'pending'
-               FROM conversations
-               WHERE id = ? AND user_id = ? AND deleted_at IS NULL""",
-            (conversation_id, user_id),
-        )
-        if cur.rowcount != 1:
-            conn.rollback()
-            return "noop"
-        conn.commit()
-    new_rows = conn.execute(
-        "SELECT id, role, text, extra FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
+    last_id = max(int(rollout["last_message_id"] or 0) if rollout else 0, cleared_floor)
+    pre_rows = conn.execute(
+        "SELECT id, role FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
         (conversation_id, last_id),
     ).fetchall()
-    if not new_rows:
+    if not pre_rows:
         return "noop"
-    if rollout and rollout["status"] == "blocked":
-        first_user_idx = next((i for i, r in enumerate(new_rows) if r["role"] == "user"), None)
-        if first_user_idx is None:
-            return "noop"
-        new_rows = new_rows[first_user_idx:]
-        prev_agent = None
-        max_id = max(int(r["id"]) for r in new_rows)
-    else:
-        has_user = any(r["role"] == "user" for r in new_rows)
-        max_id = max(int(r["id"]) for r in new_rows)
-        if not has_user:
-            return "noop"
-        prev_row = conn.execute(
-            "SELECT text FROM messages WHERE conversation_id = ? AND id <= ? AND role = 'agent' ORDER BY id DESC LIMIT 1",
-            (conversation_id, last_id),
-        ).fetchone()
-        prev_agent = prev_row["text"] if prev_row else None
-    dialogue, contains_external, user_texts, max_id = _build_dialogue_snippet(new_rows, prev_agent)
-    now_dt = _utc_now(now)
-    now_str = _utc_iso(now_dt)
-    if _is_trivial_turn(user_texts):
+    if not any(r["role"] == "user" for r in pre_rows):
+        return "noop"
+    if rollout is None:
         cur = conn.execute(
-            """UPDATE memory_rollouts
-               SET last_message_id = ?, contains_external = MAX(contains_external, ?),
-                   status = 'skipped', extracted_at = ?, error_note = NULL,
-                   fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
-               WHERE conversation_id = ?
-                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (max_id, int(contains_external), now_str, conversation_id, conversation_id),
+            """INSERT OR IGNORE INTO memory_rollouts
+               (conversation_id, user_id, kind, last_message_id, summary, candidates, status, lease_until)
+               SELECT id, user_id, kind, ?, '', '[]', 'pending', NULL
+               FROM conversations
+               WHERE id = ? AND user_id = ? AND deleted_at IS NULL""",
+            (cleared_floor, conversation_id, user_id),
         )
         if cur.rowcount != 1:
             conn.rollback()
-            return "noop"
-        conn.commit()
-        return "skipped"
+            if not conn.execute("SELECT 1 FROM memory_rollouts WHERE conversation_id = ?", (conversation_id,)).fetchone():
+                return "noop"
+        else:
+            conn.commit()
 
-    current = user_settings(conn, user_id)
-    compact_settings = {k: current.get(k) for k in CONFLICT_KEYS}
-    prompt = EXTRACT_PROMPT.format(
-        settings_json=json.dumps(compact_settings, ensure_ascii=False),
-        dialogue=dialogue,
-    )
-    models = tuple(m for m in dict.fromkeys((settings.memory_model, settings.analysis_fallback_model)) if m)
-    prev_fail_count = int(rollout["fail_count"] or 0) if rollout else 0
-    prev_failed_msg_id = int(rollout["failed_msg_id"]) if (rollout and rollout["failed_msg_id"] is not None) else None
-    base_fail = 0 if (prev_failed_msg_id is not None and max_id > prev_failed_msg_id) else prev_fail_count
-    last_exc: Exception | None = None
-    outcome = "transient"
-    for model in models:
-        try:
-            raw = llm.chat_json(
-                purpose="memory-extract",
-                model=model,
-                reasoning_effort="low",
-                max_tokens=2048,
-                messages=[{"role": "user", "content": prompt}],
-            )
-            if not isinstance(raw, dict):
-                raise ValueError("输出不是 JSON 对象")
-            summary, packed = _clean_extracted_candidates(raw)
-            old_summary = (rollout["summary"] if rollout else "") or ""
-            merged_summary = (f"{old_summary}；{summary}" if old_summary and summary else summary or old_summary)[-MAX_SUMMARY_CHARS:]
+    orig_level = _begin_immediate(conn)
+    try:
+        conv = conn.execute(
+            "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
+            (conversation_id, user_id),
+        ).fetchone()
+        if conv is None:
+            _end_tx(conn, orig_level, commit=False)
+            return "noop"
+        cleared_floor = cleared_max_message_id(conn, user_id)
+        rollout = conn.execute(
+            "SELECT * FROM memory_rollouts WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        if rollout is None:
+            _end_tx(conn, orig_level, commit=False)
+            return "noop"
+        last_id = max(int(rollout["last_message_id"] or 0), cleared_floor)
+        new_rows = conn.execute(
+            "SELECT id, role, text, extra FROM messages WHERE conversation_id = ? AND id > ? ORDER BY id ASC",
+            (conversation_id, last_id),
+        ).fetchall()
+        if not new_rows:
+            _end_tx(conn, orig_level, commit=False)
+            return "noop"
+        if rollout["status"] == "blocked":
+            first_user_idx = next((i for i, r in enumerate(new_rows) if r["role"] == "user"), None)
+            if first_user_idx is None:
+                _end_tx(conn, orig_level, commit=False)
+                return "noop"
+            new_rows = new_rows[first_user_idx:]
+            prev_agent = None
+        else:
+            if not any(r["role"] == "user" for r in new_rows):
+                _end_tx(conn, orig_level, commit=False)
+                return "noop"
+            prev_row = conn.execute(
+                """SELECT text FROM messages
+                   WHERE conversation_id = ? AND id <= ? AND id > ? AND role = 'agent'
+                   ORDER BY id DESC LIMIT 1""",
+                (conversation_id, last_id, cleared_floor),
+            ).fetchone()
+            prev_agent = prev_row["text"] if prev_row else None
+        cur = conn.execute(
+            """UPDATE memory_rollouts
+               SET lease_until = ?
+               WHERE conversation_id = ?
+                 AND (lease_until IS NULL OR lease_until <= ?)
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (my_lease_until, conversation_id, now_str, conversation_id),
+        )
+        if cur.rowcount != 1:
+            alive = conn.execute(
+                "SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL",
+                (conversation_id,),
+            ).fetchone()
+            _end_tx(conn, orig_level, commit=False)
+            return "busy" if alive else "noop"
+        _end_tx(conn, orig_level, commit=True)
+        lease_held = True
+    except BaseException:
+        _end_tx(conn, orig_level, commit=False)
+        raise
+
+    try:
+        dialogue, contains_external, user_texts, max_id = _build_dialogue_snippet(new_rows, prev_agent)
+        if _is_trivial_turn(user_texts):
             cur = conn.execute(
                 """UPDATE memory_rollouts
-                   SET last_message_id = ?, summary = ?, candidates = ?,
-                       contains_external = MAX(contains_external, ?),
-                       status = 'extracted', extracted_at = ?, error_note = NULL,
-                       fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
+                   SET last_message_id = ?, contains_external = MAX(contains_external, ?),
+                       status = 'skipped', extracted_at = ?, error_note = NULL,
+                       fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL,
+                       lease_until = NULL
                    WHERE conversation_id = ?
+                     AND lease_until = ?
                      AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-                (max_id, merged_summary, json.dumps(packed, ensure_ascii=False), int(contains_external), now_str, conversation_id, conversation_id),
+                (max_id, int(contains_external), now_str, conversation_id, my_lease_until, conversation_id),
             )
             if cur.rowcount != 1:
                 conn.rollback()
                 return "noop"
             conn.commit()
-            return "extracted"
-        except (LLMError, AttributeError, TypeError, ValueError) as exc:
-            last_exc = exc
-            if isinstance(exc, LLMError) and exc.is_content_refusal:
-                outcome = "blocked"
-                break
-            if isinstance(exc, LLMError) and exc.status_code in (400, 422):
-                outcome = "permanent_client"
-                break
-            if isinstance(exc, LLMError) and exc.status_code in (401, 403):
-                outcome = "auth"
-                break
-            outcome = "transient"
-            continue
+            lease_released = True
+            return "skipped"
 
-    safe_note = _safe_error_note(last_exc) if last_exc is not None else "extract_failed"
-    if outcome == "blocked":
-        cur = conn.execute(
-            """UPDATE memory_rollouts
-               SET last_message_id = ?, status = 'blocked', extracted_at = ?,
-                   error_note = ?, fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
-               WHERE conversation_id = ?
-                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (max_id, now_str, safe_note, conversation_id, conversation_id),
+        current = user_settings(conn, user_id)
+        compact_settings = {k: current.get(k) for k in CONFLICT_KEYS}
+        prompt = EXTRACT_PROMPT.format(
+            settings_json=json.dumps(compact_settings, ensure_ascii=False),
+            dialogue=dialogue,
         )
+        models = tuple(m for m in dict.fromkeys((settings.memory_model, settings.analysis_fallback_model)) if m)
+        prev_fail_count = int(rollout["fail_count"] or 0) if rollout else 0
+        prev_failed_msg_id = int(rollout["failed_msg_id"]) if (rollout and rollout["failed_msg_id"] is not None) else None
+        base_fail = 0 if (prev_failed_msg_id is not None and max_id > prev_failed_msg_id) else prev_fail_count
+        last_exc: Exception | None = None
+        outcome = "transient"
+        for model in models:
+            try:
+                raw = llm.chat_json(
+                    purpose="memory-extract",
+                    model=model,
+                    reasoning_effort="low",
+                    max_tokens=2048,
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                if not isinstance(raw, dict):
+                    raise ValueError("输出不是 JSON 对象")
+                summary, packed = _clean_extracted_candidates(raw)
+                old_summary = (rollout["summary"] if rollout else "") or ""
+                merged_summary = (f"{old_summary}；{summary}" if old_summary and summary else summary or old_summary)[-MAX_SUMMARY_CHARS:]
+                cur = conn.execute(
+                    """UPDATE memory_rollouts
+                       SET last_message_id = ?, summary = ?, candidates = ?,
+                           contains_external = MAX(contains_external, ?),
+                           status = 'extracted', extracted_at = ?, error_note = NULL,
+                           fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL,
+                           lease_until = NULL
+                       WHERE conversation_id = ?
+                         AND lease_until = ?
+                         AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                    (
+                        max_id,
+                        merged_summary,
+                        json.dumps(packed, ensure_ascii=False),
+                        int(contains_external),
+                        now_str,
+                        conversation_id,
+                        my_lease_until,
+                        conversation_id,
+                    ),
+                )
+                if cur.rowcount != 1:
+                    conn.rollback()
+                    return "noop"
+                conn.commit()
+                lease_released = True
+                return "extracted"
+            except (LLMError, AttributeError, TypeError, ValueError) as exc:
+                last_exc = exc
+                if isinstance(exc, LLMError) and exc.is_content_refusal:
+                    outcome = "blocked"
+                    break
+                if isinstance(exc, LLMError) and exc.status_code in (400, 422):
+                    outcome = "permanent_client"
+                    break
+                if isinstance(exc, LLMError) and exc.status_code in (401, 403):
+                    outcome = "auth"
+                    break
+                outcome = "transient"
+                continue
+
+        safe_note = _safe_error_note(last_exc) if last_exc is not None else "extract_failed"
+        if outcome == "blocked":
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET last_message_id = ?, status = 'blocked', extracted_at = ?,
+                       error_note = ?, fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL,
+                       lease_until = NULL
+                   WHERE conversation_id = ?
+                     AND lease_until = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (max_id, now_str, safe_note, conversation_id, my_lease_until, conversation_id),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return "noop"
+            conn.commit()
+            lease_released = True
+            return "blocked"
+        if outcome == "permanent_client":
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET status = 'failed', error_note = ?,
+                       failed_msg_id = ?, next_retry_at = NULL, lease_until = NULL
+                   WHERE conversation_id = ?
+                     AND lease_until = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (safe_note, max_id, conversation_id, my_lease_until, conversation_id),
+            )
+        elif outcome == "auth":
+            next_retry = _utc_iso(now_dt + timedelta(hours=AUTH_RETRY_HOURS))
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET status = 'failed', error_note = ?,
+                       failed_msg_id = NULL, next_retry_at = ?, lease_until = NULL
+                   WHERE conversation_id = ?
+                     AND lease_until = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (safe_note, next_retry, conversation_id, my_lease_until, conversation_id),
+            )
+        else:
+            new_fail = base_fail + 1
+            hours = EXTRACT_BACKOFF_HOURS[min(new_fail - 1, len(EXTRACT_BACKOFF_HOURS) - 1)]
+            next_retry = _utc_iso(now_dt + timedelta(hours=hours))
+            pause_msg_id = max_id if new_fail >= EXTRACT_MAX_RETRIES else None
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET status = 'failed', error_note = ?,
+                       fail_count = ?, next_retry_at = ?, failed_msg_id = ?, lease_until = NULL
+                   WHERE conversation_id = ?
+                     AND lease_until = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (safe_note, new_fail, next_retry, pause_msg_id, conversation_id, my_lease_until, conversation_id),
+            )
         if cur.rowcount != 1:
             conn.rollback()
             return "noop"
         conn.commit()
-        return "blocked"
-    if outcome == "permanent_client":
-        cur = conn.execute(
-            """UPDATE memory_rollouts
-               SET status = 'failed', error_note = ?,
-                   failed_msg_id = ?, next_retry_at = NULL
-               WHERE conversation_id = ?
-                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (safe_note, max_id, conversation_id, conversation_id),
-        )
-    elif outcome == "auth":
-        next_retry = _utc_iso(now_dt + timedelta(hours=AUTH_RETRY_HOURS))
-        cur = conn.execute(
-            """UPDATE memory_rollouts
-               SET status = 'failed', error_note = ?,
-                   failed_msg_id = NULL, next_retry_at = ?
-               WHERE conversation_id = ?
-                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (safe_note, next_retry, conversation_id, conversation_id),
-        )
-    else:
-        new_fail = base_fail + 1
-        hours = EXTRACT_BACKOFF_HOURS[min(new_fail - 1, len(EXTRACT_BACKOFF_HOURS) - 1)]
-        next_retry = _utc_iso(now_dt + timedelta(hours=hours))
-        pause_msg_id = max_id if new_fail >= EXTRACT_MAX_RETRIES else None
-        cur = conn.execute(
-            """UPDATE memory_rollouts
-               SET status = 'failed', error_note = ?,
-                   fail_count = ?, next_retry_at = ?, failed_msg_id = ?
-               WHERE conversation_id = ?
-                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (safe_note, new_fail, next_retry, pause_msg_id, conversation_id, conversation_id),
-        )
-    if cur.rowcount != 1:
-        conn.rollback()
-        return "noop"
-    conn.commit()
-    return "failed"
+        lease_released = True
+        return "failed"
+    finally:
+        if lease_held and not lease_released:
+            target = _tx_conn(conn)
+            try:
+                if target.in_transaction:
+                    target.rollback()
+                conn.execute(
+                    "UPDATE memory_rollouts SET lease_until = NULL WHERE conversation_id = ? AND lease_until = ?",
+                    (conversation_id, my_lease_until),
+                )
+                conn.commit()
+            except Exception:  # noqa: BLE001 - best-effort lease cleanup
+                try:
+                    target.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
 
 
 # ---------- conflict validation & impact calculation ----------
@@ -1253,17 +1486,27 @@ def _validate_conflict(item: dict, current_prefs: dict) -> dict | None:
         after["cities"] = next_cities
         current_val = {c: current_cities.get(c, False) for c in changed_patch}
         suggested_val = changed_patch
-    elif key in ("blocked", "penalty"):
+    elif key == "blocked":
         if not isinstance(raw_suggested, list):
             return None
-        cleaned_list = prefs.clean_input({key: raw_suggested}).get(key)
-        if cleaned_list is None:
+        cleaned_list = prefs.clean_input({"blocked": raw_suggested}).get("blocked")
+        if not cleaned_list:
             return None
-        current_val = list(current_prefs.get(key) or [])
-        if cleaned_list == current_val:
+        current_val = list(current_prefs.get("blocked") or [])
+        seen_low = {str(x).strip().lower() for x in current_val if str(x).strip()}
+        added = []
+        for word in cleaned_list:
+            low = str(word).strip().lower()
+            if low and low not in seen_low:
+                seen_low.add(low)
+                added.append(word)
+        if not added:
             return None
-        suggested_val = cleaned_list
-        after[key] = cleaned_list
+        merged = prefs.clean_input({"blocked": current_val + added}).get("blocked")
+        if merged is None or merged == current_val:
+            return None
+        suggested_val = added
+        after["blocked"] = merged
     else:
         cleaned = prefs.clean_input({key: raw_suggested})
         if key not in cleaned:
@@ -1305,14 +1548,14 @@ def _compute_impact(conn: sqlite3.Connection, user_id: int, before: dict, after:
 
 
 def _acquire_leases(conn: sqlite3.Connection, cids: list[int], now_dt: datetime) -> list[int]:
-    now_str = now_dt.replace(microsecond=0).isoformat()
-    lease_until = (now_dt + timedelta(seconds=LEASE_SECONDS)).replace(microsecond=0).isoformat()
+    now_str = _utc_iso(now_dt)
+    lease_until = _utc_iso(now_dt + timedelta(seconds=LEASE_SECONDS))
     leased: list[int] = []
     try:
         for cid in cids:
             cur = conn.execute(
                 """UPDATE memory_rollouts SET lease_until = ?
-                   WHERE conversation_id = ? AND (lease_until IS NULL OR lease_until < ?)""",
+                   WHERE conversation_id = ? AND (lease_until IS NULL OR lease_until <= ?)""",
                 (lease_until, cid, now_str),
             )
             if cur.rowcount == 1:
@@ -1332,7 +1575,13 @@ def _release_leases(conn: sqlite3.Connection, cids: list[int]) -> None:
     conn.commit()
 
 
-def _expire_resolved_conflicts(conn: sqlite3.Connection, user_id: int, current_prefs: dict) -> int:
+def _expire_resolved_conflicts(
+    conn: sqlite3.Connection,
+    user_id: int,
+    current_prefs: dict,
+    *,
+    commit: bool = True,
+) -> int:
     rows = conn.execute(
         "SELECT id, setting_key, target_name, suggested_value FROM memory_conflicts WHERE user_id = ? AND status = 'pending'",
         (user_id,),
@@ -1354,7 +1603,7 @@ def _expire_resolved_conflicts(conn: sqlite3.Connection, user_id: int, current_p
                 (now, r["id"]),
             )
             expired += 1
-    if expired:
+    if expired and commit:
         conn.commit()
     return expired
 
@@ -1403,10 +1652,13 @@ def consolidate_user(
             }
             existing_fps = {
                 r["fingerprint"]: r["status"]
-                for r in conn.execute("SELECT fingerprint, status FROM memory_conflicts WHERE user_id = ?", (user_id,))
+                for r in conn.execute(
+                    "SELECT fingerprint, status FROM memory_conflicts WHERE user_id = ? AND status != 'expired'",
+                    (user_id,),
+                )
             }
             current_prefs = user_settings(conn, user_id)
-            _expire_resolved_conflicts(conn, user_id, current_prefs)
+            _expire_resolved_conflicts(conn, user_id, current_prefs, commit=False)
             now_str = now_dt.replace(microsecond=0).isoformat()
 
             for r in leased_rows:
@@ -1452,11 +1704,28 @@ def consolidate_user(
                         if fp in existing_fps or fp in suppressed:
                             continue
                         impact_note, _ = _compute_impact(conn, user_id, current_prefs, spec["after"])
-                        conn.execute(
-                            """INSERT OR IGNORE INTO memory_conflicts
+                        cur = conn.execute(
+                            """INSERT INTO memory_conflicts
                                (user_id, fingerprint, setting_key, target_name, current_value, suggested_value,
-                                summary, impact_note, evidence_quote, source_conversation_id, status, created_at)
-                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)""",
+                                summary, impact_note, evidence_quote, source_conversation_id, status,
+                                source, evidence_meta, snoozed_until, created_at, resolved_at)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'dialogue', '{}', NULL, ?, NULL)
+                               ON CONFLICT(user_id, fingerprint) DO UPDATE SET
+                                 setting_key = excluded.setting_key,
+                                 target_name = excluded.target_name,
+                                 current_value = excluded.current_value,
+                                 suggested_value = excluded.suggested_value,
+                                 summary = excluded.summary,
+                                 impact_note = excluded.impact_note,
+                                 evidence_quote = excluded.evidence_quote,
+                                 source_conversation_id = excluded.source_conversation_id,
+                                 status = 'pending',
+                                 source = excluded.source,
+                                 evidence_meta = excluded.evidence_meta,
+                                 snoozed_until = NULL,
+                                 created_at = excluded.created_at,
+                                 resolved_at = NULL
+                               WHERE memory_conflicts.status = 'expired'""",
                             (
                                 user_id,
                                 fp,
@@ -1471,8 +1740,9 @@ def consolidate_user(
                                 now_str,
                             ),
                         )
-                        existing_fps[fp] = "pending"
-                        conflict_count += 1
+                        if cur.rowcount == 1:
+                            existing_fps[fp] = "pending"
+                            conflict_count += 1
 
             _, text, dropped = enforce_caps(
                 items,
@@ -1513,6 +1783,7 @@ def catch_up_pending(
     rows = conn.execute(
         """SELECT c.id AS conversation_id, c.user_id,
                   COALESCE(r.last_message_id, 0) AS last_message_id,
+                  COALESCE(bs.cleared_max_message_id, 0) AS cleared_max_message_id,
                   r.status AS status,
                   r.failed_msg_id AS failed_msg_id,
                   r.next_retry_at AS next_retry_at,
@@ -1521,6 +1792,7 @@ def catch_up_pending(
                   (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id) AS last_at
            FROM conversations c
            LEFT JOIN memory_rollouts r ON r.conversation_id = c.id
+           LEFT JOIN memory_behavior_state bs ON bs.user_id = c.user_id
            WHERE c.deleted_at IS NULL
              AND (
                r.status IN ('pending', 'extracted')
@@ -1529,7 +1801,7 @@ def catch_up_pending(
                    SELECT 1 FROM messages m
                    WHERE m.conversation_id = c.id
                      AND m.role = 'user'
-                     AND m.id > COALESCE(r.last_message_id, 0)
+                     AND m.id > MAX(COALESCE(r.last_message_id, 0), COALESCE(bs.cleared_max_message_id, 0))
                  )
                  AND (
                    r.status IS NULL
@@ -1563,7 +1835,8 @@ def catch_up_pending(
                 if retry_dt is not None and retry_dt > now_dt:
                     continue
         ts = parse_time(r["last_at"])
-        has_new = (r["max_msg_id"] or 0) > (r["last_message_id"] or 0)
+        effective_last_id = max(int(r["last_message_id"] or 0), int(r["cleared_max_message_id"] or 0))
+        has_new = (r["max_msg_id"] or 0) > effective_last_id
         if has_new and (ts is None or ts <= cutoff):
             raw_llm = None
             llm = None
@@ -1663,6 +1936,8 @@ def resolve_conflict(
     conflict_id: int,
     decision: str,
     on_rescore=None,
+    *,
+    commit: bool = True,
 ) -> dict:
     from .db import save_preferences
     from .pipeline import mark_for_rescoring, refresh_filters
@@ -1670,63 +1945,79 @@ def resolve_conflict(
 
     if decision not in ("apply", "keep"):
         raise ValueError("不支持的处理动作")
-    row = conn.execute(
-        "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
-        (conflict_id, user_id),
-    ).fetchone()
-    if row is None:
-        raise LookupError("该冲突提醒不存在")
-    if row["status"] != "pending":
-        raise ValueError("该冲突提醒已处理或已失效")
     now = now_iso()
     if decision == "keep":
+        row = conn.execute(
+            "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
+            (conflict_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("该冲突提醒不存在")
+        if row["status"] != "pending":
+            raise ValueError("该冲突提醒已处理或已失效")
         cur = conn.execute(
             "UPDATE memory_conflicts SET status = 'rejected', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
             (now, conflict_id, user_id),
         )
         if cur.rowcount == 0:
-            conn.rollback()
+            if commit:
+                conn.rollback()
             raise ValueError("该冲突提醒已处理或已失效")
-        conn.commit()
+        if commit:
+            conn.commit()
         updated = conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
         return {"conflict": _serialize_conflict(conn, updated, user_settings(conn, user_id)), "rescore": False}
 
-    before = user_settings(conn, user_id)
-    suggested = json.loads(row["suggested_value"])
-    spec = _validate_conflict(
-        {"setting_key": row["setting_key"], "target_name": row["target_name"], "suggested_value": suggested},
-        before,
-    )
-    if spec is None:
-        conn.execute(
-            "UPDATE memory_conflicts SET status = 'expired', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-            (now, conflict_id, user_id),
-        )
-        conn.commit()
-        raise ValueError("当前设置已变更或建议值不合法，该提醒已失效")
-    after = spec["after"]
-    impact_note, impact = _compute_impact(conn, user_id, before, after)
-    cur = conn.execute(
-        "UPDATE memory_conflicts SET status = 'applied', impact_note = ?, resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-        (impact_note, now, conflict_id, user_id),
-    )
-    if cur.rowcount == 0:
-        conn.rollback()
-        raise ValueError("该冲突提醒已处理或已失效")
+    orig_level = _begin_immediate(conn) if commit else None
+    tx = _NoCommitConn(conn)
+    expired_error: ValueError | None = None
     try:
-        save_preferences(conn, after, "memory-conflict", user_id)
-        refresh_filters(conn, after, user_id)
-        rescore = prefs.new_names(before, after)
-        if rescore:
-            mark_for_rescoring(conn, user_id)
-            if on_rescore is not None:
-                on_rescore(user_id)
-        _record_suppressed(conn, user_id, row["fingerprint"], row["summary"], "promoted")
-        _expire_resolved_conflicts(conn, user_id, after)
-        conn.commit()
-    except Exception:
-        conn.rollback()
+        row = conn.execute(
+            "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
+            (conflict_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("该冲突提醒不存在")
+        if row["status"] != "pending":
+            raise ValueError("该冲突提醒已处理或已失效")
+        before = user_settings(tx, user_id)
+        suggested = json.loads(row["suggested_value"])
+        spec = _validate_conflict(
+            {"setting_key": row["setting_key"], "target_name": row["target_name"], "suggested_value": suggested},
+            before,
+        )
+        if spec is None:
+            conn.execute(
+                "UPDATE memory_conflicts SET status = 'expired', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                (now, conflict_id, user_id),
+            )
+            expired_error = ValueError("当前设置已变更或建议值不合法，该提醒已失效")
+        else:
+            after = spec["after"]
+            impact_note, impact = _compute_impact(tx, user_id, before, after)
+            cur = conn.execute(
+                "UPDATE memory_conflicts SET status = 'applied', impact_note = ?, resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                (impact_note, now, conflict_id, user_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError("该冲突提醒已处理或已失效")
+            save_preferences(tx, after, "memory-conflict", user_id)
+            refresh_filters(tx, after, user_id)
+            rescore = prefs.new_names(before, after)
+            if rescore:
+                mark_for_rescoring(tx, user_id)
+            _record_suppressed(tx, user_id, row["fingerprint"], row["summary"], "promoted")
+            _expire_resolved_conflicts(tx, user_id, after, commit=False)
+        if commit:
+            _end_tx(conn, orig_level, commit=True)
+    except BaseException:
+        if commit:
+            _end_tx(conn, orig_level, commit=False)
         raise
+    if expired_error is not None:
+        raise expired_error
+    if rescore and on_rescore is not None:
+        on_rescore(user_id)
     updated = conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
     return {
         "conflict": _serialize_conflict(conn, updated, after),

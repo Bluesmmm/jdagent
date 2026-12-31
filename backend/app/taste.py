@@ -39,16 +39,22 @@ PROMPT = """下面是一位求职者自己挑的公司名单，共 {n} 家。先
 - groups 3–6 类，公司多的在前。每家公司最多归一类，members 只能用名单里的原名。"""
 
 
-def listed(conn: sqlite3.Connection, user_id: int) -> list[dict]:
-    """The companies on this account's list: {name, type, size}."""
+def listed(conn: sqlite3.Connection, user_id: int, *, after: datetime | None = None) -> list[dict]:
+    """The companies on this account's list: {name, type, size}. When `after` is set, keep only rows created after it."""
+    from . import soft_memory
+
     rows = conn.execute("""SELECT f.name, c.company_type, c.company_size, f.created_at FROM user_companies f
                            LEFT JOIN companies c ON c.id = f.company_id WHERE f.user_id = ? ORDER BY f.created_at, f.rowid""",
                         (user_id,)).fetchall()
     if user_id == OWNER_ID:
-        rows = conn.execute("""SELECT name, company_type, company_size FROM companies WHERE origin = 'list' AND active = 1
+        rows = conn.execute("""SELECT name, company_type, company_size, created_at FROM companies WHERE origin = 'list' AND active = 1
                                ORDER BY id""").fetchall() + rows
     seen: dict[str, dict] = {}
     for r in rows:
+        if after is not None:
+            dt = soft_memory._parse_iso_utc(r["created_at"])
+            if dt is None or dt <= after:
+                continue
         seen.setdefault(r["name"].lower(), {"name": r["name"], "type": r["company_type"] or "", "size": r["company_size"] or ""})
     return list(seen.values())
 
@@ -82,7 +88,8 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
 
     if not soft_memory.generate_enabled(conn, user_id):
         return saved(conn, user_id) if soft_memory.use_enabled(conn, user_id) else None
-    companies = listed(conn, user_id)
+    cutoff = soft_memory.cleared_before_at(conn, user_id)
+    companies = listed(conn, user_id, after=cutoff)
     if len(companies) < MIN_LISTED:
         return None
     names = [c["name"] for c in companies]
@@ -92,11 +99,19 @@ def understand(conn: sqlite3.Connection, llm: GLMClient, model: str, fallback_mo
     detail = lambda c: "，".join(x for x in (c["type"], c["size"]) if x)  # noqa: E731
     prompt = PROMPT.format(n=len(names), about=f"求职者：{about}\n" if about else "",
                            names="、".join(c["name"] + (f"（{detail(c)}）" if detail(c) else "") for c in companies[-MAX_LISTED:]))
-    for m in (model, fallback_model):
+    primary = (model or "").strip()
+    if not primary:
+        from .config import load_settings
+
+        primary = (load_settings().memory_model or "").strip()
+    models = tuple(m for m in dict.fromkeys((primary, (fallback_model or "").strip())) if m)
+    for m in models:
         try:
-            found = clean(llm.chat_json(purpose="company-taste", model=m, reasoning_effort="high", max_tokens=8192,
+            found = clean(llm.chat_json(purpose="company-taste", model=m, reasoning_effort="low", max_tokens=8192,
                                         messages=[{"role": "user", "content": prompt}]), names)
-        except LLMError:
+        except LLMError as exc:
+            if exc.is_content_refusal or exc.status_code in (400, 401, 403, 422):
+                break
             continue
         if found:
             conn.execute("""INSERT INTO company_tastes (user_id, traits, groups, based_on, created_at) VALUES (?, ?, ?, ?, ?)

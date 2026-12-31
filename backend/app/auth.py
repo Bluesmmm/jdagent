@@ -154,7 +154,7 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-JOB_TABLES = ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs", "job_translations")  # rows that point at a job
+JOB_TABLES = ("actions", "scores", "job_insights", "user_actions", "insights", "user_jobs", "job_facts", "job_translations")  # rows that point at a job
 
 
 def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
@@ -163,7 +163,7 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
     and the jobs only it could see (added by hand or found through its logins). False when there is no such account."""
     if not conn.execute("SELECT 1 FROM users WHERE id = ?", (user_id,)).fetchone():
         return False
-    own_jobs = [r[0] for r in conn.execute("SELECT id FROM jobs WHERE owner_id = ?", (user_id,))]
+    own_jobs = conn.execute("SELECT id, source, external_id FROM jobs WHERE owner_id = ?", (user_id,)).fetchall()
     mem_row = conn.execute("SELECT memory_file FROM memory_settings WHERE user_id = ?", (user_id,)).fetchone()
     mem_file = mem_row["memory_file"] if mem_row else None
     with conn:
@@ -179,6 +179,8 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
                       "resumes", "site_logins", "site_wishes", "feedback", "user_companies", "company_suggestions",
                       "user_bloggers", "blogger_suggestions", "blogger_batches", "company_tastes", "company_batches", "hides", "hide_lessons",
                       "memory_settings", "memory_rollouts", "memory_conflicts", "memory_suppressed",
+                      "user_behavior_events", "memory_behavior_state",
+                      "custom_sources", "source_configs",
                       "sessions"):
             conn.execute(f"DELETE FROM {table} WHERE user_id = ?", (user_id,))
         conn.execute("DELETE FROM agent_state WHERE site LIKE ?", (f"%@{user_id}",))  # its looks at those sites
@@ -186,14 +188,21 @@ def delete_account(conn: sqlite3.Connection, user_id: int) -> bool:
         conn.execute("DELETE FROM signup_tickets WHERE link_user_id = ?", (user_id,))
         conn.execute("UPDATE events SET user_id = NULL WHERE user_id = ?", (user_id,))  # the 流水 stays, nameless
         conn.execute("UPDATE llm_calls SET user_id = NULL WHERE user_id = ?", (user_id,))
-        for job_id in own_jobs:
+        for job in own_jobs:
+            job_id = job["id"]
             for table in JOB_TABLES:
                 conn.execute(f"DELETE FROM {table} WHERE job_id = ?", (job_id,))
+            if job["external_id"]:
+                conn.execute(
+                    "DELETE FROM postings WHERE source = ? AND external_id = ?",
+                    (job["source"], job["external_id"]),
+                )
             conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
-    from . import soft_memory
+    from . import memory, soft_memory
 
     soft_memory._cancel_user_timers(user_id)
+    memory.cancel_user_timer(user_id)
     soft_memory.unlink_user_files(conn, mem_file, user_id)
     return True
 

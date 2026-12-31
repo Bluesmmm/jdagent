@@ -333,6 +333,14 @@ def delete_conversation(conn: sqlite3.Connection, conv: dict) -> None:
         conn.execute("DELETE FROM conversation_compactions WHERE conversation_id = ?", (conv["id"],))
         conn.execute("DELETE FROM conversation_old_sessions WHERE conversation_id = ?", (conv["id"],))
         conn.execute("DELETE FROM memory_rollouts WHERE conversation_id = ?", (conv["id"],))
+        conn.execute("DELETE FROM memory_conflicts WHERE user_id = ? AND source_conversation_id = ?",
+                     (conv["user_id"], conv["id"]))
+        conn.execute(
+            """DELETE FROM user_behavior_events
+               WHERE user_id = ? AND event_type = 'ask_job'
+                 AND json_extract(meta_json, '$.conversation_id') = ?""",
+            (conv["user_id"], conv["id"]),
+        )
         conn.execute("UPDATE conversations SET title = NULL, session_id = NULL, deleted_at = ? WHERE id = ?",
                      (now_iso(), conv["id"]))
     soft_memory.cancel_timer(conv["id"])

@@ -591,6 +591,9 @@ CREATE TABLE IF NOT EXISTS memory_conflicts (
   status                 TEXT NOT NULL DEFAULT 'pending',
   created_at             TEXT NOT NULL,
   resolved_at            TEXT,
+  source                 TEXT NOT NULL DEFAULT 'dialogue',
+  evidence_meta          TEXT NOT NULL DEFAULT '{}',
+  snoozed_until          TEXT,
   UNIQUE (user_id, fingerprint)
 );
 CREATE INDEX IF NOT EXISTS memory_conflicts_user_status ON memory_conflicts (user_id, status, created_at);
@@ -603,6 +606,36 @@ CREATE TABLE IF NOT EXISTS memory_suppressed (
   reason     TEXT NOT NULL,
   created_at TEXT NOT NULL,
   PRIMARY KEY (user_id, norm_key)
+);
+
+-- Append-only per-account behavior event ledger for Phase 2 cross-validation.
+CREATE TABLE IF NOT EXISTS user_behavior_events (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id      INTEGER NOT NULL,
+  event_type   TEXT NOT NULL,
+  entity_kind  TEXT NOT NULL,
+  job_id       INTEGER,
+  company_id   INTEGER,
+  company_name TEXT,
+  title        TEXT,
+  meta_json    TEXT NOT NULL DEFAULT '{}',
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS user_behavior_events_user_created ON user_behavior_events (user_id, created_at);
+CREATE INDEX IF NOT EXISTS user_behavior_events_user_type_created ON user_behavior_events (user_id, event_type, created_at);
+CREATE INDEX IF NOT EXISTS user_behavior_events_user_job ON user_behavior_events (user_id, job_id);
+
+-- Per-account behavior aggregation watermarks, clear watermarks, and cooldowns.
+CREATE TABLE IF NOT EXISTS memory_behavior_state (
+  user_id                INTEGER PRIMARY KEY,
+  last_event_id          INTEGER NOT NULL DEFAULT 0,
+  last_rule_run_at       TEXT,
+  last_llm_run_at        TEXT,
+  cleared_before_at      TEXT,
+  cleared_max_message_id INTEGER NOT NULL DEFAULT 0,
+  stats_json             TEXT NOT NULL DEFAULT '{}',
+  cooldowns_json         TEXT NOT NULL DEFAULT '{}',
+  updated_at             TEXT NOT NULL
 );
 """
 
@@ -674,6 +707,9 @@ _LATER_COLUMNS = [
     ("memory_rollouts", "fail_count", "INTEGER NOT NULL DEFAULT 0"),
     ("memory_rollouts", "next_retry_at", "TEXT"),
     ("memory_rollouts", "failed_msg_id", "INTEGER"),
+    ("memory_conflicts", "source", "TEXT NOT NULL DEFAULT 'dialogue'"),
+    ("memory_conflicts", "evidence_meta", "TEXT NOT NULL DEFAULT '{}'"),
+    ("memory_conflicts", "snoozed_until", "TEXT"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.

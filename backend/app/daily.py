@@ -151,8 +151,9 @@ def run_discover(conn, settings: Settings) -> dict:
     board = _settings(conn)["sources"]
     out: dict = {}
     for uid in memory.gather(conn):  # why things were hidden, where that hasn't been worked out yet
-        memory.understand(conn, for_user(GLMClient(settings, conn), uid), settings.analysis_model, settings.analysis_fallback_model, uid,
-                          memory.about(conn, uid))
+        with GLMClient(settings, conn) as llm:
+            memory.understand(conn, for_user(llm, uid), settings.memory_model, settings.analysis_fallback_model, uid,
+                              memory.about(conn, uid))
     try:
         out["memory"] = soft_memory.catch_up_pending(conn, settings)
     except Exception as exc:  # noqa: BLE001 - catch-up is best-effort; never block daily discovery
