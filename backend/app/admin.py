@@ -27,6 +27,7 @@ PURPOSES = {  # llm_calls.purpose → what it was for
     "job-words": "公司与薪资调研", "job-research": "公司与薪资调研", "research-search": "公司与薪资调研",
     "hide-reasons": "偏好归纳",
     "memory-extract": "对话记忆提炼",
+    "memory-behavior-sync": "行为记忆对齐",
     "jd-translate": "岗位翻译",
     "chat-title": "Ask Me 标题",
     "chat-compact": "对话压缩",

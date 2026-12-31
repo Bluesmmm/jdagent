@@ -34,6 +34,10 @@ SECTIONS = ("长期偏好", "岗位与工作方式", "公司偏好", "短期状�
 SECTION_SET = set(SECTIONS)
 SECTION_DROP_ORDER = {"短期状态": 0, "公司偏好": 1, "岗位与工作方式": 2, "长期偏好": 3}
 SHORT_TERM_DAYS = 7
+MAX_OBSERVATION_ITEMS = 15
+OBSERVATION_PREFIX = "[行为观察] "
+CORROBORATED_TAG = "行为印证"
+DIVERGED_TAG = "近期行为偏离"
 LEASE_SECONDS = 120
 MAX_SUMMARY_CHARS = 200
 MAX_QUOTE_CHARS = 120
@@ -72,7 +76,8 @@ SMALL_TEAM_LABELS = {"keep": "保留", "downrank": "降权", "hide": "隐藏"}
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s*$")
 _SHORT_BULLET_RE = re.compile(r"^-\s+\[(\d{4}-\d{2}-\d{2})\s*到期\]\s*(.+?)\s*$")
 _BULLET_RE = re.compile(r"^-\s+(.+?)\s*$")
-_META_TAIL_RE = re.compile(r"（确认\s*(\d+)\s*次，(\d{4}-\d{2}-\d{2})）\s*$")
+_META_TAIL_RE = re.compile(r"（(确认|观察)\s*(\d+)\s*次(?:，(行为印证|近期行为偏离))?，(\d{4}-\d{2}-\d{2})）\s*$")
+_OBSERVATION_PREFIX_RE = re.compile(r"^\[行为观察\]\s*")
 _RECALL_RE = re.compile(r"(上次|之前|此前|曾经|以前|上回|聊过|说过|提过|记得|刚才|前面|忘记)")
 _TRIVIAL_RE = re.compile(
     r"^(你好|您好|嗨|哈喽|hi|hello|hey|谢谢|感谢|多谢|好的|收到|明白|嗯|哦|啊|拜拜|再见|在吗|ok|okay|1)[\s!！。.，,~～]*$",
@@ -456,14 +461,49 @@ def item_norm_key(section: str, content: str) -> str:
     return hashlib.sha1(f"{section}\n{norm}".encode("utf-8")).hexdigest()[:16]
 
 
+def _item_priority(item: dict) -> int:
+    if item.get("diverged"):
+        return 0
+    if item.get("implicit"):
+        return 1
+    if item.get("corroborated"):
+        return 3
+    return 2
+
+
+def _sort_items(items: list[dict]) -> list[dict]:
+    return sorted(
+        items,
+        key=lambda x: (_item_priority(x), int(x.get("count") or 1), x.get("updated_at") or ""),
+        reverse=True,
+    )
+
+
+def _eviction_rank(item: dict) -> int:
+    if item["section"] == "短期状态":
+        return 0
+    if item.get("implicit"):
+        return 1
+    if item.get("corroborated"):
+        return 3
+    return 2
+
+
 def _format_item_line(item: dict) -> str:
     content = normalize_content(item["content"])
     count = max(1, int(item.get("count") or 1))
     updated = item.get("updated_at") or _today().isoformat()
+    if item.get("implicit"):
+        return f"- {OBSERVATION_PREFIX}{content}（观察 {count} 次，{updated}）"
+    tag = ""
+    if item.get("diverged"):
+        tag = f"，{DIVERGED_TAG}"
+    elif item.get("corroborated"):
+        tag = f"，{CORROBORATED_TAG}"
     if item["section"] == "短期状态":
         expires = item.get("expires_at") or (_today() + timedelta(days=SHORT_TERM_DAYS)).isoformat()
-        return f"- [{expires} 到期] {content}（确认 {count} 次，{updated}）"
-    return f"- {content}（确认 {count} 次，{updated}）"
+        return f"- [{expires} 到期] {content}（确认 {count} 次{tag}，{updated}）"
+    return f"- {content}（确认 {count} 次{tag}，{updated}）"
 
 
 def parse_markdown(text: str, *, today: date | None = None) -> list[dict]:
@@ -490,12 +530,25 @@ def parse_markdown(text: str, *, today: date | None = None) -> list[dict]:
             if not bul_m:
                 continue
             body = bul_m.group(1)
+        implicit = False
+        if _OBSERVATION_PREFIX_RE.match(body):
+            implicit = True
+            body = _OBSERVATION_PREFIX_RE.sub("", body, count=1).strip()
         count = 1
         updated_at = ref_day.isoformat()
+        corroborated = False
+        diverged = False
         meta_m = _META_TAIL_RE.search(body)
         if meta_m:
-            count = max(1, int(meta_m.group(1)))
-            updated_at = meta_m.group(2)
+            kind_word, count_str, tag_word, date_str = meta_m.groups()
+            count = max(1, int(count_str))
+            updated_at = date_str
+            if kind_word == "观察":
+                implicit = True
+            if tag_word == CORROBORATED_TAG:
+                corroborated = True
+            elif tag_word == DIVERGED_TAG:
+                diverged = True
             body = body[: meta_m.start()].strip()
         content = normalize_content(body)
         if not content:
@@ -514,11 +567,17 @@ def parse_markdown(text: str, *, today: date | None = None) -> list[dict]:
             "count": count,
             "updated_at": updated_at,
             "expires_at": expires_at if section == "短期状态" else None,
+            "corroborated": corroborated,
+            "implicit": implicit and not corroborated and not diverged,
+            "diverged": diverged,
         }
         if key in seen:
             idx = seen[key]
             items[idx]["count"] += count
             items[idx]["updated_at"] = max(items[idx]["updated_at"], updated_at)
+            items[idx]["corroborated"] = bool(items[idx].get("corroborated") or entry["corroborated"])
+            items[idx]["diverged"] = bool(items[idx].get("diverged") or entry["diverged"])
+            items[idx]["implicit"] = bool(items[idx].get("implicit") and entry["implicit"]) and not items[idx]["corroborated"] and not items[idx]["diverged"]
             if section == "短期状态" and expires_at:
                 items[idx]["expires_at"] = max(items[idx]["expires_at"] or expires_at, expires_at)
         else:
@@ -534,7 +593,7 @@ def render_markdown(items: list[dict]) -> str:
         by_section[sec].append({**item, "section": sec})
     blocks: list[str] = []
     for sec in SECTIONS:
-        sec_items = sorted(by_section[sec], key=lambda x: (-int(x.get("count") or 1), x.get("updated_at") or ""), reverse=False)
+        sec_items = _sort_items(by_section[sec])
         lines = [f"## {sec}"]
         for item in sec_items:
             lines.append(_format_item_line(item))
@@ -553,7 +612,7 @@ def _parse_iso_date(value: str | None) -> date | None:
 
 def prune_expired(items: list[dict], *, ttl_days: int = 45, today: date | None = None) -> list[dict]:
     ref_day = today or _today()
-    cutoff = ref_day - timedelta(days=max(1, ttl_days))
+    base_ttl = max(1, ttl_days)
     kept: list[dict] = []
     for item in items:
         if item["section"] == "短期状态":
@@ -561,6 +620,8 @@ def prune_expired(items: list[dict], *, ttl_days: int = 45, today: date | None =
             if exp is not None and exp < ref_day:
                 continue
         else:
+            eff_ttl = int(base_ttl * 1.5) if item.get("corroborated") else base_ttl
+            cutoff = ref_day - timedelta(days=eff_ttl)
             upd = _parse_iso_date(item.get("updated_at"))
             if upd is not None and upd < cutoff:
                 continue
@@ -576,7 +637,7 @@ def enforce_caps(
     ttl_days: int = 45,
     today: date | None = None,
 ) -> tuple[list[dict], str, int]:
-    """Prune expired entries, then evict oldest/weakest entries until within both line and UTF-8 byte caps."""
+    """Prune expired entries, cap `[行为观察]` at 15, then evict by priority until within line/byte caps."""
     kept = prune_expired(items, ttl_days=ttl_days, today=today)
     dropped = max(0, len(items) - len(kept))
     per_item_cap = max(80, max_bytes - 256)
@@ -585,12 +646,25 @@ def enforce_caps(
         if len(_format_item_line(item).encode("utf-8")) > per_item_cap:
             item["content"] = _utf8_trim(content, max(40, per_item_cap - 80)).strip()
             item["norm_key"] = item_norm_key(item["section"], item["content"])
+    # Enforce hard cap on implicit behavior observations.
+    while sum(1 for it in kept if it.get("implicit")) > MAX_OBSERVATION_ITEMS:
+        obs_indices = [i for i, it in enumerate(kept) if it.get("implicit")]
+        victim = min(
+            obs_indices,
+            key=lambda i: (
+                int(kept[i].get("count") or 1),
+                kept[i].get("updated_at") or "",
+                SECTION_DROP_ORDER.get(kept[i]["section"], 1),
+            ),
+        )
+        kept.pop(victim)
+        dropped += 1
     text = render_markdown(kept)
     while kept and (len(text.splitlines()) > max_lines or len(text.encode("utf-8")) > max_bytes):
         victim = min(
             range(len(kept)),
             key=lambda i: (
-                0 if kept[i]["section"] == "短期状态" else 1,
+                _eviction_rank(kept[i]),
                 int(kept[i].get("count") or 1),
                 kept[i].get("updated_at") or "",
                 SECTION_DROP_ORDER.get(kept[i]["section"], 1),
@@ -859,6 +933,9 @@ def _cancel_user_timers(user_id: int) -> None:
         for cid in to_drop:
             _, timer = _timers.pop(cid)
             timer.cancel()
+    from . import behavior_memory
+
+    behavior_memory.cancel_user_timer(user_id)
 
 
 def clear_all(conn: sqlite3.Connection, settings: Settings | None, user_id: int, *, commit: bool = True) -> None:
@@ -1682,6 +1759,8 @@ def consolidate_user(
                         if nkey in by_key:
                             by_key[nkey]["count"] = int(by_key[nkey].get("count") or 1) + 1
                             by_key[nkey]["updated_at"] = today.isoformat()
+                            by_key[nkey]["implicit"] = False
+                            by_key[nkey]["diverged"] = False
                             if sec == "短期状态":
                                 by_key[nkey]["expires_at"] = (today + timedelta(days=SHORT_TERM_DAYS)).isoformat()
                         else:
@@ -2111,7 +2190,7 @@ def _select_sections_text(
     ]
     if not items:
         return ""
-    items.sort(key=lambda x: (int(x.get("count") or 1), x.get("updated_at") or ""), reverse=True)
+    items = _sort_items(items)
     lines: list[str] = []
     total = 0
     for it in items:

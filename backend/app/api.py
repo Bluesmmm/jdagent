@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import admin as admin_page
 from . import behavior_events
+from . import behavior_memory
 from . import bloggers
 from . import compaction
 from . import custom_sources
@@ -197,7 +198,24 @@ class BehaviorEventIn(BaseModel):
 
 def _mirror_behavior(conn: sqlite3.Connection, user_id: int, event_type: str, entity_kind: str, **kwargs) -> None:
     try:
-        behavior_events.record_event(conn, user_id, event_type, entity_kind, **kwargs)
+        ev_id = behavior_events.record_event(conn, user_id, event_type, entity_kind, **kwargs)
+        if ev_id is not None and event_type in (
+            "company_accept",
+            "company_dismiss",
+            "company_follow",
+            "hide_company",
+            "hide_job",
+            "hide_reason_update",
+            "job_bookmark",
+            "job_like",
+            "job_hide",
+            "job_manual_add",
+            "apply_click",
+            "direct_click",
+        ):
+            if source_config.memory_behavior_config(conn)["memoryBehaviorEnabled"]:
+                cfg = load_settings()
+                behavior_memory.maybe_schedule(cfg.db_path, user_id, cfg)
     except Exception:  # noqa: BLE001 - behavior mirroring must never fail primary user actions
         try:
             conn.rollback()
@@ -1190,7 +1208,7 @@ def post_behavior_event(body: BehaviorEventIn, request: Request, conn=Depends(ge
     if body.surface:
         meta["surface"] = body.surface
     try:
-        behavior_events.record_event(
+        ev_id = behavior_events.record_event(
             conn,
             uid,
             body.event_type,
@@ -1208,6 +1226,9 @@ def post_behavior_event(body: BehaviorEventIn, request: Request, conn=Depends(ge
             pass
         log.warning("behavior event %s failed for user %s", body.event_type, uid)
         return {"ok": False}
+    if ev_id is not None and source_config.memory_behavior_config(conn)["memoryBehaviorEnabled"]:
+        cfg = load_settings()
+        behavior_memory.maybe_schedule(cfg.db_path, uid, cfg)
     return {"ok": True}
 
 
@@ -2294,6 +2315,8 @@ class PlatformConfigIn(BaseModel):
     memoryTtlDays: int | None = None
     memoryScoringMaxChars: int | None = None
     memoryDiscoveryMaxChars: int | None = None
+    memoryBehaviorEnabled: bool | None = None
+    memoryBehaviorSemanticEnabled: bool | None = None
     chatCompactEnabled: bool | None = None
     chatCompactKeepTurns: int | None = None
     chatCompactSoftChars: int | None = None

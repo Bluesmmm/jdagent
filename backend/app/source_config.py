@@ -35,6 +35,8 @@ DEFAULT_PLATFORM: dict = {
     "memoryTtlDays": 45,
     "memoryScoringMaxChars": 800,
     "memoryDiscoveryMaxChars": 800,
+    "memoryBehaviorEnabled": True,
+    "memoryBehaviorSemanticEnabled": True,
     "chatCompactEnabled": True,
     "chatCompactKeepTurns": 4,
     "chatCompactSoftChars": 18000,
@@ -157,6 +159,7 @@ def get_platform_config(conn: sqlite3.Connection, settings: Settings) -> dict:
         "hideRetentionDays": _clamp_int(raw.get("hideRetentionDays"), DEFAULT_PLATFORM["hideRetentionDays"], 1, 90),
         "jobMaxAgeDays": _clamp_int(raw.get("jobMaxAgeDays"), DEFAULT_PLATFORM["jobMaxAgeDays"], 7, 90),
         **memory_config(conn, raw),
+        **memory_behavior_config(conn, raw),
         **chat_compact_config(conn, raw),
         "secrets": {
             "feishuToken": _mask_secret(raw.get("feishuToken") or None, settings.feishu_token),
@@ -188,6 +191,9 @@ def save_platform_config(conn: sqlite3.Connection, settings: Settings, payload: 
         raw["agentTimes"] = _clean_times(payload.get("agentTimes"), DEFAULT_PLATFORM["agentTimes"])
     if "memoryEnabled" in payload and payload["memoryEnabled"] is not None and isinstance(payload.get("memoryEnabled"), bool):
         raw["memoryEnabled"] = payload["memoryEnabled"]
+    for key in ("memoryBehaviorEnabled", "memoryBehaviorSemanticEnabled"):
+        if key in payload and payload[key] is not None and isinstance(payload[key], bool):
+            raw[key] = payload[key]
     for key, lo, hi in (
         ("memoryMaxLines", 50, 200),
         ("memoryMaxBytes", 4096, 25600),
@@ -277,6 +283,17 @@ def memory_config(conn: sqlite3.Connection, raw: dict | None = None) -> dict:
         "memoryTtlDays": _clamp_int(data.get("memoryTtlDays"), DEFAULT_PLATFORM["memoryTtlDays"], 7, 180),
         "memoryScoringMaxChars": _clamp_int(data.get("memoryScoringMaxChars"), DEFAULT_PLATFORM["memoryScoringMaxChars"], 200, 4000),
         "memoryDiscoveryMaxChars": _clamp_int(data.get("memoryDiscoveryMaxChars"), DEFAULT_PLATFORM["memoryDiscoveryMaxChars"], 200, 4000),
+    }
+
+
+def memory_behavior_config(conn: sqlite3.Connection, raw: dict | None = None) -> dict[str, bool]:
+    """Platform-level Phase 2 behavior memory switches with strict boolean checks and True defaults."""
+    data = _read_raw_platform(conn) if raw is None else raw
+    beh = data.get("memoryBehaviorEnabled")
+    sem = data.get("memoryBehaviorSemanticEnabled")
+    return {
+        "memoryBehaviorEnabled": bool(beh) if isinstance(beh, bool) else DEFAULT_PLATFORM["memoryBehaviorEnabled"],
+        "memoryBehaviorSemanticEnabled": bool(sem) if isinstance(sem, bool) else DEFAULT_PLATFORM["memoryBehaviorSemanticEnabled"],
     }
 
 
