@@ -24,7 +24,7 @@ from pathlib import Path
 from . import prefs
 from .config import Settings
 from .db import now_iso
-from .llm import GLMClient, LLMError, for_user
+from .llm import GLMClient, LLMError, LLMFormatError, for_user
 from .normalize import parse_time
 from .source_config import memory_config
 
@@ -37,6 +37,9 @@ SHORT_TERM_DAYS = 7
 LEASE_SECONDS = 120
 MAX_SUMMARY_CHARS = 200
 MAX_QUOTE_CHARS = 120
+EXTRACT_MAX_RETRIES = 3
+EXTRACT_BACKOFF_HOURS = (1, 6, 24)
+AUTH_RETRY_HOURS = 1
 
 SCALAR_CONFLICT_KEYS = (
     "cities",
@@ -131,6 +134,42 @@ EXTRACT_PROMPT = """你是求职偏好记忆整理助手。请从下面的新增
 
 
 # ---------- paths, filename safety & locks ----------
+def _utc_now(now: datetime | None = None) -> datetime:
+    dt = now or datetime.now(timezone.utc)
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _utc_iso(dt: datetime | None = None) -> str:
+    return _utc_now(dt).isoformat(timespec="microseconds")
+
+
+def _safe_error_note(exc: BaseException) -> str:
+    """Whitelisted error note; never stores raw str(exc), user content, or model output."""
+    if isinstance(exc, LLMFormatError):
+        return "LLMFormatError:format_error"
+    if isinstance(exc, LLMError):
+        if exc.is_content_refusal:
+            code = (
+                exc.status_code
+                if isinstance(exc.status_code, int) and not isinstance(exc.status_code, bool) and 100 <= exc.status_code <= 599
+                else 400
+            )
+            return f"LLMError:http_{code}:code_1301"
+        if isinstance(exc.status_code, int) and not isinstance(exc.status_code, bool) and 100 <= exc.status_code <= 599:
+            return f"LLMError:http_{exc.status_code}"
+        msg = exc.args[0] if exc.args and isinstance(exc.args[0], str) else ""
+        if "timeout" in msg.lower():
+            return "LLMError:timeout"
+        if "network" in msg.lower():
+            return "LLMError:network"
+        return "LLMError:api_error"
+    if isinstance(exc, TimeoutError):
+        return "LLMError:timeout"
+    return type(exc).__name__
+
+
 def _today(now: datetime | None = None) -> date:
     if now is None:
         return datetime.now(timezone.utc).date()
@@ -750,37 +789,76 @@ def mark_and_schedule(
     conversation_id: int,
     *,
     delay_seconds: float | None = None,
+    now: datetime | None = None,
 ) -> bool:
-    """Mark a conversation `pending` when new messages arrived and debounce background extraction."""
+    """Mark a conversation `pending` when new user messages arrived and debounce background extraction."""
     conv = conn.execute(
         "SELECT id, kind FROM conversations WHERE id = ? AND user_id = ? AND deleted_at IS NULL",
         (conversation_id, user_id),
     ).fetchone()
     if conv is None:
         return False
-    max_msg_id = conn.execute(
-        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ?",
+    max_user_msg_id = conn.execute(
+        "SELECT COALESCE(MAX(id), 0) FROM messages WHERE conversation_id = ? AND role = 'user'",
         (conversation_id,),
     ).fetchone()[0]
+    if max_user_msg_id == 0:
+        return False
     row = conn.execute(
-        "SELECT last_message_id FROM memory_rollouts WHERE conversation_id = ?",
+        """SELECT status, last_message_id, failed_msg_id, next_retry_at, error_note
+           FROM memory_rollouts WHERE conversation_id = ?""",
         (conversation_id,),
     ).fetchone()
     if row is None:
-        conn.execute(
-            """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
-               VALUES (?, ?, ?, 0, '', '[]', 'pending')""",
-            (conversation_id, user_id, conv["kind"]),
+        cur = conn.execute(
+            """INSERT OR IGNORE INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
+               SELECT id, user_id, kind, 0, '', '[]', 'pending'
+               FROM conversations
+               WHERE id = ? AND user_id = ? AND deleted_at IS NULL""",
+            (conversation_id, user_id),
         )
-        conn.commit()
-    elif max_msg_id > row["last_message_id"]:
-        conn.execute(
-            "UPDATE memory_rollouts SET status = 'pending', error_note = NULL WHERE conversation_id = ?",
-            (conversation_id,),
-        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return False
         conn.commit()
     else:
-        return False
+        last_id = int(row["last_message_id"] or 0)
+        failed_mid = int(row["failed_msg_id"]) if row["failed_msg_id"] is not None else None
+        status = row["status"]
+        if max_user_msg_id <= last_id or (failed_mid is not None and max_user_msg_id <= failed_mid):
+            return False
+        if status == "blocked":
+            # Keep status='blocked' so extract_conversation strips the blocked turn's agent echo (I4).
+            pass
+        elif status == "failed" and failed_mid is None:
+            now_dt = _utc_now(now)
+            retry_dt = parse_time(row["next_retry_at"]) if row["next_retry_at"] else None
+            if retry_dt is not None and retry_dt > now_dt:
+                return False
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET status = 'pending', next_retry_at = NULL
+                   WHERE conversation_id = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (conversation_id, conversation_id),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return False
+            conn.commit()
+        else:
+            cur = conn.execute(
+                """UPDATE memory_rollouts
+                   SET status = 'pending', error_note = NULL,
+                       fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
+                   WHERE conversation_id = ?
+                     AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+                (conversation_id, conversation_id),
+            )
+            if cur.rowcount != 1:
+                conn.rollback()
+                return False
+            conn.commit()
 
     if not generate_enabled(conn, user_id) or not settings.glm_api_key:
         return True
@@ -920,6 +998,8 @@ def extract_conversation(
     llm: GLMClient,
     user_id: int,
     conversation_id: int,
+    *,
+    now: datetime | None = None,
 ) -> str:
     """Phase 1: extract incremental summary + preference/conflict candidates for messages after `last_message_id`."""
     from .userprefs import user_settings
@@ -955,25 +1035,35 @@ def extract_conversation(
     ).fetchall()
     if not new_rows:
         return "noop"
-    has_user = any(r["role"] == "user" for r in new_rows)
-    max_id = max(int(r["id"]) for r in new_rows)
-    if not has_user:
-        return "noop"
-    prev_row = conn.execute(
-        "SELECT text FROM messages WHERE conversation_id = ? AND id <= ? AND role = 'agent' ORDER BY id DESC LIMIT 1",
-        (conversation_id, last_id),
-    ).fetchone()
-    prev_agent = prev_row["text"] if prev_row else None
+    if rollout and rollout["status"] == "blocked":
+        first_user_idx = next((i for i, r in enumerate(new_rows) if r["role"] == "user"), None)
+        if first_user_idx is None:
+            return "noop"
+        new_rows = new_rows[first_user_idx:]
+        prev_agent = None
+        max_id = max(int(r["id"]) for r in new_rows)
+    else:
+        has_user = any(r["role"] == "user" for r in new_rows)
+        max_id = max(int(r["id"]) for r in new_rows)
+        if not has_user:
+            return "noop"
+        prev_row = conn.execute(
+            "SELECT text FROM messages WHERE conversation_id = ? AND id <= ? AND role = 'agent' ORDER BY id DESC LIMIT 1",
+            (conversation_id, last_id),
+        ).fetchone()
+        prev_agent = prev_row["text"] if prev_row else None
     dialogue, contains_external, user_texts, max_id = _build_dialogue_snippet(new_rows, prev_agent)
-    now = now_iso()
+    now_dt = _utc_now(now)
+    now_str = _utc_iso(now_dt)
     if _is_trivial_turn(user_texts):
         cur = conn.execute(
             """UPDATE memory_rollouts
                SET last_message_id = ?, contains_external = MAX(contains_external, ?),
-                   status = 'skipped', extracted_at = ?, error_note = NULL
+                   status = 'skipped', extracted_at = ?, error_note = NULL,
+                   fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
                WHERE conversation_id = ?
                  AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-            (max_id, int(contains_external), now, conversation_id, conversation_id),
+            (max_id, int(contains_external), now_str, conversation_id, conversation_id),
         )
         if cur.rowcount != 1:
             conn.rollback()
@@ -987,8 +1077,12 @@ def extract_conversation(
         settings_json=json.dumps(compact_settings, ensure_ascii=False),
         dialogue=dialogue,
     )
-    models = tuple(dict.fromkeys([settings.memory_model, settings.analysis_fallback_model]))
-    last_error = ""
+    models = tuple(m for m in dict.fromkeys((settings.memory_model, settings.analysis_fallback_model)) if m)
+    prev_fail_count = int(rollout["fail_count"] or 0) if rollout else 0
+    prev_failed_msg_id = int(rollout["failed_msg_id"]) if (rollout and rollout["failed_msg_id"] is not None) else None
+    base_fail = 0 if (prev_failed_msg_id is not None and max_id > prev_failed_msg_id) else prev_fail_count
+    last_exc: Exception | None = None
+    outcome = "transient"
     for model in models:
         try:
             raw = llm.chat_json(
@@ -1007,10 +1101,11 @@ def extract_conversation(
                 """UPDATE memory_rollouts
                    SET last_message_id = ?, summary = ?, candidates = ?,
                        contains_external = MAX(contains_external, ?),
-                       status = 'extracted', extracted_at = ?, error_note = NULL
+                       status = 'extracted', extracted_at = ?, error_note = NULL,
+                       fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
                    WHERE conversation_id = ?
                      AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-                (max_id, merged_summary, json.dumps(packed, ensure_ascii=False), int(contains_external), now, conversation_id, conversation_id),
+                (max_id, merged_summary, json.dumps(packed, ensure_ascii=False), int(contains_external), now_str, conversation_id, conversation_id),
             )
             if cur.rowcount != 1:
                 conn.rollback()
@@ -1018,15 +1113,66 @@ def extract_conversation(
             conn.commit()
             return "extracted"
         except (LLMError, AttributeError, TypeError, ValueError) as exc:
-            last_error = f"{type(exc).__name__}: {exc}"[:200]
+            last_exc = exc
+            if isinstance(exc, LLMError) and exc.is_content_refusal:
+                outcome = "blocked"
+                break
+            if isinstance(exc, LLMError) and exc.status_code in (400, 422):
+                outcome = "permanent_client"
+                break
+            if isinstance(exc, LLMError) and exc.status_code in (401, 403):
+                outcome = "auth"
+                break
+            outcome = "transient"
             continue
-    cur = conn.execute(
-        """UPDATE memory_rollouts
-           SET status = 'failed', error_note = ?
-           WHERE conversation_id = ?
-             AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
-        (last_error or "提取失败", conversation_id, conversation_id),
-    )
+
+    safe_note = _safe_error_note(last_exc) if last_exc is not None else "extract_failed"
+    if outcome == "blocked":
+        cur = conn.execute(
+            """UPDATE memory_rollouts
+               SET last_message_id = ?, status = 'blocked', extracted_at = ?,
+                   error_note = ?, fail_count = 0, next_retry_at = NULL, failed_msg_id = NULL
+               WHERE conversation_id = ?
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (max_id, now_str, safe_note, conversation_id, conversation_id),
+        )
+        if cur.rowcount != 1:
+            conn.rollback()
+            return "noop"
+        conn.commit()
+        return "blocked"
+    if outcome == "permanent_client":
+        cur = conn.execute(
+            """UPDATE memory_rollouts
+               SET status = 'failed', error_note = ?,
+                   failed_msg_id = ?, next_retry_at = NULL
+               WHERE conversation_id = ?
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (safe_note, max_id, conversation_id, conversation_id),
+        )
+    elif outcome == "auth":
+        next_retry = _utc_iso(now_dt + timedelta(hours=AUTH_RETRY_HOURS))
+        cur = conn.execute(
+            """UPDATE memory_rollouts
+               SET status = 'failed', error_note = ?,
+                   failed_msg_id = NULL, next_retry_at = ?
+               WHERE conversation_id = ?
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (safe_note, next_retry, conversation_id, conversation_id),
+        )
+    else:
+        new_fail = base_fail + 1
+        hours = EXTRACT_BACKOFF_HOURS[min(new_fail - 1, len(EXTRACT_BACKOFF_HOURS) - 1)]
+        next_retry = _utc_iso(now_dt + timedelta(hours=hours))
+        pause_msg_id = max_id if new_fail >= EXTRACT_MAX_RETRIES else None
+        cur = conn.execute(
+            """UPDATE memory_rollouts
+               SET status = 'failed', error_note = ?,
+                   fail_count = ?, next_retry_at = ?, failed_msg_id = ?
+               WHERE conversation_id = ?
+                 AND EXISTS (SELECT 1 FROM conversations WHERE id = ? AND deleted_at IS NULL)""",
+            (safe_note, new_fail, next_retry, pause_msg_id, conversation_id, conversation_id),
+        )
     if cur.rowcount != 1:
         conn.rollback()
         return "noop"
@@ -1162,15 +1308,19 @@ def _acquire_leases(conn: sqlite3.Connection, cids: list[int], now_dt: datetime)
     now_str = now_dt.replace(microsecond=0).isoformat()
     lease_until = (now_dt + timedelta(seconds=LEASE_SECONDS)).replace(microsecond=0).isoformat()
     leased: list[int] = []
-    for cid in cids:
-        cur = conn.execute(
-            """UPDATE memory_rollouts SET lease_until = ?
-               WHERE conversation_id = ? AND (lease_until IS NULL OR lease_until < ?)""",
-            (lease_until, cid, now_str),
-        )
-        if cur.rowcount == 1:
-            leased.append(cid)
-    conn.commit()
+    try:
+        for cid in cids:
+            cur = conn.execute(
+                """UPDATE memory_rollouts SET lease_until = ?
+                   WHERE conversation_id = ? AND (lease_until IS NULL OR lease_until < ?)""",
+                (lease_until, cid, now_str),
+            )
+            if cur.rowcount == 1:
+                leased.append(cid)
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     return leased
 
 
@@ -1339,6 +1489,9 @@ def consolidate_user(
                 [now_str, *leased],
             )
             conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
     finally:
         _release_leases(conn, leased)
     return {"merged": merged_count, "conflicts": conflict_count, "dropped": dropped}
@@ -1354,20 +1507,45 @@ def catch_up_pending(
     if not platform_enabled(conn) or not settings.glm_api_key:
         return {"skipped": "disabled"}
     cfg = memory_config(conn)
-    now_dt = now or datetime.now(timezone.utc)
+    now_dt = _utc_now(now)
+    now_str = _utc_iso(now_dt)
     cutoff = now_dt - timedelta(seconds=cfg["memoryIdleSeconds"])
     rows = conn.execute(
         """SELECT c.id AS conversation_id, c.user_id,
                   COALESCE(r.last_message_id, 0) AS last_message_id,
                   r.status AS status,
+                  r.failed_msg_id AS failed_msg_id,
+                  r.next_retry_at AS next_retry_at,
                   (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id) AS max_msg_id,
+                  (SELECT MAX(m.id) FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user') AS max_user_msg_id,
                   (SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id) AS last_at
            FROM conversations c
            LEFT JOIN memory_rollouts r ON r.conversation_id = c.id
            WHERE c.deleted_at IS NULL
-             AND (r.status IN ('pending', 'extracted')
-                  OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = c.id AND m.role = 'user' AND m.id > COALESCE(r.last_message_id, 0)))
+             AND (
+               r.status IN ('pending', 'extracted')
+               OR (
+                 EXISTS (
+                   SELECT 1 FROM messages m
+                   WHERE m.conversation_id = c.id
+                     AND m.role = 'user'
+                     AND m.id > COALESCE(r.last_message_id, 0)
+                 )
+                 AND (
+                   r.status IS NULL
+                   OR r.status != 'failed'
+                   OR (r.failed_msg_id IS NOT NULL AND EXISTS (
+                         SELECT 1 FROM messages m2
+                         WHERE m2.conversation_id = c.id
+                           AND m2.role = 'user'
+                           AND m2.id > r.failed_msg_id
+                       ))
+                   OR (r.failed_msg_id IS NULL AND (r.next_retry_at IS NULL OR r.next_retry_at <= ?))
+                 )
+               )
+             )
            ORDER BY c.id ASC""",
+        (now_str,),
     ).fetchall()
     extracted = 0
     users_to_consolidate: set[int] = set()
@@ -1376,11 +1554,42 @@ def catch_up_pending(
         cid = int(r["conversation_id"])
         if not generate_enabled(conn, uid):
             continue
+        if r["status"] == "failed":
+            failed_mid = r["failed_msg_id"]
+            if failed_mid is not None and (r["max_user_msg_id"] or 0) <= int(failed_mid):
+                continue
+            if failed_mid is None and r["next_retry_at"]:
+                retry_dt = parse_time(r["next_retry_at"])
+                if retry_dt is not None and retry_dt > now_dt:
+                    continue
         ts = parse_time(r["last_at"])
         has_new = (r["max_msg_id"] or 0) > (r["last_message_id"] or 0)
         if has_new and (ts is None or ts <= cutoff):
-            llm = for_user(GLMClient(settings, conn), uid)
-            status = extract_conversation(conn, settings, llm, uid, cid)
+            raw_llm = None
+            llm = None
+            try:
+                raw_llm = GLMClient(settings, conn)
+                llm = for_user(raw_llm, uid)
+                try:
+                    status = extract_conversation(conn, settings, llm, uid, cid, now=now_dt)
+                except TypeError as exc:
+                    if "unexpected keyword argument 'now'" not in str(exc):
+                        raise
+                    status = extract_conversation(conn, settings, llm, uid, cid)
+            except Exception:  # noqa: BLE001 - isolate one failing conversation from the rest
+                try:
+                    conn.rollback()
+                except Exception:  # noqa: BLE001
+                    pass
+                log.warning("soft memory catch-up failed for conversation %s", cid)
+                continue
+            finally:
+                close_fn = getattr(raw_llm, "close", None)
+                if callable(close_fn):
+                    try:
+                        close_fn()
+                    except Exception:  # noqa: BLE001
+                        log.warning("soft memory failed to close GLMClient for conversation %s", cid)
             if status == "extracted":
                 extracted += 1
                 users_to_consolidate.add(uid)
@@ -1388,7 +1597,15 @@ def catch_up_pending(
             users_to_consolidate.add(uid)
     consolidated = 0
     for uid in sorted(users_to_consolidate):
-        res = consolidate_user(conn, settings, uid, now=now_dt)
+        try:
+            res = consolidate_user(conn, settings, uid, now=now_dt)
+        except Exception:  # noqa: BLE001 - isolate one user's consolidation failure from the rest
+            try:
+                conn.rollback()
+            except Exception:  # noqa: BLE001
+                pass
+            log.warning("soft memory consolidate failed for user %s", uid)
+            continue
         if not res.get("skipped"):
             consolidated += 1
     return {"extracted": extracted, "consolidatedUsers": consolidated}

@@ -606,3 +606,523 @@ def test_delete_account_removes_memory_rows_and_file_only_for_that_user(env):
     for table in ("memory_settings", "memory_rollouts", "memory_conflicts", "memory_suppressed"):
         assert conn.execute(f"SELECT COUNT(*) FROM {table} WHERE user_id = ?", (alice_id,)).fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM memory_settings WHERE user_id = ?", (bob_id,)).fetchone()[0] == 1
+
+
+def test_memory_rollouts_new_columns_and_legacy_migration(tmp_path):
+    fresh = db.connect(tmp_path / "fresh.db")
+    try:
+        cols = {r[1]: r for r in fresh.execute("PRAGMA table_info(memory_rollouts)")}
+        assert {"fail_count", "next_retry_at", "failed_msg_id"} <= set(cols)
+        assert cols["fail_count"][4] == "0"
+    finally:
+        fresh.close()
+
+    legacy_path = tmp_path / "legacy_mem.db"
+    raw = sqlite3.connect(legacy_path)
+    raw.executescript(
+        """
+        CREATE TABLE conversations (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL,
+                                    title TEXT, session_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE memory_rollouts (
+          conversation_id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, kind TEXT NOT NULL,
+          last_message_id INTEGER NOT NULL DEFAULT 0, summary TEXT NOT NULL DEFAULT '',
+          candidates TEXT NOT NULL DEFAULT '[]', contains_external INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL DEFAULT 'pending', lease_until TEXT, error_note TEXT,
+          extracted_at TEXT, consolidated_at TEXT
+        );
+        INSERT INTO conversations VALUES (1, 1, 'interview', 't', NULL, '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00');
+        INSERT INTO memory_rollouts VALUES (1, 1, 'interview', 0, '', '[]', 0, 'failed', NULL, 'old err', NULL, NULL);
+        """
+    )
+    raw.commit()
+    raw.close()
+
+    c1 = db.connect(legacy_path)
+    c1.close()
+    c2 = db.connect(legacy_path)
+    try:
+        row = c2.execute("SELECT status, fail_count, next_retry_at, failed_msg_id FROM memory_rollouts WHERE conversation_id = 1").fetchone()
+        assert (row["status"], row["fail_count"], row["next_retry_at"], row["failed_msg_id"]) == ("failed", 0, None, None)
+    finally:
+        c2.close()
+
+
+def test_extract_1301_blocks_without_fallback_and_recovers_on_new_message(env, monkeypatch):
+    from dataclasses import replace
+    from app.llm import LLMError
+
+    conn, cfg, _, alice_id, _ = env
+    cfg_two = replace(cfg, memory_model="glm-5.3-flash", analysis_fallback_model="glm-5.3-flashx")
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid = _new_conv(conn, alice_id, kind="interview")
+    m1 = _add_msg(conn, cid, "user", "触发拦截的旧文本SECRET_BODY", created_at=(base_dt - timedelta(days=3)).isoformat())
+
+    refused = LLMError("HTTP 400: code=1301", status_code=400, error_code="1301", retryable=False)
+    llm = FakeMemoryLLM(refused)
+    assert soft_memory.extract_conversation(conn, cfg_two, llm, alice_id, cid, now=base_dt) == "blocked"
+    assert len(llm.calls) == 1 and llm.calls[0]["model"] == "glm-5.3-flash"
+    row = conn.execute("SELECT * FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row["status"] == "blocked"
+    assert row["last_message_id"] == m1
+    assert row["error_note"] == "LLMError:http_400:code_1301"
+    assert "SECRET_BODY" not in row["error_note"]
+    assert row["fail_count"] == 0 and row["next_retry_at"] is None and row["failed_msg_id"] is None
+
+    # Repeated daily catch_up_pending calls make zero LLM calls.
+    no_call_llm = FakeMemoryLLM()
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: no_call_llm)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(days=1)) == {"extracted": 0, "consolidatedUsers": 0}
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(days=2)) == {"extracted": 0, "consolidatedUsers": 0}
+    assert no_call_llm.calls == []
+
+    # Adding a new message unblocks extraction and sends ONLY the new message (not m1).
+    m2 = _add_msg(conn, cid, "user", "希望优先去新加坡研究团队", created_at=(base_dt + timedelta(days=2, minutes=1)).isoformat())
+    assert soft_memory.mark_and_schedule(conn, cfg_two, alice_id, cid, delay_seconds=3600) is True
+    soft_memory._cancel_user_timers(alice_id)
+    ok_llm = FakeMemoryLLM({"summary": "偏好新加坡", "candidates": [{"section": "长期偏好", "content": "优先去新加坡研究团队", "life": "long", "strength": 2}], "conflicts": []})
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: ok_llm)
+    res = soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(days=3))
+    assert res == {"extracted": 1, "consolidatedUsers": 1}
+    assert len(ok_llm.calls) == 1
+    sent = ok_llm.calls[0]["messages"][0]["content"]
+    assert "SECRET_BODY" not in sent and "新加坡研究团队" in sent
+    row2 = conn.execute("SELECT status, last_message_id, error_note, fail_count, next_retry_at, failed_msg_id FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row2["status"] == "consolidated" and row2["last_message_id"] == m2
+    assert row2["error_note"] is None and row2["fail_count"] == 0 and row2["next_retry_at"] is None and row2["failed_msg_id"] is None
+
+
+@pytest.mark.parametrize("status_code", [400, 422])
+def test_extract_non_1301_client_error_pauses_at_msg_id_without_advancing_watermark(env, monkeypatch, status_code):
+    from dataclasses import replace
+    from app.llm import LLMError
+
+    conn, cfg, _, alice_id, _ = env
+    cfg_two = replace(cfg, memory_model="glm-5.3-flash", analysis_fallback_model="glm-5.3-flashx")
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid = _new_conv(conn, alice_id)
+    m1 = _add_msg(conn, cid, "user", "测试非法参数文本", created_at=(base_dt - timedelta(hours=1)).isoformat())
+
+    exc = LLMError(f"HTTP {status_code}: code=1210", status_code=status_code, error_code="1210", retryable=False)
+    llm = FakeMemoryLLM(exc)
+    assert soft_memory.extract_conversation(conn, cfg_two, llm, alice_id, cid, now=base_dt) == "failed"
+    assert len(llm.calls) == 1
+    row = conn.execute("SELECT status, last_message_id, failed_msg_id, next_retry_at, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row["status"] == "failed" and row["last_message_id"] == 0 and row["failed_msg_id"] == m1
+    assert row["next_retry_at"] is None and row["error_note"] == f"LLMError:http_{status_code}"
+
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: FakeMemoryLLM())
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(days=5)) == {"extracted": 0, "consolidatedUsers": 0}
+
+    _add_msg(conn, cid, "user", "新增一条正常偏好", created_at=(base_dt + timedelta(days=5, minutes=1)).isoformat())
+    ok_llm = FakeMemoryLLM({"summary": "ok", "candidates": [], "conflicts": []})
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: ok_llm)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(days=6)) == {"extracted": 1, "consolidatedUsers": 1}
+
+
+@pytest.mark.parametrize("status_code", [401, 403])
+def test_extract_auth_error_cools_down_without_locking_msg_id(env, monkeypatch, status_code):
+    from dataclasses import replace
+    from app.llm import LLMError
+
+    conn, cfg, _, alice_id, _ = env
+    cfg_two = replace(cfg, memory_model="glm-5.3-flash", analysis_fallback_model="glm-5.3-flashx")
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid = _new_conv(conn, alice_id)
+    _add_msg(conn, cid, "user", "需要保留水位的消息", created_at=(base_dt - timedelta(hours=1)).isoformat())
+
+    exc = LLMError(f"HTTP {status_code}: api_error", status_code=status_code, retryable=False)
+    llm = FakeMemoryLLM(exc)
+    assert soft_memory.extract_conversation(conn, cfg_two, llm, alice_id, cid, now=base_dt) == "failed"
+    assert len(llm.calls) == 1
+    row = conn.execute("SELECT status, last_message_id, failed_msg_id, next_retry_at, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row["status"] == "failed" and row["last_message_id"] == 0 and row["failed_msg_id"] is None
+    assert row["error_note"] == f"LLMError:http_{status_code}"
+    assert row["next_retry_at"] is not None
+
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: FakeMemoryLLM())
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(minutes=30)) == {"extracted": 0, "consolidatedUsers": 0}
+
+    ok_llm = FakeMemoryLLM({"summary": "恢复", "candidates": [], "conflicts": []})
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: ok_llm)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(hours=1, seconds=1)) == {"extracted": 1, "consolidatedUsers": 1}
+
+
+def test_extract_transient_errors_backoff_cap_and_reset_on_new_message(env, monkeypatch):
+    from dataclasses import replace
+    from app.llm import LLMError, LLMFormatError
+
+    conn, cfg, _, alice_id, _ = env
+    cfg_two = replace(cfg, memory_model="glm-5.3-flash", analysis_fallback_model="glm-5.3-flashx")
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid = _new_conv(conn, alice_id)
+    m1 = _add_msg(conn, cid, "user", "瞬时错误重试消息", created_at=(base_dt - timedelta(hours=1)).isoformat())
+
+    # Attempt 1 (timeout -> fallback 429): both models tried, fail_count=1, +1h
+    e_timeout = LLMError("重试 3 次仍失败：timeout: ReadTimeout", retryable=True)
+    e_429 = LLMError("重试 3 次仍失败：HTTP 429: code=1302", status_code=429, error_code="1302", retryable=True)
+    llm1 = FakeMemoryLLM(e_timeout, e_429)
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: llm1)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt) == {"extracted": 0, "consolidatedUsers": 0}
+    assert len(llm1.calls) == 2
+    r1 = conn.execute("SELECT fail_count, failed_msg_id, next_retry_at, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert r1["fail_count"] == 1 and r1["failed_msg_id"] is None and r1["error_note"] == "LLMError:http_429"
+    assert r1["next_retry_at"] == soft_memory._utc_iso(base_dt + timedelta(hours=1))
+
+    # Before +1h: skipped
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=base_dt + timedelta(minutes=59)) == {"extracted": 0, "consolidatedUsers": 0}
+
+    # Attempt 2 at +1h (503 + LLMFormatError): fail_count=2, +6h
+    t2 = base_dt + timedelta(hours=1)
+    llm2 = FakeMemoryLLM(LLMError("HTTP 503: api_error", status_code=503, retryable=True), LLMFormatError("bad json", "RAW_MODEL_TEXT"))
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: llm2)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=t2) == {"extracted": 0, "consolidatedUsers": 0}
+    r2 = conn.execute("SELECT fail_count, failed_msg_id, next_retry_at, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert r2["fail_count"] == 2 and r2["failed_msg_id"] is None and r2["error_note"] == "LLMFormatError:format_error"
+    assert "RAW_MODEL_TEXT" not in r2["error_note"]
+    assert r2["next_retry_at"] == soft_memory._utc_iso(t2 + timedelta(hours=6))
+
+    # Attempt 3 at +7h (500 + timeout): fail_count=3, +24h and paused at failed_msg_id=m1
+    t3 = t2 + timedelta(hours=6)
+    llm3 = FakeMemoryLLM(LLMError("HTTP 500: api_error", status_code=500, retryable=True), e_timeout)
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: llm3)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=t3) == {"extracted": 0, "consolidatedUsers": 0}
+    r3 = conn.execute("SELECT fail_count, failed_msg_id, next_retry_at, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert r3["fail_count"] == 3 and r3["failed_msg_id"] == m1 and r3["error_note"] == "LLMError:timeout"
+    assert r3["next_retry_at"] == soft_memory._utc_iso(t3 + timedelta(hours=24))
+
+    # Even after +24h, paused at m1 -> 0 LLM calls.
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: FakeMemoryLLM())
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=t3 + timedelta(days=3)) == {"extracted": 0, "consolidatedUsers": 0}
+
+    # New message resets count and succeeds (or if failing, restarts fail_count at 1).
+    _add_msg(conn, cid, "user", "新消息解除暂停", created_at=(t3 + timedelta(days=3, minutes=1)).isoformat())
+    llm4 = FakeMemoryLLM(e_timeout, e_timeout)
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: llm4)
+    assert soft_memory.catch_up_pending(conn, cfg_two, now=t3 + timedelta(days=4)) == {"extracted": 0, "consolidatedUsers": 0}
+    r4 = conn.execute("SELECT fail_count, failed_msg_id FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert r4["fail_count"] == 1 and r4["failed_msg_id"] is None
+
+
+def test_catch_up_isolates_unexpected_error_and_closes_client(env, monkeypatch):
+    conn, cfg, _, alice_id, _ = env
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid_bad = _new_conv(conn, alice_id, title="bad")
+    cid_ok = _new_conv(conn, alice_id, title="ok")
+    _add_msg(conn, cid_bad, "user", "会话一异常", created_at=(base_dt - timedelta(hours=1)).isoformat())
+    _add_msg(conn, cid_ok, "user", "会话二正常", created_at=(base_dt - timedelta(hours=1)).isoformat())
+
+    closed = []
+
+    class TrackingLLM:
+        def __init__(self, settings, c):
+            self.user_id = None
+
+        def close(self):
+            closed.append(1)
+
+    orig_extract = soft_memory.extract_conversation
+
+    def flaky_extract(c, s, llm, uid, cid, **kw):
+        if cid == cid_bad:
+            raise RuntimeError("unexpected db glitch")
+        return orig_extract(c, s, llm, uid, cid, **kw)
+
+    monkeypatch.setattr(soft_memory, "GLMClient", TrackingLLM)
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: FakeMemoryLLM({"summary": "ok", "candidates": [], "conflicts": []}))
+    monkeypatch.setattr(soft_memory, "extract_conversation", flaky_extract)
+
+    res = soft_memory.catch_up_pending(conn, cfg, now=base_dt)
+    assert res == {"extracted": 1, "consolidatedUsers": 1}
+    assert len(closed) == 2
+
+
+def test_extract_1301_guards_concurrent_soft_delete(env):
+    from app.llm import LLMError
+    from tests.test_compaction_db_cleanup import InterceptingConn
+
+    conn, cfg, _, alice_id, _ = env
+    db_path = cfg.db_path
+    cid = _new_conv(conn, alice_id)
+    _add_msg(conn, cid, "user", "并发软删时的1301消息")
+    conn.execute(
+        """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
+           VALUES (?, ?, 'chat', 0, '', '[]', 'pending')""",
+        (cid, alice_id),
+    )
+    conn.commit()
+
+    def soft_delete():
+        other = sqlite3.connect(db_path)
+        try:
+            other.execute("UPDATE conversations SET deleted_at = ? WHERE id = ?", (db.now_iso(), cid))
+            other.commit()
+        finally:
+            other.close()
+
+    proxy = InterceptingConn(conn, "SET last_message_id = ?, status = 'blocked'", soft_delete)
+    refused = LLMError("HTTP 400: code=1301", status_code=400, error_code="1301", retryable=False)
+    assert soft_memory.extract_conversation(proxy, cfg, FakeMemoryLLM(refused), alice_id, cid) == "noop"
+    row = conn.execute("SELECT status, last_message_id, error_note FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row["status"] == "pending" and row["last_message_id"] == 0 and row["error_note"] is None
+    assert not conn.in_transaction
+
+
+def test_mark_and_schedule_guards_blocked_failed_and_cooldown_states(env):
+    from app.llm import LLMError
+
+    conn, cfg, _, alice_id, _ = env
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+
+    # 1. Orphan user hit 400/1210 -> late agent reply must NOT breach failed_msg_id.
+    c1 = _new_conv(conn, alice_id)
+    m1 = _add_msg(conn, c1, "user", "非法参数消息", created_at=base_dt.isoformat())
+    e400 = LLMError("HTTP 400: code=1210", status_code=400, error_code="1210", retryable=False)
+    assert soft_memory.extract_conversation(conn, cfg, FakeMemoryLLM(e400), alice_id, c1, now=base_dt) == "failed"
+    _add_msg(conn, c1, "agent", "迟到的回复", created_at=(base_dt + timedelta(seconds=5)).isoformat())
+    assert soft_memory.mark_and_schedule(conn, cfg, alice_id, c1, delay_seconds=3600, now=base_dt + timedelta(seconds=10)) is False
+    r1 = conn.execute("SELECT status, failed_msg_id FROM memory_rollouts WHERE conversation_id = ?", (c1,)).fetchone()
+    assert r1["status"] == "failed" and r1["failed_msg_id"] == m1 and c1 not in soft_memory._timers
+
+    # 2. Orphan user hit 1301 -> late agent reply returns False and never overwrites 'blocked'.
+    c2 = _new_conv(conn, alice_id)
+    m2 = _add_msg(conn, c2, "user", "敏感孤行消息", created_at=base_dt.isoformat())
+    e1301 = LLMError("HTTP 400: code=1301", status_code=400, error_code="1301", retryable=False)
+    assert soft_memory.extract_conversation(conn, cfg, FakeMemoryLLM(e1301), alice_id, c2, now=base_dt) == "blocked"
+    _add_msg(conn, c2, "agent", "复述敏感回复", created_at=(base_dt + timedelta(seconds=5)).isoformat())
+    assert soft_memory.mark_and_schedule(conn, cfg, alice_id, c2, delay_seconds=3600, now=base_dt + timedelta(seconds=10)) is False
+    r2 = conn.execute("SELECT status, last_message_id FROM memory_rollouts WHERE conversation_id = ?", (c2,)).fetchone()
+    assert r2["status"] == "blocked" and r2["last_message_id"] == m2 and c2 not in soft_memory._timers
+
+    # 3. Transient backoff (fail_count=1, next_retry_at=+1h) -> late agent reply returns False and preserves state.
+    c3 = _new_conv(conn, alice_id)
+    _add_msg(conn, c3, "user", "瞬态失败消息", created_at=base_dt.isoformat())
+    e500 = LLMError("HTTP 500: api_error", status_code=500, retryable=True)
+    assert soft_memory.extract_conversation(conn, cfg, FakeMemoryLLM(e500), alice_id, c3, now=base_dt) == "failed"
+    retry_before = conn.execute("SELECT next_retry_at, fail_count FROM memory_rollouts WHERE conversation_id = ?", (c3,)).fetchone()
+    _add_msg(conn, c3, "agent", "迟到的助手消息", created_at=(base_dt + timedelta(minutes=1)).isoformat())
+    assert soft_memory.mark_and_schedule(conn, cfg, alice_id, c3, delay_seconds=3600, now=base_dt + timedelta(minutes=2)) is False
+    retry_after = conn.execute("SELECT next_retry_at, fail_count, status FROM memory_rollouts WHERE conversation_id = ?", (c3,)).fetchone()
+    assert retry_after["status"] == "failed"
+    assert retry_after["next_retry_at"] == retry_before["next_retry_at"]
+    assert retry_after["fail_count"] == retry_before["fail_count"] == 1
+
+    # 4. 401/403 cooldown -> even a new user message during 1h cooldown cannot pierce cooldown.
+    c4 = _new_conv(conn, alice_id)
+    _add_msg(conn, c4, "user", "鉴权失败首条", created_at=base_dt.isoformat())
+    e401 = LLMError("HTTP 401: api_error", status_code=401, retryable=False)
+    assert soft_memory.extract_conversation(conn, cfg, FakeMemoryLLM(e401), alice_id, c4, now=base_dt) == "failed"
+    auth_before = conn.execute("SELECT next_retry_at FROM memory_rollouts WHERE conversation_id = ?", (c4,)).fetchone()["next_retry_at"]
+    _add_msg(conn, c4, "user", "冷却期内的新消息", created_at=(base_dt + timedelta(minutes=10)).isoformat())
+    assert soft_memory.mark_and_schedule(conn, cfg, alice_id, c4, delay_seconds=3600, now=base_dt + timedelta(minutes=15)) is False
+    auth_after = conn.execute("SELECT next_retry_at, status FROM memory_rollouts WHERE conversation_id = ?", (c4,)).fetchone()
+    assert auth_after["status"] == "failed" and auth_after["next_retry_at"] == auth_before
+    # Once cooldown expires, mark_and_schedule re-enters pending and preserves fail_count.
+    assert soft_memory.mark_and_schedule(conn, cfg, alice_id, c4, delay_seconds=3600, now=base_dt + timedelta(hours=1, seconds=1)) is True
+    soft_memory._cancel_user_timers(alice_id)
+    auth_done = conn.execute("SELECT status, next_retry_at FROM memory_rollouts WHERE conversation_id = ?", (c4,)).fetchone()
+    assert auth_done["status"] == "pending" and auth_done["next_retry_at"] is None
+
+
+@pytest.mark.parametrize("via_mark", [True, False])
+def test_blocked_recovery_omits_prev_agent_and_late_agent_echo(env, monkeypatch, via_mark):
+    from app.llm import LLMError
+
+    conn, cfg, _, alice_id, _ = env
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+    cid = _new_conv(conn, alice_id, kind="interview")
+    _add_msg(conn, cid, "agent", "PREV_BLOCKED_AGENT", created_at=(base_dt - timedelta(days=3)).isoformat())
+    _add_msg(conn, cid, "user", "BLOCKED_USER_TEXT", created_at=(base_dt - timedelta(days=2)).isoformat())
+    e1301 = LLMError("HTTP 400: code=1301", status_code=400, error_code="1301", retryable=False)
+    assert soft_memory.extract_conversation(conn, cfg, FakeMemoryLLM(e1301), alice_id, cid, now=base_dt) == "blocked"
+    # Late agent reply echoing the blocked turn + earlier agent text before last_id.
+    _add_msg(conn, cid, "agent", "BLOCKED_AGENT_ECHO", created_at=(base_dt - timedelta(days=1)).isoformat())
+    _add_msg(conn, cid, "user", "希望关注东京模型公司", created_at=(base_dt + timedelta(minutes=1)).isoformat())
+
+    if via_mark:
+        assert soft_memory.mark_and_schedule(conn, cfg, alice_id, cid, delay_seconds=3600, now=base_dt + timedelta(minutes=2)) is True
+        soft_memory._cancel_user_timers(alice_id)
+        # Status MUST remain 'blocked' until extract_conversation completes.
+        assert conn.execute("SELECT status FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()["status"] == "blocked"
+
+    ok_llm = FakeMemoryLLM({"summary": "偏好东京", "candidates": [], "conflicts": []})
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: ok_llm)
+    res = soft_memory.catch_up_pending(conn, cfg, now=base_dt + timedelta(hours=1))
+    assert res == {"extracted": 1, "consolidatedUsers": 1}
+    assert len(ok_llm.calls) == 1
+    sent = ok_llm.calls[0]["messages"][0]["content"]
+    assert "PREV_BLOCKED_AGENT" not in sent
+    assert "BLOCKED_USER_TEXT" not in sent
+    assert "BLOCKED_AGENT_ECHO" not in sent
+    assert "东京模型公司" in sent
+    assert conn.execute("SELECT status FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()["status"] == "consolidated"
+
+
+def test_s4_safe_error_note_soft_delete_insert_and_consolidate_isolation(env, monkeypatch):
+    from app.llm import LLMError
+    from tests.test_compaction_db_cleanup import InterceptingConn
+
+    conn, cfg, _, alice_id, bob_id = env
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+
+    # 1. _safe_error_note preserves real status_code on 1301 (e.g. HTTP 200 with code=1301)
+    assert soft_memory._safe_error_note(LLMError("HTTP 200: code=1301", status_code=200, error_code="1301")) == "LLMError:http_200:code_1301"
+    assert soft_memory._safe_error_note(LLMError("code=1301", status_code=None, error_code="1301")) == "LLMError:http_400:code_1301"
+
+    # 2. mark_and_schedule concurrent soft-delete on INSERT OR IGNORE inserts no orphan row
+    cid_del = _new_conv(conn, alice_id)
+    _add_msg(conn, cid_del, "user", "并发软删首条消息", created_at=base_dt.isoformat())
+
+    def soft_delete():
+        other = sqlite3.connect(cfg.db_path)
+        try:
+            other.execute("UPDATE conversations SET deleted_at = ? WHERE id = ?", (db.now_iso(), cid_del))
+            other.commit()
+        finally:
+            other.close()
+
+    proxy = InterceptingConn(conn, "INSERT OR IGNORE INTO memory_rollouts", soft_delete)
+    assert soft_memory.mark_and_schedule(proxy, cfg, alice_id, cid_del, delay_seconds=3600) is False
+    assert conn.execute("SELECT 1 FROM memory_rollouts WHERE conversation_id = ?", (cid_del,)).fetchone() is None
+    assert not conn.in_transaction
+
+    # 3. catch_up_pending isolates consolidate_user exceptions per user
+    c_alice = _new_conv(conn, alice_id)
+    c_bob = _new_conv(conn, bob_id)
+    for c in (c_alice, c_bob):
+        conn.execute(
+            """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status, extracted_at)
+               VALUES (?, ?, 'chat', 1, 'sum', '[]', 'extracted', ?)""",
+            (c, alice_id if c == c_alice else bob_id, base_dt.isoformat()),
+        )
+    conn.commit()
+    seen_uids = []
+
+    def flaky_consolidate(c, s, uid, now=None):
+        seen_uids.append(uid)
+        if uid == alice_id:
+            raise RuntimeError("alice disk error")
+        return {"merged": 0, "conflicts": 0, "dropped": 0}
+
+    monkeypatch.setattr(soft_memory, "consolidate_user", flaky_consolidate)
+    out = soft_memory.catch_up_pending(conn, cfg, now=base_dt + timedelta(hours=1))
+    assert seen_uids == sorted([alice_id, bob_id])
+    assert out == {"extracted": 0, "consolidatedUsers": 1}
+
+
+def test_n1_transaction_rollback_on_consolidate_and_catch_up_errors(env, monkeypatch):
+    conn, cfg, _, alice_id, bob_id = env
+    base_dt = datetime(2026, 12, 20, 5, 30, tzinfo=timezone.utc)
+
+    # 1. consolidate_user rolls back pending memory_conflicts when _atomic_write_text fails, then releases lease.
+    cid = _new_conv(conn, alice_id)
+    conflict_cands = [{
+        "kind": "conflict",
+        "setting_key": "salaryFloor",
+        "target_name": "",
+        "suggested_value": 88,
+        "summary": "调整薪资底线",
+        "quote": "88 万",
+    }]
+    conn.execute(
+        """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status, extracted_at)
+           VALUES (?, ?, 'chat', 1, 'sum', ?, 'extracted', ?)""",
+        (cid, alice_id, json.dumps(conflict_cands, ensure_ascii=False), base_dt.isoformat()),
+    )
+    conn.commit()
+
+    orig_write = soft_memory._atomic_write_text
+
+    def boom_write(path, text):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(soft_memory, "_atomic_write_text", boom_write)
+    with pytest.raises(OSError, match="disk full"):
+        soft_memory.consolidate_user(conn, cfg, alice_id, now=base_dt)
+    assert conn.execute("SELECT COUNT(*) FROM memory_conflicts").fetchone()[0] == 0
+    row = conn.execute("SELECT status, lease_until FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()
+    assert row["status"] == "extracted" and row["lease_until"] is None
+    assert not conn.in_transaction
+    monkeypatch.setattr(soft_memory, "_atomic_write_text", orig_write)
+
+    # 2. _acquire_leases rolls back earlier lease update if a later execute fails.
+    cid2 = _new_conv(conn, alice_id)
+    conn.execute(
+        """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status)
+           VALUES (?, ?, 'chat', 1, 'sum', '[]', 'extracted')""",
+        (cid2, alice_id),
+    )
+    conn.commit()
+    class SecondFailConn:
+        def __init__(self, real):
+            self._real = real
+            self._n = 0
+
+        def execute(self, sql, *args, **kwargs):
+            if "UPDATE memory_rollouts SET lease_until = ?" in sql:
+                self._n += 1
+                if self._n == 2:
+                    raise sqlite3.OperationalError("simulated lock error")
+            return self._real.execute(sql, *args, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self._real, name)
+
+    proxy = SecondFailConn(conn)
+    with pytest.raises(sqlite3.OperationalError, match="simulated lock error"):
+        soft_memory._acquire_leases(proxy, [cid, cid2], base_dt)
+    assert not conn.in_transaction
+    assert conn.execute("SELECT lease_until FROM memory_rollouts WHERE conversation_id = ?", (cid,)).fetchone()["lease_until"] is None
+    assert conn.execute("SELECT lease_until FROM memory_rollouts WHERE conversation_id = ?", (cid2,)).fetchone()["lease_until"] is None
+
+    # 3. catch_up_pending rolls back dirty uncommitted writes in both extract and consolidate error branches.
+    c_dirty_ext = _new_conv(conn, alice_id, title="dirty-ext")
+    c_clean_ext = _new_conv(conn, bob_id, title="clean-ext")
+    _add_msg(conn, c_dirty_ext, "user", "脏事务提取一", created_at=(base_dt - timedelta(hours=1)).isoformat())
+    _add_msg(conn, c_clean_ext, "user", "正常提取二", created_at=(base_dt - timedelta(hours=1)).isoformat())
+    conn.execute("UPDATE memory_rollouts SET status = 'consolidated' WHERE conversation_id IN (?, ?)", (cid, cid2))
+    conn.commit()
+
+    def dirty_extract(c, s, llm, uid, conv_id, **kw):
+        if conv_id == c_dirty_ext:
+            c.execute(
+                """INSERT INTO memory_conflicts
+                   (user_id, fingerprint, setting_key, target_name, current_value, suggested_value, summary, status, created_at)
+                   VALUES (?, 'fp-dirty-ext', 'salaryFloor', '', '0', '99', 'dirty', 'pending', ?)""",
+                (uid, base_dt.isoformat()),
+            )
+            raise RuntimeError("extract exploded mid-tx")
+        assert c.in_transaction is False
+        c.commit()
+        return "extracted"
+
+    def dirty_consolidate(c, s, uid, now=None):
+        if uid == alice_id:
+            c.execute(
+                """INSERT INTO memory_conflicts
+                   (user_id, fingerprint, setting_key, target_name, current_value, suggested_value, summary, status, created_at)
+                   VALUES (?, 'fp-dirty-cons', 'salaryFloor', '', '0', '77', 'dirty', 'pending', ?)""",
+                (uid, base_dt.isoformat()),
+            )
+            raise RuntimeError("consolidate exploded mid-tx")
+        assert c.in_transaction is False
+        c.commit()
+        return {"merged": 0, "conflicts": 0, "dropped": 0}
+
+    c_alice_cons = _new_conv(conn, alice_id, title="alice-cons")
+    conn.execute(
+        """INSERT INTO memory_rollouts (conversation_id, user_id, kind, last_message_id, summary, candidates, status, extracted_at)
+           VALUES (?, ?, 'chat', 1, 'sum', '[]', 'extracted', ?)""",
+        (c_alice_cons, alice_id, base_dt.isoformat()),
+    )
+    conn.commit()
+
+    monkeypatch.setattr(soft_memory, "extract_conversation", dirty_extract)
+    monkeypatch.setattr(soft_memory, "consolidate_user", dirty_consolidate)
+    monkeypatch.setattr(soft_memory, "for_user", lambda client, uid: FakeMemoryLLM())
+
+    out = soft_memory.catch_up_pending(conn, cfg, now=base_dt + timedelta(hours=1))
+    assert out == {"extracted": 1, "consolidatedUsers": 1}
+    assert conn.execute(
+        "SELECT COUNT(*) FROM memory_conflicts WHERE fingerprint IN ('fp-dirty-ext', 'fp-dirty-cons')"
+    ).fetchone()[0] == 0
+    assert not conn.in_transaction

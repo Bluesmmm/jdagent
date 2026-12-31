@@ -568,7 +568,10 @@ CREATE TABLE IF NOT EXISTS memory_rollouts (
   lease_until       TEXT,
   error_note        TEXT,
   extracted_at      TEXT,
-  consolidated_at   TEXT
+  consolidated_at   TEXT,
+  fail_count        INTEGER NOT NULL DEFAULT 0,
+  next_retry_at     TEXT,
+  failed_msg_id     INTEGER
 );
 CREATE INDEX IF NOT EXISTS memory_rollouts_user_status ON memory_rollouts (user_id, status, extracted_at);
 
@@ -668,6 +671,9 @@ _LATER_COLUMNS = [
     ("users", "tour_seen", "INTEGER NOT NULL DEFAULT 0"),
     ("blogger_suggestions", "kind", "TEXT NOT NULL DEFAULT 'curator'"),
     ("user_bloggers", "kind", "TEXT NOT NULL DEFAULT 'curator'"),
+    ("memory_rollouts", "fail_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("memory_rollouts", "next_retry_at", "TEXT"),
+    ("memory_rollouts", "failed_msg_id", "INTEGER"),
 ]
 
 # Indexes on columns from _LATER_COLUMNS, made once those exist.
