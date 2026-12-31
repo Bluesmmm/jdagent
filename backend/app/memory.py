@@ -155,12 +155,21 @@ def _whole(conn: sqlite3.Connection, user_id: int, row, on: bool) -> None:
 
 
 def _job(conn: sqlite3.Connection, user_id: int, job_id: int) -> dict | None:
-    r = conn.execute("""SELECT j.title, j.city, j.location_raw, j.salary_raw, c.id AS company_id, c.name, c.short_name, c.company_type,
+    from .db import OWNER_ID
+
+    r = conn.execute(f"""SELECT j.title, j.city, j.location_raw, j.salary_raw, c.id AS company_id, c.name, c.short_name, c.company_type,
                                c.company_size, i.one_line, i.company_type AS kind,
                                (SELECT MAX(s.total) FROM scores s JOIN resumes rs ON rs.id = s.resume_id
                                 WHERE s.job_id = j.id AND rs.user_id = ?) AS best
                         FROM jobs j JOIN companies c ON c.id = j.company_id
-                        LEFT JOIN insights i ON i.job_id = j.id AND i.user_id = ? WHERE j.id = ?""", (user_id, user_id, job_id)).fetchone()
+                        LEFT JOIN insights i ON i.job_id = j.id AND i.user_id = ?
+                        WHERE j.id = ?
+                          AND ((j.owner_id IS NULL AND j.source != 'manual') OR j.owner_id = ?
+                               OR (j.source = 'manual' AND j.owner_id IS NULL AND ? = {OWNER_ID}))
+                          AND (j.via IS NULL OR j.via = ''
+                               OR EXISTS (SELECT 1 FROM user_bloggers ub
+                                          WHERE ub.user_id = ? AND ub.username = LOWER(j.via)))""",
+                     (user_id, user_id, job_id, user_id, user_id, user_id)).fetchone()
     if not r:
         return None
     facts = conn.execute("SELECT reputation, freedom FROM company_facts WHERE company_id = ?", (r["company_id"],)).fetchone()

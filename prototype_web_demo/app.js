@@ -603,7 +603,7 @@
           <h2 class="spot-title clamp-3">${esc(j.title)}</h2>
           <div class="spot-meta">${esc(shortName(j))} · ${esc(j.city)} · ${esc(shortSalary(j))}</div>
           <div class="spot-actions">
-            <a class="pill pill-spot" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer" data-action="noop">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
+            <a class="pill pill-spot" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer" data-action="noop" data-behavior-event="apply_click" data-behavior-job-id="${esc(j.id)}" data-behavior-surface="spotlight">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
             <button class="pill pill-spot-line" data-action="open-feishu" data-id="${j.id}">${icon(isPushed ? "check" : "send", 15, "", 2.4)}${isPushed ? "已推送" : "推送飞书"}</button>
           </div>
         </div>
@@ -819,7 +819,7 @@
             <div class="d-score-side">
               <div class="d-verdict">${verdictChip(job.verdict)}<span>建议使用${esc(resumeShort(resumeById(rid)))}</span>${job.directKind ? `<span>· X ${esc(job.directKind)}</span>` : ""}</div>
               <div class="d-actions">
-                <a class="pill pill-dark" href="${esc(job.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
+                <a class="pill pill-dark" href="${esc(job.applyUrl)}" target="_blank" rel="noreferrer" data-behavior-event="apply_click" data-behavior-job-id="${esc(job.id)}" data-behavior-surface="drawer">官网投递${icon("arrowUpRight", 15, "", 2.4)}</a>
                 <button class="pill pill-light ${isPushed ? "is-done" : ""}" data-action="open-feishu" data-id="${job.id}">${icon(isPushed ? "check" : "send", 15, "", 2.2)}${isPushed ? "已推送" : "推送飞书"}</button>
                 <span class="d-icons">
                   <button class="icon-btn ${isBook ? "is-on" : ""}" data-action="toggle-book" data-id="${job.id}" aria-pressed="${isBook}" title="${isBook ? "取消收藏" : "收藏"}" aria-label="${isBook ? "取消收藏" : "收藏"}">${icon("star", 18, `${isBook ? "is-filled" : ""} ${state.popId === job.id ? "pop" : ""}`)}</button>
@@ -1077,7 +1077,7 @@
       ${job.directQuote ? `
         <section class="quote d-reveal" style="--i:7">
           <p>${esc(job.directQuote)}</p>
-          <div class="quote-by"><span class="d-mono sm">${esc(handle.replace("@", "").slice(0, 1).toUpperCase())}</span><b>${esc(handle)}</b><span>${esc(role)}</span><a href="${esc(job.directUrl)}" target="_blank" rel="noreferrer">X 原帖${icon("arrowUpRight", 13, "", 2.4)}</a></div>
+          <div class="quote-by"><span class="d-mono sm">${esc(handle.replace("@", "").slice(0, 1).toUpperCase())}</span><b>${esc(handle)}</b><span>${esc(role)}</span><a href="${esc(job.directUrl)}" target="_blank" rel="noreferrer" data-behavior-event="direct_click" data-behavior-job-id="${esc(job.id)}" data-behavior-surface="drawer_direct">X 原帖${icon("arrowUpRight", 13, "", 2.4)}</a></div>
         </section>` : ""}
       <section class="d-reveal" style="--i:8">
         <h3 class="sec-title">深度分析</h3>
@@ -1390,8 +1390,8 @@
             ${it ? `<div class="diff del"><span>原文</span><p>${esc(it.before)}</p></div><div class="diff add"><span>优化后</span><p>${esc(it.after)}</p></div>` : ""}
           </div>` : ""}
         <div class="rp-links">
-          <a class="pill pill-dark pill-sm" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer">官网投递${icon("arrowUpRight", 14, "", 2.4)}</a>
-          ${j.directUrl ? `<a class="pill pill-light pill-sm" href="${esc(j.directUrl)}" target="_blank" rel="noreferrer">X 原帖${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
+          <a class="pill pill-dark pill-sm" href="${esc(j.applyUrl)}" target="_blank" rel="noreferrer" data-behavior-event="apply_click" data-behavior-job-id="${esc(j.id)}" data-behavior-surface="report">官网投递${icon("arrowUpRight", 14, "", 2.4)}</a>
+          ${j.directUrl ? `<a class="pill pill-light pill-sm" href="${esc(j.directUrl)}" target="_blank" rel="noreferrer" data-behavior-event="direct_click" data-behavior-job-id="${esc(j.id)}" data-behavior-surface="report_direct">X 原帖${icon("arrowUpRight", 14, "", 2.4)}</a>` : ""}
           <button class="pill pill-ghost pill-sm" data-action="open-drawer" data-id="${j.id}">完整分析</button>
         </div>
       </article>`;
@@ -2564,6 +2564,44 @@
     if (img && !first) img.src = live.frame;
     else render();
   }
+  function reportBehaviorClick(eventType, rawJobId, surface) {
+    try {
+      if (!API) return;
+      if (eventType !== "apply_click" && eventType !== "direct_click") return;
+      const m = /^(?:job-)?(\d+)$/.exec(String(rawJobId || ""));
+      const jobId = m ? Number(m[1]) : 0;
+      if (!Number.isInteger(jobId) || jobId <= 0) return;
+      const body = { event_type: eventType, job_id: jobId };
+      if (surface && /^[a-z0-9_-]{1,32}$/.test(surface)) body.surface = surface;
+      const payload = JSON.stringify(body);
+      if (typeof navigator !== "undefined" && typeof navigator.sendBeacon === "function") {
+        let sent = false;
+        try {
+          sent = navigator.sendBeacon("/api/events/behavior", new Blob([payload], { type: "application/json" }));
+        } catch (_) {
+          sent = false;
+        }
+        if (sent) return;
+      }
+      fetch("/api/events/behavior", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: payload,
+        keepalive: true,
+        credentials: "same-origin",
+      }).catch(() => {});
+    } catch (_) {
+      /* never block external navigation */
+    }
+  }
+  function onBehaviorLinkClick(e) {
+    if (e.type === "auxclick" && e.button !== 1) return;
+    const link = e.target && e.target.closest && e.target.closest("a[data-behavior-event]");
+    if (!link) return;
+    reportBehaviorClick(link.dataset.behaviorEvent, link.dataset.behaviorJobId, link.dataset.behaviorSurface);
+  }
+  document.addEventListener("click", onBehaviorLinkClick);
+  document.addEventListener("auxclick", onBehaviorLinkClick);
   document.addEventListener("click", e => {
     const img = e.target.closest && e.target.closest(".live-img");
     if (!img) return;

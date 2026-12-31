@@ -85,10 +85,16 @@ def score_everyone(conn, settings: Settings, llm: GLMClient) -> dict:
 
 
 def run_web(conn, settings: Settings) -> dict:
-    from . import custom_sources, memory
+    from . import behavior_events, custom_sources, memory
     from .source_config import effective_web_config, is_due, mark_ran
 
     report: dict = {"expiredHides": memory.expire_hidden_jobs(conn)}
+    try:
+        report["prunedBehaviorEvents"] = behavior_events.prune_old_events(conn, days=90)
+    except Exception as exc:  # noqa: BLE001 - best-effort retention cleanup; never block scheduled web run
+        conn.rollback()
+        log.warning("pruning old behavior events failed: %s", type(exc).__name__)
+        report["prunedBehaviorEvents"] = {"error": type(exc).__name__}
     prefs = _settings(conn)
     web_on = prefs["sources"].get("官网") is not False  # 公司官网 can be switched off on the 数据源 page
     web_cfg = effective_web_config(conn, settings)

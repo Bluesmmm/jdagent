@@ -26,9 +26,10 @@ from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSock
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from . import admin as admin_page
+from . import behavior_events
 from . import bloggers
 from . import compaction
 from . import custom_sources
@@ -162,6 +163,69 @@ def get_conn() -> Iterator:
         yield conn
     finally:
         conn.close()
+
+
+_SURFACE_RE = re.compile(r"^[a-z0-9_-]{1,32}$")
+
+
+_MAX_INT64 = 9223372036854775807
+
+
+class BehaviorEventIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    event_type: Literal["apply_click", "direct_click"]
+    job_id: int
+    surface: str | None = None
+
+    @field_validator("job_id", mode="before")
+    @classmethod
+    def _strict_positive_int(cls, v):
+        if isinstance(v, bool) or not isinstance(v, int) or v <= 0 or v > _MAX_INT64:
+            raise ValueError("job_id 必须为正整数")
+        return v
+
+    @field_validator("surface")
+    @classmethod
+    def _check_surface(cls, v):
+        if v is None or v == "":
+            return None
+        if not _SURFACE_RE.fullmatch(v):
+            raise ValueError("非法的 surface 标识")
+        return v
+
+
+def _mirror_behavior(conn: sqlite3.Connection, user_id: int, event_type: str, entity_kind: str, **kwargs) -> None:
+    try:
+        behavior_events.record_event(conn, user_id, event_type, entity_kind, **kwargs)
+    except Exception:  # noqa: BLE001 - behavior mirroring must never fail primary user actions
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log.warning("mirroring behavior event %s failed for user %s", event_type, user_id, exc_info=True)
+
+
+def _mirror_suggestion_event(
+    conn: sqlite3.Connection,
+    user_id: int,
+    event_type: str,
+    row: sqlite3.Row,
+    *,
+    company_id: int | None = None,
+) -> None:
+    if company_id is None:
+        comp = conn.execute("SELECT id FROM companies WHERE lower(name) = lower(?)", (row["name"],)).fetchone()
+        company_id = int(comp["id"]) if comp else None
+    _mirror_behavior(
+        conn,
+        user_id,
+        event_type,
+        "company",
+        company_id=company_id,
+        company_name=row["name"],
+        meta=behavior_events.suggestion_meta(row),
+    )
 
 
 def _job_id(ref: str) -> int:
@@ -915,6 +979,28 @@ async def chat_send(body: SendIn, request: Request) -> StreamingResponse:
                         extra["job_id"] = int(job_id)
                         extra["job_chars"] = len(job_text)
                 user_msg = askme.add_message(conn, cid, "user", body.text.strip(), extra or None)
+                if extra.get("job_id"):
+                    vis = conn.execute(
+                        f"SELECT 1 FROM jobs j WHERE j.id = ? AND {behavior_events.visible_job_sql('j')}",
+                        (int(job_id), user["id"], user["id"], user["id"]),
+                    ).fetchone()
+                    if vis:
+                        snap = behavior_events.job_snapshot(conn, user["id"], int(job_id))
+                        _mirror_behavior(
+                            conn,
+                            user["id"],
+                            "ask_job",
+                            "job",
+                            job_id=int(job_id),
+                            company_id=snap["company_id"],
+                            company_name=snap["company_name"],
+                            title=snap["title"],
+                            meta={
+                                **snap["meta"],
+                                "conversation_id": int(cid),
+                                "negative_cue": behavior_events.has_negative_cue(body.text),
+                            },
+                        )
                 await emit({"type": "message", "message": user_msg})
                 if conv["kind"] == "interview":
                     await interview_flow.turn(conn, user, cid, body.text.strip(), files, emit)
@@ -1088,11 +1174,51 @@ class ActionIn(BaseModel):
     on: bool
 
 
+@app.post("/api/events/behavior")
+def post_behavior_event(body: BehaviorEventIn, request: Request, conn=Depends(get_conn)) -> dict:
+    uid = request.state.user["id"]
+    row = conn.execute(
+        f"""SELECT j.id, j.company_id, COALESCE(c.short_name, c.name) AS company_name, j.title
+           FROM jobs j JOIN companies c ON c.id = j.company_id
+           WHERE j.id = ? AND {behavior_events.visible_job_sql('j')}""",
+        (body.job_id, uid, uid, uid),
+    ).fetchone()
+    if not row:
+        raise HTTPException(404, "该岗位不存在")
+    snap = behavior_events.job_snapshot(conn, uid, int(row["id"]))
+    meta = dict(snap["meta"])
+    if body.surface:
+        meta["surface"] = body.surface
+    try:
+        behavior_events.record_event(
+            conn,
+            uid,
+            body.event_type,
+            "job",
+            job_id=int(row["id"]),
+            company_id=snap["company_id"] if snap["company_id"] is not None else row["company_id"],
+            company_name=snap["company_name"] or row["company_name"],
+            title=snap["title"] or row["title"],
+            meta=meta,
+        )
+    except Exception:  # noqa: BLE001 - click telemetry must never return HTTP 500
+        try:
+            conn.rollback()
+        except Exception:  # noqa: BLE001
+            pass
+        log.warning("behavior event %s failed for user %s", body.event_type, uid)
+        return {"ok": False}
+    return {"ok": True}
+
+
 @app.post("/api/jobs/{ref}/actions")
 def set_action(ref: str, body: ActionIn, request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
     job_id = _job_id(ref)
-    if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+    if not conn.execute(
+        f"SELECT 1 FROM jobs j WHERE j.id = ? AND {behavior_events.visible_job_sql('j')}",
+        (job_id, uid, uid, uid),
+    ).fetchone():
         raise HTTPException(404, "该岗位不存在")
     if body.on:
         conn.execute("INSERT OR IGNORE INTO user_actions (user_id, job_id, kind, created_at) VALUES (?, ?, ?, ?)",
@@ -1105,11 +1231,50 @@ def set_action(ref: str, body: ActionIn, request: Request, conn=Depends(get_conn
     else:
         conn.execute("DELETE FROM user_actions WHERE user_id = ? AND job_id = ? AND kind = ?", (uid, job_id, body.kind))
     conn.commit()
+    action_event = {
+        ("bookmark", True): "job_bookmark",
+        ("bookmark", False): "job_unbookmark",
+        ("like", True): "job_like",
+        ("like", False): "job_unlike",
+        ("hide", True): "job_hide",
+        ("hide", False): "job_unhide",
+    }.get((body.kind, bool(body.on)))
+    snap = behavior_events.job_snapshot(conn, uid, job_id) if action_event else None
+    if action_event and snap is not None:
+        _mirror_behavior(
+            conn,
+            uid,
+            action_event,
+            "job",
+            job_id=job_id,
+            company_id=snap["company_id"],
+            company_name=snap["company_name"],
+            title=snap["title"],
+            meta=snap["meta"],
+        )
     if body.kind == "hide" and body.on:
         kept = memory.remember(conn, uid, "job", job_id)
-        if kept["whole"]:  # the second one of that company: the others go too
-            refresh_filters(conn, _settings(conn, uid), uid)
-        memory.start(load_settings(), uid)
+        if kept:
+            if kept["whole"]:  # the second one of that company: the others go too
+                refresh_filters(conn, _settings(conn, uid), uid)
+            if snap is not None and snap["company_id"] is not None:
+                _mirror_behavior(
+                    conn,
+                    uid,
+                    "hide_company" if kept["whole"] else "hide_job",
+                    "company" if kept["whole"] else "job",
+                    job_id=job_id,
+                    company_id=snap["company_id"],
+                    company_name=snap["company_name"],
+                    title=snap["title"],
+                    meta={
+                        **snap["meta"],
+                        "hide_id": int(kept["id"]),
+                        "whole": bool(kept["whole"]),
+                        "reasons": list(kept["reasons"]),
+                    },
+                )
+            memory.start(load_settings(), uid)
         return {"ok": True, "hide": kept}
     if (body.kind == "hide" or body.on and body.kind in ("bookmark", "like")) and memory.shown_again(conn, uid, job_id):
         refresh_filters(conn, _settings(conn, uid), uid)
@@ -1137,6 +1302,36 @@ def say_why(hide_id: int, body: WhyIn, request: Request, conn=Depends(get_conn))
     kept = memory.explain(conn, uid, hide_id, body.reasons, body.words, body.whole, body.everywhere)
     if not kept:
         raise HTTPException(404, "该记录不存在")
+    hide_meta = {
+        "hide_id": int(kept["id"]),
+        "whole": bool(kept["whole"]),
+        "reasons": list(kept["reasons"]),
+        "kind": kept["kind"],
+    }
+    if kept["kind"] == "job" and kept.get("ref"):
+        snap = behavior_events.job_snapshot(conn, uid, int(kept["ref"]))
+        _mirror_behavior(
+            conn,
+            uid,
+            "hide_reason_update",
+            "job",
+            job_id=int(kept["ref"]),
+            company_id=snap["company_id"],
+            company_name=snap["company_name"] or kept["company"],
+            title=snap["title"] or kept.get("title"),
+            meta={**snap["meta"], **hide_meta},
+        )
+    else:
+        hrow = conn.execute("SELECT company_id FROM hides WHERE id = ? AND user_id = ?", (hide_id, uid)).fetchone()
+        _mirror_behavior(
+            conn,
+            uid,
+            "hide_reason_update",
+            "company",
+            company_id=int(hrow["company_id"]) if (hrow and hrow["company_id"] is not None) else None,
+            company_name=kept["company"],
+            meta=hide_meta,
+        )
     changed = memory.out_keys(conn, uid) != before
     if changed:
         refresh_filters(conn, _settings(conn, uid), uid)
@@ -1152,6 +1347,20 @@ def take_back(hide_id: int, request: Request, undo: bool = False, everywhere: bo
     back = memory.take_back(conn, uid, hide_id, undo, everywhere)
     if not back:
         raise HTTPException(404, "该记录不存在")
+    for item in back:
+        if item.get("kind") == "job" and item.get("ref"):
+            snap = behavior_events.job_snapshot(conn, uid, int(item["ref"]))
+            _mirror_behavior(
+                conn,
+                uid,
+                "job_unhide",
+                "job",
+                job_id=int(item["ref"]),
+                company_id=snap["company_id"],
+                company_name=snap["company_name"],
+                title=snap["title"],
+                meta=snap["meta"],
+            )
     changed = memory.out_keys(conn, uid) != before
     if changed:
         refresh_filters(conn, _settings(conn, uid), uid)
@@ -1300,6 +1509,18 @@ def create_job(body: JobIn, request: Request, conn=Depends(get_conn)) -> dict:
     uid = request.state.user["id"]
     job_id = add_manual(conn, company=company, title=title, city=city or (body.city or None), url=url, description=jd,
                         location_raw=location_raw, salary_raw=salary, owner_id=uid)
+    snap = behavior_events.job_snapshot(conn, uid, job_id)
+    _mirror_behavior(
+        conn,
+        uid,
+        "job_manual_add",
+        "job",
+        job_id=job_id,
+        company_id=snap["company_id"],
+        company_name=snap["company_name"] or company,
+        title=snap["title"] or title,
+        meta=snap["meta"],
+    )
     try:
         llm = for_user(GLMClient(settings, conn), uid)
         summary = score_pending(conn, llm, _settings(conn, uid), settings.score_model, ignore_filters=True, job_ids=[job_id],
@@ -1687,7 +1908,14 @@ def next_companies(request: Request, conn=Depends(get_conn)) -> dict:
     user = request.state.user
     waiting = taste.waiting(conn, user["id"])
     if len(waiting) > 1:
+        passing = conn.execute(
+            """SELECT * FROM company_suggestions
+               WHERE user_id = ? AND status = 'new' AND COALESCE(batch, 0) < ?""",
+            (user["id"], waiting[1]),
+        ).fetchall()
         taste.put_aside(conn, user["id"], before=waiting[1])
+        for srow in passing:
+            _mirror_suggestion_event(conn, user["id"], "company_pass", srow)
     elif not taste.may_look(conn, user):
         raise HTTPException(429, "今日推荐次数已达上限，请明日再试")
     else:
@@ -1713,6 +1941,7 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
     if row["status"] != "new":
         return {"ok": True, "status": row["status"]}
     target = None
+    upserted_company_id = None
     if decision == "accept":
         from .collectors import _MODULES
         from .feishu_sync import INDUSTRY_BY_TYPE, add_companies
@@ -1730,13 +1959,14 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
                 except FeishuError as exc:
                     raise HTTPException(502, f"写入飞书失败：{exc}") from exc
         if target:  # that list is where its companies are kept
-            upsert_company(conn, {**company, "origin": "list"}, merge=True)
+            upserted_company_id = upsert_company(conn, {**company, "origin": "list"}, merge=True)
         else:
             if not following.follow(conn, user["id"], [row["name"]]) and row["name"] not in following.names(conn, user["id"]):
                 raise HTTPException(409, f"关注数量已达上限（{following.MAX_FOLLOWED} 家），请先在设置中移除部分公司")
+            upserted_company_id = upsert_company(conn, {**company, "origin": "followed"}, merge=True)
             conn.execute("""UPDATE user_companies SET company_id = ?, status = ?, note = ?, checked_at = ?
                             WHERE user_id = ? AND name = ?""",
-                         (upsert_company(conn, {**company, "origin": "followed"}, merge=True), "reading" if supported else "new",
+                         (upserted_company_id, "reading" if supported else "new",
                           "来自推荐" if supported else None, db.now_iso(), user["id"], row["name"]))
             conn.commit()
         if not supported:
@@ -1749,11 +1979,31 @@ def decide_company(sid: int, decision: Literal["accept", "dismiss"], request: Re
     conn.execute("UPDATE company_suggestions SET status = ?, decided_at = ? WHERE id = ?",
                  ("added" if decision == "accept" else "dismissed", db.now_iso(), sid))
     conn.commit()
+    _mirror_suggestion_event(
+        conn,
+        user["id"],
+        "company_accept" if decision == "accept" else "company_dismiss",
+        row,
+        company_id=upserted_company_id,
+    )
     kept = None
     if decision == "accept":
         memory.bring_back(conn, user["id"], row["name"])  # hidden once, wanted after all
     else:
         kept = memory.remember(conn, user["id"], "company", sid)
+        _mirror_behavior(
+            conn,
+            user["id"],
+            "hide_company",
+            "company",
+            company_name=kept["company"],
+            meta={
+                "hide_id": int(kept["id"]),
+                "whole": bool(kept["whole"]),
+                "reasons": list(kept["reasons"]),
+                "suggestion_id": int(sid),
+            },
+        )
         if kept["whole"]:
             refresh_filters(conn, _settings(conn, user["id"]), user["id"])
         memory.start(load_settings(), user["id"])
@@ -1776,8 +2026,10 @@ def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> l
     """关注一家公司: its careers site is looked for in the background. The first account's goes onto its Feishu list, and so
     isn't among the companies that come back."""
     uid = request.state.user["id"]
-    if not following.follow(conn, uid, [body.name]):
+    added_names = following.follow(conn, uid, [body.name])
+    if not added_names:
         raise HTTPException(409, "该公司已关注，或关注数量已达上限")
+    _mirror_behavior(conn, uid, "company_follow", "company", company_name=added_names[0])
     following.added(conn, load_settings(), uid)
     return following.followed(conn, uid)
 
@@ -1785,7 +2037,8 @@ def add_following(body: FollowIn, request: Request, conn=Depends(get_conn)) -> l
 @app.delete("/api/following/{name:path}")  # :path, because a company's name may have a "/" in it
 def remove_following(name: str, request: Request, conn=Depends(get_conn)) -> list[dict]:
     uid = request.state.user["id"]
-    following.unfollow(conn, uid, name)
+    if following.unfollow(conn, uid, name):
+        _mirror_behavior(conn, uid, "company_unfollow", "company", company_name=name.strip())
     refresh_filters(conn, _settings(conn, uid), uid)  # its careers-site jobs leave your board
     return following.followed(conn, uid)
 
@@ -1860,9 +2113,23 @@ def remove_blogger(username: str, request: Request, conn=Depends(get_conn)) -> l
 def decide_blogger(sid: int, decision: Literal["accept", "dismiss"], request: Request, conn=Depends(get_conn)) -> dict:
     """推荐的博主: 关注 or 不感兴趣 (your own suggestions only)."""
     user = request.state.user
+    srow = conn.execute("SELECT * FROM blogger_suggestions WHERE id = ? AND user_id = ?", (sid, user["id"])).fetchone()
     result = bloggers.decide(conn, user["id"], sid, decision == "accept")
     if result is None:
         raise HTTPException(404, "该推荐不存在")
+    if srow and srow["status"] == "new":
+        _mirror_behavior(
+            conn,
+            user["id"],
+            "blogger_accept" if decision == "accept" else "blogger_dismiss",
+            "blogger",
+            title=srow["name"] or srow["username"],
+            meta={
+                "suggestion_id": int(sid),
+                "username": srow["username"],
+                "kind": srow["kind"],
+            },
+        )
     bloggers.keep_some(conn, load_settings(), user)
     return {"ok": True, **result}
 
