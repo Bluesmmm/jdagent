@@ -166,6 +166,10 @@
     memoryConflictOpen: false,
     memoryConflictIdx: 0,
     memoryConflictBusy: false,
+    behaviorConflicts: [],
+    behaviorAdviceOpen: false,
+    behaviorAdviceIdx: 0,
+    behaviorAdviceBusy: false,
     openSelect: null,
     platformCfgSaving: false,
     login: null, // {key, mode: "login" | "check"} while the 登录 popup is open
@@ -566,6 +570,7 @@
         <header class="hello reveal" style="--i:0">
           <h1 class="hello-title">${helloTitle(main.length)}</h1>
         </header>
+        ${renderBehaviorDivergenceBanner()}
         <section class="hero-row">
           ${spot ? renderSpotlight(spot, anim) : ""}
           ${renderSummary(visible, anim)}
@@ -2786,15 +2791,20 @@
     } else {
       const memDisabled = !mem.platformEnabled || state.memorySaving;
       const memOn = memoryIsOn(mem);
+      const dialogueCnt = Number(mem.pendingConflicts || 0);
+      const behaviorCnt = state.behaviorConflicts.length || Number(mem.pendingBehaviorConflicts || 0);
       const memMeta = !mem.platformEnabled
         ? `<span class="acct-meta">管理员已关闭</span>`
-        : mem.pendingConflicts > 0
-          ? `<span class="acct-meta">有 ${mem.pendingConflicts} 条冲突待确认</span>`
-          : "";
+        : dialogueCnt > 0
+          ? `<span class="acct-meta">有 ${dialogueCnt} 条冲突待确认</span>`
+          : behaviorCnt > 0
+            ? `<span class="acct-meta">有 ${behaviorCnt} 条调整建议</span>`
+            : "";
       rows.push(setRow("偏好记忆", `
         ${memMeta}
         <span class="acct-acts">
-          ${mem.pendingConflicts > 0 ? `<button type="button" class="pill pill-light pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
+          ${dialogueCnt > 0 ? `<button type="button" class="pill pill-light pill-sm" data-action="mem-conflict-open">处理冲突</button>` : ""}
+          ${behaviorCnt > 0 ? `<button type="button" class="pill pill-light pill-sm" data-action="beh-advice-open">调整建议 ${behaviorCnt}</button>` : ""}
           <button type="button" class="pill pill-light pill-sm" ${memDisabled ? "disabled" : ""} data-action="mem-switch">${memOn ? "关闭记忆" : "开启记忆"}</button>
           <button type="button" class="pill pill-light pill-sm" data-action="mem-clear-open" ${state.memorySaving ? "disabled" : ""}>清空记忆</button>
         </span>`));
@@ -4555,7 +4565,8 @@
   function renderTopbar() {
     const themeLabel = state.theme === "dark" ? "切换到浅色" : "切换到深色";
     const replies = USER ? USER.feedbackReplies || 0 : 0;
-    const pending = state.prefSuggestions.length + replies;
+    const behCnt = state.behaviorConflicts.length || (state.memory ? Number(state.memory.pendingBehaviorConflicts || 0) : 0);
+    const pending = state.prefSuggestions.length + replies + behCnt;
     const platformNews = USER && USER.admin ? (USER.pendingAccounts || 0) + (USER.newFeedback || 0) : 0;
     const tips = {
       settings: replies ? "管理员已回复您的意见" : pending ? `${pending} 条建议待确认` : "",
@@ -4744,7 +4755,7 @@
     let caret = null;
     try { caret = focusId ? [active.selectionStart, active.selectionEnd] : null; } catch (e) { caret = null; }
 
-    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.platformOpen || state.memoryConfirm || state.memoryConflictOpen || state.bloggerPickOpen || state.privacy);
+    const modal = !!(state.drawerJobId || state.sheet || state.feishuIds || state.addOpen || state.login || state.sourceModal || state.customOpen || state.platformOpen || state.memoryConfirm || state.memoryConflictOpen || state.behaviorAdviceOpen || state.bloggerPickOpen || state.privacy);
     document.documentElement.dataset.theme = state.theme;
     document.body.classList.toggle("is-locked", modal);
     document.body.classList.toggle("chat-open", state.chatOpen);
@@ -4758,6 +4769,7 @@
       ${renderCustomSourcesModal()}
       ${renderPlatformConfigModal()}
       ${renderMemoryConflictModal()}
+      ${renderBehaviorAdviceModal()}
       ${renderMemoryConfirmModal()}
       ${renderBloggerPickModal()}
       ${renderFeishu()}
@@ -5439,10 +5451,20 @@
     if (!API) return Promise.resolve([]);
     return api("GET", "/api/memory/conflicts").then(out => {
       const items = (out && Array.isArray(out.items)) ? out.items : [];
-      state.memoryConflicts = items;
-      if (state.memoryConflictIdx >= items.length) state.memoryConflictIdx = 0;
-      if (state.memory) state.memory = { ...state.memory, pendingConflicts: items.length };
-      if (autoOpen && items.length && state.view !== "interview") {
+      const dialogue = items.filter(c => c.source !== "behavior_divergence");
+      const behavior = items.filter(c => c.source === "behavior_divergence");
+      state.memoryConflicts = dialogue;
+      state.behaviorConflicts = behavior;
+      if (state.memoryConflictIdx >= dialogue.length) state.memoryConflictIdx = 0;
+      if (state.behaviorAdviceIdx >= behavior.length) state.behaviorAdviceIdx = 0;
+      if (state.memory) {
+        state.memory = {
+          ...state.memory,
+          pendingConflicts: dialogue.length,
+          pendingBehaviorConflicts: behavior.length
+        };
+      }
+      if (autoOpen && dialogue.length && state.view !== "interview") {
         state.memoryConflictOpen = true;
         state.enter = "dialog";
       }
@@ -5469,24 +5491,36 @@
     api("DELETE", "/api/memory/items").then(out => {
       if (out && out.memory) state.memory = out.memory;
       state.memoryConflicts = [];
+      state.behaviorConflicts = [];
       state.memoryConflictOpen = false;
+      state.behaviorAdviceOpen = false;
       toast("已清空全部偏好记忆");
     }).catch(err => toast(err.message || "清空失败")).finally(() => {
       state.memorySaving = false;
       render();
     });
   }
-  function resolveMemoryConflict(decision) {
-    const items = state.memoryConflicts;
-    const c = items[state.memoryConflictIdx];
-    if (!c || state.memoryConflictBusy) return;
-    state.memoryConflictBusy = true;
+  function resolveMemoryConflict(decision, source = "dialogue") {
+    const isBeh = source === "behavior";
+    const items = isBeh ? state.behaviorConflicts : state.memoryConflicts;
+    const idx = isBeh ? state.behaviorAdviceIdx : state.memoryConflictIdx;
+    const c = items[idx];
+    const busy = isBeh ? state.behaviorAdviceBusy : state.memoryConflictBusy;
+    if (!c || busy) return;
+    if (isBeh) state.behaviorAdviceBusy = true;
+    else state.memoryConflictBusy = true;
     render();
     api("POST", `/api/memory/conflicts/${c.id}/${decision}`).then(res => {
       const next = items.filter(x => x.id !== c.id);
-      state.memoryConflicts = next;
-      state.memoryConflictIdx = Math.min(state.memoryConflictIdx, Math.max(0, next.length - 1));
-      if (state.memory) state.memory = { ...state.memory, pendingConflicts: next.length };
+      if (isBeh) {
+        state.behaviorConflicts = next;
+        state.behaviorAdviceIdx = Math.min(state.behaviorAdviceIdx, Math.max(0, next.length - 1));
+        if (state.memory) state.memory = { ...state.memory, pendingBehaviorConflicts: next.length };
+      } else {
+        state.memoryConflicts = next;
+        state.memoryConflictIdx = Math.min(state.memoryConflictIdx, Math.max(0, next.length - 1));
+        if (state.memory) state.memory = { ...state.memory, pendingConflicts: next.length };
+      }
       if (decision === "apply") {
         if (res && res.settings) {
           const hadDraftDirty = unsavedSettings();
@@ -5497,24 +5531,108 @@
         toast(res && res.rescore ? "已更新设置，正在对岗位重新评分" : "已更新设置");
         reloadJobs().then(() => renderWhenIdle());
         if (res && res.rescore) setTimeout(pollScoring, 1500);
-        loadMemoryConflicts(false).then(fresh => {
-          if (!fresh.length) state.memoryConflictOpen = false;
+        loadMemoryConflicts(false).then(() => {
+          if (isBeh) {
+            if (!state.behaviorConflicts.length) state.behaviorAdviceOpen = false;
+          } else if (!state.memoryConflicts.length) {
+            state.memoryConflictOpen = false;
+          }
           render();
         });
+      } else if (decision === "snooze") {
+        toast("已暂缓该建议，30 天内不再提醒");
+        if (isBeh) {
+          if (!next.length) state.behaviorAdviceOpen = false;
+        } else if (!next.length) {
+          state.memoryConflictOpen = false;
+        }
+      } else if (decision === "reject_and_mute") {
+        toast("已保持原设置，90 天内不再提醒此类");
+        if (!next.length) state.behaviorAdviceOpen = false;
       } else {
         toast("已保留原设置，后续不再重复提醒该冲突");
         if (!next.length) state.memoryConflictOpen = false;
       }
     }).catch(err => {
       toast(err.message || "处理冲突失败");
-      loadMemoryConflicts(false).then(fresh => {
-        if (!fresh.length) state.memoryConflictOpen = false;
+      loadMemoryConflicts(false).then(() => {
+        if (isBeh) {
+          if (!state.behaviorConflicts.length) state.behaviorAdviceOpen = false;
+        } else if (!state.memoryConflicts.length) {
+          state.memoryConflictOpen = false;
+        }
         render();
       });
     }).finally(() => {
-      state.memoryConflictBusy = false;
+      if (isBeh) state.behaviorAdviceBusy = false;
+      else state.memoryConflictBusy = false;
       render();
     });
+  }
+  function renderBehaviorDivergenceBanner() {
+    if (!state.behaviorConflicts.length) return "";
+    const busy = state.behaviorAdviceBusy;
+    return `
+      <div id="behavior-divergence-banner" role="status" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px;padding:12px 16px;border-radius:14px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-size:13.5px;">
+        <span style="display:inline-flex;align-items:center;gap:8px;">${icon("info", 16, "", 2.1)}<span>我们留意到您近期的操作与当前偏好设置略有不同，是否查看调整建议？</span></span>
+        <span style="display:inline-flex;align-items:center;gap:8px;">
+          <button type="button" class="pill pill-light pill-sm" data-action="beh-banner-snooze" ${busy ? "disabled" : ""}>暂不调整</button>
+          <button type="button" class="pill pill-dark pill-sm" data-action="beh-advice-open" ${busy ? "disabled" : ""}>查看建议</button>
+        </span>
+      </div>`;
+  }
+  function renderBehaviorAdviceModal() {
+    if (!state.behaviorAdviceOpen || !state.behaviorConflicts.length) return "";
+    const list = state.behaviorConflicts;
+    const idx = Math.min(state.behaviorAdviceIdx, list.length - 1);
+    const c = list[idx];
+    const enter = state.enter === "dialog" ? "is-entering" : "";
+    const targetTitle = c.targetName ? `${c.settingLabel} · ${c.targetName}` : c.settingLabel;
+    const meta = (c.evidence_meta && typeof c.evidence_meta === "object") ? c.evidence_meta : {};
+    const stats = [];
+    if (meta.distinct_companies > 0) stats.push(`涉及 ${meta.distinct_companies} 家公司`);
+    if (meta.distinct_jobs > 0) stats.push(`涉及 ${meta.distinct_jobs} 个岗位`);
+    if (meta.distinct_batches > 0) stats.push(`跨 ${meta.distinct_batches} 批次`);
+    if (meta.distinct_days > 0) stats.push(`跨 ${meta.distinct_days} 天`);
+    if (meta.targeted_hides > 0) stats.push(`其中 ${meta.targeted_hides} 家因同类原因被隐藏`);
+    const samples = Array.isArray(meta.samples) ? meta.samples.filter(Boolean).slice(0, 5) : [];
+    const imp = c.impact || {};
+    const tags = [];
+    if (imp.recomputeTotal) tags.push("重算总分");
+    if (imp.foldedDelta > 0) tags.push(`新增折叠 ${imp.foldedDelta} 个可见岗位`);
+    else if (imp.foldedDelta < 0) tags.push(`恢复 ${Math.abs(imp.foldedDelta)} 个岗位`);
+    if (imp.rescore) tags.push("触发重新打分");
+    if (!tags.length && c.impactNote) tags.push(c.impactNote);
+    return `
+      <div class="scrim scrim-dialog ${enter}"></div>
+      <div class="dialog-wrap" data-action="beh-advice-close">
+        <div class="dialog dialog-mem ${enter}" data-action="noop" role="dialog" aria-modal="true" aria-labelledby="beh-advice-title">
+          <div class="dialog-head">
+            <span class="dialog-icon">${icon("sliders", 20, "", 2.1)}</span>
+            <div><h2 id="beh-advice-title">偏好调整建议</h2><p>系统不会自动改写您的设置，您可以决定是否采纳</p></div>
+            <button type="button" class="icon-btn icon-btn-lg" data-action="beh-advice-close" aria-label="关闭">${icon("x", 18)}</button>
+          </div>
+          <div class="mem-conflict-body">
+            <div class="mem-conflict-meta"><b>${esc(targetTitle)}</b></div>
+            <div class="mem-diff">
+              <div class="mem-diff-col"><span>当前设置</span><b>${esc(c.currentLabel || "未设置")}</b></div>
+              <span class="mem-diff-arrow" aria-hidden="true">→</span>
+              <div class="mem-diff-col is-next"><span>建议改为</span><b>${esc(c.suggestedLabel || "")}</b></div>
+            </div>
+            ${c.summary ? `<p class="mem-conflict-sum">${esc(c.summary)}</p>` : ""}
+            ${stats.length ? `<div class="mem-impact-tags">${stats.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+            ${samples.length ? `<p class="mem-conflict-sum" style="margin-top:8px;">代表记录：<span data-no-i18n>${samples.map(s => esc(s)).join("、")}</span></p>` : ""}
+            ${tags.length ? `<div class="mem-impact-tags">${tags.map(t => `<span class="chip">${esc(t)}</span>`).join("")}</div>` : ""}
+          </div>
+          <div class="dialog-foot plat-cfg-foot">
+            <button type="button" class="pill pill-ghost" data-action="beh-advice-mute" ${state.behaviorAdviceBusy ? "disabled" : ""}>保持原设置，不再提醒此类</button>
+            <div class="plat-cfg-acts">
+              <button type="button" class="pill pill-light" data-action="beh-advice-snooze" ${state.behaviorAdviceBusy ? "disabled" : ""}>暂不调整（30 天）</button>
+              <button type="button" class="pill pill-dark" data-action="beh-advice-apply" ${state.behaviorAdviceBusy ? "disabled" : ""}>${state.behaviorAdviceBusy ? "处理中…" : "更新设置"}</button>
+            </div>
+          </div>
+        </div>
+      </div>`;
   }
   function renderMemoryConfirmModal() {
     if (!state.memoryConfirm) return "";
@@ -6161,8 +6279,11 @@
         }
         break;
       case "mem-conflict-later":
-        state.memoryConflictOpen = false;
-        render();
+        if (state.memoryConflicts.length) resolveMemoryConflict("snooze", "dialogue");
+        else {
+          state.memoryConflictOpen = false;
+          render();
+        }
         break;
       case "mem-conflict-prev":
         state.memoryConflictIdx = Math.max(0, state.memoryConflictIdx - 1);
@@ -6173,10 +6294,36 @@
         render();
         break;
       case "mem-conflict-keep":
-        resolveMemoryConflict("keep");
+        resolveMemoryConflict("keep", "dialogue");
         break;
       case "mem-conflict-apply":
-        resolveMemoryConflict("apply");
+        resolveMemoryConflict("apply", "dialogue");
+        break;
+      case "beh-advice-open":
+        state.enter = "dialog";
+        if (state.behaviorConflicts.length) {
+          state.behaviorAdviceOpen = true;
+          render();
+        } else {
+          loadMemoryConflicts(false).then(() => {
+            if (state.behaviorConflicts.length) state.behaviorAdviceOpen = true;
+            render();
+          });
+        }
+        break;
+      case "beh-advice-close":
+        state.behaviorAdviceOpen = false;
+        render();
+        break;
+      case "beh-banner-snooze":
+      case "beh-advice-snooze":
+        resolveMemoryConflict("snooze", "behavior");
+        break;
+      case "beh-advice-mute":
+        resolveMemoryConflict("reject_and_mute", "behavior");
+        break;
+      case "beh-advice-apply":
+        resolveMemoryConflict("apply", "behavior");
         break;
       case "login-go":
         if (state.login) {
@@ -7126,7 +7273,7 @@
   if (API && PROFILE.onboarded && state.view !== "interview") loadMemoryConflicts(true);
   if (API && PROFILE.onboarded && USER && !USER.tourSeen && state.view === "board") {
     setTimeout(() => {
-      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.sourceModal && !state.privacy && !state.asking && !state.memoryConflictOpen && !state.memoryConfirm) {
+      if (state.view === "board" && !state.tour && !state.drawerJobId && !state.sheet && !state.chatOpen && !state.addOpen && !state.login && !state.sourceModal && !state.privacy && !state.asking && !state.memoryConflictOpen && !state.behaviorAdviceOpen && !state.memoryConfirm) {
         startTour(false);
       }
     }, 450);

@@ -1444,7 +1444,7 @@ def get_memory_conflicts(request: Request, conn=Depends(get_conn)) -> dict:
 
 @app.post("/api/memory/conflicts/{conflict_id}/{decision}")
 def resolve_memory_conflict(conflict_id: int, decision: str, request: Request, conn=Depends(get_conn)) -> dict:
-    if decision not in ("apply", "keep"):
+    if decision not in ("apply", "keep", "snooze", "reject_and_mute"):
         raise HTTPException(422, "不支持的处理动作")
     uid = request.state.user["id"]
     cfg = load_settings()

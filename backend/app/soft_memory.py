@@ -801,16 +801,22 @@ def get_user_overview(conn: sqlite3.Connection, user_id: int) -> dict:
     row = ensure_settings_row(conn, user_id)
     use_on = bool(row["use_memory"])
     gen_on = bool(row["generate_memory"])
-    pending_conflicts = conn.execute(
-        "SELECT COUNT(*) FROM memory_conflicts WHERE user_id = ? AND status = 'pending'",
+    pending_rows = conn.execute(
+        "SELECT id, source, evidence_meta, snoozed_until FROM memory_conflicts WHERE user_id = ? AND status = 'pending' ORDER BY created_at ASC, id ASC",
         (user_id,),
-    ).fetchone()[0]
+    ).fetchall()
+    now_dt = _utc_now()
+    active_rows = _filter_unsnoozed(pending_rows, now_dt)
+    dialogue_rows, visible_behavior = _select_visible_conflicts(
+        conn, user_id, active_rows, now_dt, persist=False, commit=False
+    )
     return {
         "platformEnabled": cfg["memoryEnabled"],
         "enabled": use_on or gen_on,
         "useMemory": use_on,
         "generateMemory": gen_on,
-        "pendingConflicts": pending_conflicts,
+        "pendingConflicts": len(dialogue_rows),
+        "pendingBehaviorConflicts": len(visible_behavior),
         "impacts": switch_impacts(),
     }
 
@@ -1725,12 +1731,17 @@ def consolidate_user(
             by_key = {it["norm_key"]: it for it in items}
             suppressed = {
                 r["norm_key"]
-                for r in conn.execute("SELECT norm_key FROM memory_suppressed WHERE user_id = ?", (user_id,))
+                for r in conn.execute(
+                    "SELECT norm_key FROM memory_suppressed WHERE user_id = ? AND COALESCE(reason, '') != 'behavior_muted'",
+                    (user_id,),
+                )
             }
             existing_fps = {
                 r["fingerprint"]: r["status"]
                 for r in conn.execute(
-                    "SELECT fingerprint, status FROM memory_conflicts WHERE user_id = ? AND status != 'expired'",
+                    """SELECT fingerprint, status FROM memory_conflicts
+                       WHERE user_id = ? AND status != 'expired'
+                         AND NOT (COALESCE(source, 'dialogue') = 'behavior_divergence' AND status = 'rejected')""",
                     (user_id,),
                 )
             }
@@ -1804,7 +1815,8 @@ def consolidate_user(
                                  snoozed_until = NULL,
                                  created_at = excluded.created_at,
                                  resolved_at = NULL
-                               WHERE memory_conflicts.status = 'expired'""",
+                               WHERE memory_conflicts.status = 'expired'
+                                  OR (COALESCE(memory_conflicts.source, 'dialogue') = 'behavior_divergence' AND memory_conflicts.status = 'rejected')""",
                             (
                                 user_id,
                                 fp,
@@ -1964,6 +1976,198 @@ def catch_up_pending(
 
 
 # ---------- conflict listing & resolution ----------
+BEHAVIOR_CONFLICT_SOURCE = "behavior_divergence"
+SNOOZE_DAYS = 30
+MUTE_COOLDOWN_DAYS = 90
+DIVERGENCE_PACE_DAYS = 14
+BEHAVIOR_QUEUE_CAP = 2
+
+
+def _parse_json_dict(raw) -> dict:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError):
+        return {}
+
+
+def _conflict_field_id(setting_key: str, target_name: str, suggested_value) -> str:
+    """Align cooldown field key 1:1 with `behavior_memory._field_id`."""
+    if setting_key == "cities" and isinstance(suggested_value, dict) and suggested_value:
+        city_name = str(next(iter(suggested_value.keys()))).strip()
+        if city_name:
+            return f"cities:{city_name}"
+    if target_name:
+        return f"{setting_key}:{target_name}"
+    return setting_key
+
+
+def _pref_field_value(cfg: dict, setting_key: str, target_name: str, suggested_value):
+    if setting_key == "cities":
+        city_name = str(next(iter(suggested_value.keys()))).strip() if isinstance(suggested_value, dict) and suggested_value else target_name
+        return (cfg.get("cities") or {}).get(city_name) if city_name else None
+    if setting_key in ("companyTypes", "directions"):
+        return (cfg.get(setting_key) or {}).get(target_name)
+    return cfg.get(setting_key)
+
+
+def _latest_pref_ts(
+    conn: sqlite3.Connection,
+    user_id: int,
+    setting_key: str,
+    target_name: str,
+    suggested_value,
+) -> str | None:
+    rows = conn.execute(
+        "SELECT version, settings, created_at FROM preferences WHERE user_id = ? ORDER BY version ASC",
+        (user_id,),
+    ).fetchall()
+    prev = object()
+    latest: str | None = None
+    for idx, r in enumerate(rows):
+        cfg = _parse_json_dict(r["settings"])
+        val = _pref_field_value(cfg, setting_key, target_name, suggested_value)
+        dt = _parse_iso_utc(r["created_at"])
+        if idx == 0 or val != prev:
+            latest = _utc_iso(dt) if dt is not None else r["created_at"]
+            prev = val
+    return latest
+
+
+def _load_behavior_state_json(conn: sqlite3.Connection, user_id: int) -> tuple[dict, dict]:
+    row = conn.execute(
+        "SELECT stats_json, cooldowns_json FROM memory_behavior_state WHERE user_id = ?",
+        (user_id,),
+    ).fetchone()
+    if row is None:
+        return {}, {}
+    return _parse_json_dict(row["stats_json"]), _parse_json_dict(row["cooldowns_json"])
+
+
+def _merge_behavior_state_json(
+    conn: sqlite3.Connection,
+    user_id: int,
+    *,
+    stats_updates: dict | None = None,
+    cooldown_updates: dict | None = None,
+    now_str: str,
+) -> None:
+    stats, cooldowns = _load_behavior_state_json(conn, user_id)
+    set_clauses = ["updated_at = excluded.updated_at"]
+    if stats_updates:
+        stats.update(stats_updates)
+        set_clauses.append("stats_json = excluded.stats_json")
+    if cooldown_updates:
+        cooldowns.update(cooldown_updates)
+        set_clauses.append("cooldowns_json = excluded.cooldowns_json")
+    conn.execute(
+        f"""INSERT INTO memory_behavior_state
+           (user_id, last_event_id, last_rule_run_at, last_llm_run_at,
+            cleared_before_at, cleared_max_message_id, stats_json, cooldowns_json, updated_at)
+           VALUES (?, 0, NULL, NULL, NULL, 0, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             {', '.join(set_clauses)}""",
+        (
+            user_id,
+            json.dumps(stats, ensure_ascii=False),
+            json.dumps(cooldowns, ensure_ascii=False),
+            now_str,
+        ),
+    )
+
+
+def _row_col(row: sqlite3.Row, name: str, default=None):
+    return row[name] if name in row.keys() else default
+
+
+def _filter_unsnoozed(rows: list[sqlite3.Row], now_dt: datetime) -> list[sqlite3.Row]:
+    kept: list[sqlite3.Row] = []
+    for r in rows:
+        snoozed = _parse_iso_utc(_row_col(r, "snoozed_until"))
+        if snoozed is None or snoozed <= now_dt:
+            kept.append(r)
+    return kept
+
+
+def _behavior_strength(row: sqlite3.Row) -> tuple:
+    meta = _parse_json_dict(_row_col(row, "evidence_meta", "{}"))
+    total_entities = int(meta.get("distinct_companies") or 0) + int(meta.get("distinct_jobs") or 0)
+    batches = int(meta.get("distinct_batches") or 0)
+    days = int(meta.get("distinct_days") or 0)
+    targeted = int(meta.get("targeted_hides") or 0)
+    try:
+        delta = abs(float(meta.get("r_hat") or 0.0) - float(meta.get("r0") or 0.0))
+    except (TypeError, ValueError):
+        delta = 0.0
+    return (total_entities, batches, days, targeted, round(delta, 6), int(row["id"]))
+
+
+def _select_visible_conflicts(
+    conn: sqlite3.Connection,
+    user_id: int,
+    active_rows: list[sqlite3.Row],
+    now_dt: datetime,
+    *,
+    persist: bool,
+    commit: bool,
+) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+    dialogue_rows = [r for r in active_rows if (_row_col(r, "source") or "dialogue") != BEHAVIOR_CONFLICT_SOURCE]
+    behavior_rows = [r for r in active_rows if (_row_col(r, "source") or "dialogue") == BEHAVIOR_CONFLICT_SOURCE]
+    if not behavior_rows:
+        return dialogue_rows, []
+
+    behavior_rows.sort(key=_behavior_strength, reverse=True)
+    top_behavior = behavior_rows[:BEHAVIOR_QUEUE_CAP]
+    overflow = behavior_rows[BEHAVIOR_QUEUE_CAP:]
+    now_str = _utc_iso(now_dt)
+
+    if persist:
+        orig_level = _begin_immediate(conn) if commit else None
+        try:
+            if overflow:
+                for r in overflow:
+                    conn.execute(
+                        "UPDATE memory_conflicts SET status = 'expired', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                        (now_str, int(r["id"]), user_id),
+                    )
+            stats, _ = _load_behavior_state_json(conn, user_id)
+            last_id = stats.get("last_divergence_shown_id")
+            last_at = _parse_iso_utc(stats.get("last_divergence_shown_at"))
+            if last_at is not None and (now_dt - last_at) < timedelta(days=DIVERGENCE_PACE_DAYS):
+                visible_behavior = [r for r in top_behavior if last_id is not None and int(r["id"]) == int(last_id)]
+            else:
+                picked = top_behavior[0]
+                visible_behavior = [picked]
+                _merge_behavior_state_json(
+                    conn,
+                    user_id,
+                    stats_updates={
+                        "last_divergence_shown_id": int(picked["id"]),
+                        "last_divergence_shown_at": now_str,
+                    },
+                    now_str=now_str,
+                )
+            if commit:
+                _end_tx(conn, orig_level, commit=True)
+        except BaseException:
+            if commit:
+                _end_tx(conn, orig_level, commit=False)
+            raise
+    else:
+        stats, _ = _load_behavior_state_json(conn, user_id)
+        last_id = stats.get("last_divergence_shown_id")
+        last_at = _parse_iso_utc(stats.get("last_divergence_shown_at"))
+        if last_at is not None and (now_dt - last_at) < timedelta(days=DIVERGENCE_PACE_DAYS):
+            visible_behavior = [r for r in top_behavior if last_id is not None and int(r["id"]) == int(last_id)]
+        else:
+            visible_behavior = [top_behavior[0]]
+    return dialogue_rows, visible_behavior
+
+
 def _serialize_conflict(conn: sqlite3.Connection, row: sqlite3.Row, current_prefs: dict) -> dict:
     key = row["setting_key"]
     current_val = json.loads(row["current_value"])
@@ -1976,6 +2180,9 @@ def _serialize_conflict(conn: sqlite3.Connection, row: sqlite3.Row, current_pref
     impact = {"recomputeTotal": True, "foldedDelta": 0, "rescore": False}
     if spec is not None:
         impact_note, impact = _compute_impact(conn, int(row["user_id"]), current_prefs, spec["after"])
+    source = _row_col(row, "source") or "dialogue"
+    evidence_meta = _parse_json_dict(_row_col(row, "evidence_meta", "{}"))
+    snoozed_until = _row_col(row, "snoozed_until")
     return {
         "id": row["id"],
         "settingKey": key,
@@ -1990,22 +2197,36 @@ def _serialize_conflict(conn: sqlite3.Connection, row: sqlite3.Row, current_pref
         "impact": impact,
         "evidenceQuote": row["evidence_quote"],
         "sourceConversationId": row["source_conversation_id"],
+        "source": source,
+        "evidence_meta": evidence_meta,
+        "snoozed_until": snoozed_until,
         "status": row["status"],
         "createdAt": row["created_at"],
         "resolvedAt": row["resolved_at"],
     }
 
 
-def list_conflicts(conn: sqlite3.Connection, user_id: int) -> list[dict]:
+def list_conflicts(
+    conn: sqlite3.Connection,
+    user_id: int,
+    *,
+    now: datetime | None = None,
+    commit: bool = True,
+) -> list[dict]:
     from .userprefs import user_settings
 
+    now_dt = _utc_now(now)
     current_prefs = user_settings(conn, user_id)
-    _expire_resolved_conflicts(conn, user_id, current_prefs)
+    _expire_resolved_conflicts(conn, user_id, current_prefs, commit=commit)
     rows = conn.execute(
         "SELECT * FROM memory_conflicts WHERE user_id = ? AND status = 'pending' ORDER BY created_at ASC, id ASC",
         (user_id,),
     ).fetchall()
-    return [_serialize_conflict(conn, r, current_prefs) for r in rows]
+    active_rows = _filter_unsnoozed(rows, now_dt)
+    dialogue_rows, visible_behavior = _select_visible_conflicts(
+        conn, user_id, active_rows, now_dt, persist=True, commit=commit
+    )
+    return [_serialize_conflict(conn, r, current_prefs) for r in (*dialogue_rows, *visible_behavior)]
 
 
 def resolve_conflict(
@@ -2017,14 +2238,16 @@ def resolve_conflict(
     on_rescore=None,
     *,
     commit: bool = True,
+    now: datetime | None = None,
 ) -> dict:
     from .db import save_preferences
     from .pipeline import mark_for_rescoring, refresh_filters
     from .userprefs import user_settings
 
-    if decision not in ("apply", "keep"):
+    if decision not in ("apply", "keep", "snooze", "reject_and_mute"):
         raise ValueError("不支持的处理动作")
-    now = now_iso()
+    now_dt = _utc_now(now)
+    now_str = _utc_iso(now_dt)
     if decision == "keep":
         row = conn.execute(
             "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
@@ -2034,9 +2257,36 @@ def resolve_conflict(
             raise LookupError("该冲突提醒不存在")
         if row["status"] != "pending":
             raise ValueError("该冲突提醒已处理或已失效")
+        if (_row_col(row, "source") or "dialogue") == BEHAVIOR_CONFLICT_SOURCE:
+            # R2-N2: keep on behavior_divergence reuses reject_and_mute so sync_user won't reopen it tomorrow.
+            decision = "reject_and_mute"
+        else:
+            cur = conn.execute(
+                "UPDATE memory_conflicts SET status = 'rejected', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                (now_str, conflict_id, user_id),
+            )
+            if cur.rowcount == 0:
+                if commit:
+                    conn.rollback()
+                raise ValueError("该冲突提醒已处理或已失效")
+            if commit:
+                conn.commit()
+            updated = conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
+            return {"conflict": _serialize_conflict(conn, updated, user_settings(conn, user_id)), "rescore": False}
+
+    if decision == "snooze":
+        snooze_until = _utc_iso(now_dt + timedelta(days=SNOOZE_DAYS))
+        row = conn.execute(
+            "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
+            (conflict_id, user_id),
+        ).fetchone()
+        if row is None:
+            raise LookupError("该冲突提醒不存在")
+        if row["status"] != "pending":
+            raise ValueError("该冲突提醒已处理或已失效")
         cur = conn.execute(
-            "UPDATE memory_conflicts SET status = 'rejected', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-            (now, conflict_id, user_id),
+            "UPDATE memory_conflicts SET snoozed_until = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+            (snooze_until, conflict_id, user_id),
         )
         if cur.rowcount == 0:
             if commit:
@@ -2045,7 +2295,60 @@ def resolve_conflict(
         if commit:
             conn.commit()
         updated = conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
-        return {"conflict": _serialize_conflict(conn, updated, user_settings(conn, user_id)), "rescore": False}
+        return {
+            "conflict": _serialize_conflict(conn, updated, user_settings(conn, user_id)),
+            "rescore": False,
+            "snoozed_until": snooze_until,
+        }
+
+    if decision == "reject_and_mute":
+        muted_until = _utc_iso(now_dt + timedelta(days=MUTE_COOLDOWN_DAYS))
+        orig_level = _begin_immediate(conn) if commit else None
+        tx = _NoCommitConn(conn)
+        try:
+            row = conn.execute(
+                "SELECT * FROM memory_conflicts WHERE id = ? AND user_id = ?",
+                (conflict_id, user_id),
+            ).fetchone()
+            if row is None:
+                raise LookupError("该冲突提醒不存在")
+            if row["status"] != "pending":
+                raise ValueError("该冲突提醒已处理或已失效")
+            cur = conn.execute(
+                "UPDATE memory_conflicts SET status = 'rejected', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
+                (now_str, conflict_id, user_id),
+            )
+            if cur.rowcount == 0:
+                raise ValueError("该冲突提醒已处理或已失效")
+            suggested = json.loads(row["suggested_value"])
+            fid = _conflict_field_id(row["setting_key"], row["target_name"], suggested)
+            pref_ts = _latest_pref_ts(tx, user_id, row["setting_key"], row["target_name"], suggested)
+            _record_suppressed(tx, user_id, row["fingerprint"], row["summary"], "behavior_muted")
+            _merge_behavior_state_json(
+                tx,
+                user_id,
+                cooldown_updates={
+                    fid: {
+                        "until": muted_until,
+                        "muted_at": now_str,
+                        "pref_ts": pref_ts,
+                    }
+                },
+                now_str=now_str,
+            )
+            if commit:
+                _end_tx(conn, orig_level, commit=True)
+        except BaseException:
+            if commit:
+                _end_tx(conn, orig_level, commit=False)
+            raise
+        updated = conn.execute("SELECT * FROM memory_conflicts WHERE id = ?", (conflict_id,)).fetchone()
+        return {
+            "conflict": _serialize_conflict(conn, updated, user_settings(conn, user_id)),
+            "rescore": False,
+            "muted_until": muted_until,
+            "muted_field": fid,
+        }
 
     orig_level = _begin_immediate(conn) if commit else None
     tx = _NoCommitConn(conn)
@@ -2068,7 +2371,7 @@ def resolve_conflict(
         if spec is None:
             conn.execute(
                 "UPDATE memory_conflicts SET status = 'expired', resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-                (now, conflict_id, user_id),
+                (now_str, conflict_id, user_id),
             )
             expired_error = ValueError("当前设置已变更或建议值不合法，该提醒已失效")
         else:
@@ -2076,7 +2379,7 @@ def resolve_conflict(
             impact_note, impact = _compute_impact(tx, user_id, before, after)
             cur = conn.execute(
                 "UPDATE memory_conflicts SET status = 'applied', impact_note = ?, resolved_at = ? WHERE id = ? AND user_id = ? AND status = 'pending'",
-                (impact_note, now, conflict_id, user_id),
+                (impact_note, now_str, conflict_id, user_id),
             )
             if cur.rowcount == 0:
                 raise ValueError("该冲突提醒已处理或已失效")
