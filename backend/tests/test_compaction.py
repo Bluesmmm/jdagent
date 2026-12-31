@@ -896,3 +896,85 @@ def test_r2_s3_and_s7_budget_exhausted_doc_not_recorded_and_empty_status_pending
     reg_plan = {"path": "regular", "target_msg_id": m2["id"], "messages": [m1, m2], "docs": []}
     reg_msgs, _, _, _ = compaction._build_summary_messages(conn, uid, compaction.default_state(cid), reg_plan, 1500)
     assert "（改动卡：空状态卡，状态：pending）" in reg_msgs[1]["content"]
+
+
+def test_soft_turns_unsummarized_count_and_min_advance_guard(env):
+    conn, _cfg, _db_path, uid, _bridge = env
+    base_cfg = source_config.chat_compact_config(conn)
+
+    # 1. Default keepTurns=4 with short messages: turn 7 no, turn 8 compacts 1-4, turns 9-11 no, turn 12 compacts 5-8, turn 16 compacts 9-12.
+    cid4 = askme.new_conversation(conn, uid, "chat")
+    state4 = compaction.default_state(cid4)
+    ids4: list[int] = []
+    for turn in range(1, 17):
+        ids4.extend(_add_turns(conn, cid4, 1, user_chars=10, agent_chars=10))
+        msgs4 = askme.messages(conn, cid4)
+        plan = compaction.plan_compaction(conn, uid, msgs4, state4, {**base_cfg, "chatCompactKeepTurns": 4})
+        if turn == 8:
+            assert plan is not None and plan["path"] == "regular"
+            assert plan["target_msg_id"] == ids4[4 * 2 - 1]
+            state4 = {**state4, "summarized_up_to_message_id": plan["target_msg_id"]}
+        elif turn == 12:
+            assert plan is not None and plan["path"] == "regular"
+            assert plan["target_msg_id"] == ids4[8 * 2 - 1]
+            state4 = {**state4, "summarized_up_to_message_id": plan["target_msg_id"]}
+        elif turn == 16:
+            assert plan is not None and plan["path"] == "regular"
+            assert plan["target_msg_id"] == ids4[12 * 2 - 1]
+        else:
+            assert plan is None, f"keepTurns=4 unexpectedly triggered at turn {turn}"
+
+    # 2. keepTurns=2 and keepTurns=3 both first trigger at turn 8 (compacting 1-6 and 1-5).
+    for keep_turns, expected_target_turn in ((2, 6), (3, 5)):
+        cid_k = askme.new_conversation(conn, uid, "chat")
+        ids_k = _add_turns(conn, cid_k, 7, user_chars=10, agent_chars=10)
+        assert compaction.plan_compaction(
+            conn, uid, askme.messages(conn, cid_k), compaction.default_state(cid_k),
+            {**base_cfg, "chatCompactKeepTurns": keep_turns},
+        ) is None
+        ids_k.extend(_add_turns(conn, cid_k, 1, user_chars=10, agent_chars=10))
+        plan_k = compaction.plan_compaction(
+            conn, uid, askme.messages(conn, cid_k), compaction.default_state(cid_k),
+            {**base_cfg, "chatCompactKeepTurns": keep_turns},
+        )
+        assert plan_k is not None and plan_k["path"] == "regular"
+        assert plan_k["target_msg_id"] == ids_k[expected_target_turn * 2 - 1]
+
+    # 3. Higher keepTurns (7, 8, 10) defer until at least 4 turns can roll out (no 1-3 turn thrashing).
+    for keep_turns, trigger_turn in ((7, 11), (8, 12), (10, 14)):
+        cid_hi = askme.new_conversation(conn, uid, "chat")
+        ids_hi: list[int] = []
+        for turn in range(1, trigger_turn + 1):
+            ids_hi.extend(_add_turns(conn, cid_hi, 1, user_chars=10, agent_chars=10))
+            plan_hi = compaction.plan_compaction(
+                conn, uid, askme.messages(conn, cid_hi), compaction.default_state(cid_hi),
+                {**base_cfg, "chatCompactKeepTurns": keep_turns},
+            )
+            if turn < trigger_turn:
+                assert plan_hi is None, f"keepTurns={keep_turns} unexpectedly triggered at turn {turn}"
+            else:
+                assert plan_hi is not None and plan_hi["path"] == "regular"
+                assert plan_hi["target_msg_id"] == ids_hi[4 * 2 - 1]
+
+    # 4. Character threshold (chatCompactSoftChars) still triggers even with only 1 candidate turn.
+    cid_chars = askme.new_conversation(conn, uid, "chat")
+    big_ids = _add_turns(conn, cid_chars, 1, user_chars=19000, agent_chars=10)
+    _add_turns(conn, cid_chars, 8, user_chars=10, agent_chars=10)
+    plan_chars = compaction.plan_compaction(
+        conn, uid, askme.messages(conn, cid_chars), compaction.default_state(cid_chars),
+        {**base_cfg, "chatCompactKeepTurns": 8},
+    )
+    assert plan_chars is not None and plan_chars["path"] == "regular"
+    assert plan_chars["target_msg_id"] == big_ids[1]
+
+    # 5. for_hard_threshold keeps its existing 4-turn / half-softChars behavior.
+    cid_hard = askme.new_conversation(conn, uid, "chat")
+    hard_ids = _add_turns(conn, cid_hard, 6, user_chars=10, agent_chars=10)
+    plan_hard = compaction.plan_compaction(
+        conn, uid, askme.messages(conn, cid_hard), compaction.default_state(cid_hard),
+        {**base_cfg, "chatCompactKeepTurns": 2},
+        for_hard_threshold=True,
+    )
+    assert plan_hard is not None and plan_hard["path"] == "regular"
+    assert plan_hard["target_msg_id"] == hard_ids[4 * 2 - 1]
+

@@ -494,11 +494,12 @@ def plan_compaction(
     sum_up_to = state["summarized_up_to_message_id"]
     rot_up_to = state["rotated_up_to_message_id"]
     sum_keys = set(state["summarized_doc_keys"])
-    _turns, _keep_start, keep_boundary_id = compute_boundaries(
+    completed_turns, _keep_start, keep_boundary_id = compute_boundaries(
         messages,
         cfg["chatCompactKeepTurns"],
         current_user_msg_id=current_user_msg_id,
     )
+    unsummarized_turns = sum(1 for t in completed_turns if t[0]["id"] > sum_up_to)
 
     if keep_boundary_id > sum_up_to:
         metrics = _range_metrics(
@@ -518,7 +519,10 @@ def plan_compaction(
             else:
                 hit = (
                     metrics["prompt_chars"] >= cfg["chatCompactSoftChars"]
-                    or len(metrics["turns"]) >= SOFT_TURNS
+                    or (
+                        unsummarized_turns >= SOFT_TURNS
+                        and len(metrics["turns"]) >= HARD_FALLBACK_MIN_TURNS
+                    )
                 )
             if hit:
                 sig = make_failed_signature("regular", keep_boundary_id, metrics["new_doc_keys"])
