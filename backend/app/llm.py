@@ -23,8 +23,37 @@ PRICES = {
 OCR_MODEL = "glm-ocr"
 
 
+_ERROR_CODE_RE = re.compile(r"[A-Za-z0-9_.-]{1,32}")
+
+
+def _sanitize_error_code(raw: object) -> str | None:
+    if isinstance(raw, bool):
+        return None
+    if isinstance(raw, int):
+        code = str(raw)
+    elif isinstance(raw, str):
+        code = raw.strip()
+    else:
+        return None
+    return code if _ERROR_CODE_RE.fullmatch(code) else None
+
+
 class LLMError(Exception):
-    pass
+    def __init__(
+        self,
+        *args: object,
+        status_code: int | None = None,
+        error_code: object = None,
+        retryable: bool = False,
+    ):
+        super().__init__(*args)
+        self.status_code = status_code
+        self.error_code = _sanitize_error_code(error_code)
+        self.retryable = bool(retryable)
+
+    @property
+    def is_content_refusal(self) -> bool:
+        return self.error_code is not None and str(self.error_code) == "1301"
 
 
 class LLMFormatError(LLMError):
@@ -33,6 +62,43 @@ class LLMFormatError(LLMError):
     def __init__(self, message: str, content: str):
         super().__init__(message)
         self.content = content
+
+
+def _extract_error_code(data: object) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    err = data.get("error")
+    if isinstance(err, dict):
+        return _sanitize_error_code(err.get("code"))
+    return None
+
+
+def _response_error_code(resp: httpx.Response) -> str | None:
+    try:
+        return _extract_error_code(resp.json())
+    except ValueError:
+        return None
+
+
+def _format_http_error(
+    status_code: int,
+    *,
+    error_code: str | None = None,
+    not_json: bool = False,
+    invalid_json: bool = False,
+) -> str:
+    if error_code:
+        return f"HTTP {status_code}: code={error_code}"
+    if not_json:
+        return f"HTTP {status_code}: not JSON"
+    if invalid_json:
+        return f"HTTP {status_code}: invalid JSON"
+    return f"HTTP {status_code}: api_error"
+
+
+def _format_transport_error(exc: httpx.HTTPError) -> str:
+    kind = "timeout" if isinstance(exc, httpx.TimeoutException) else "network"
+    return f"{kind}: {type(exc).__name__}"
 
 
 def cost_cny(model: str, prompt: int, cached: int, completion: int) -> float | None:
@@ -113,30 +179,46 @@ class GLMClient:
         }
         req_timeout = self.timeout if timeout is None else timeout
         last_error = "unknown"
+        last_status: int | None = None
+        last_code: str | None = None
+        last_exc: BaseException | None = None
         for attempt in range(attempts):
             started = time.monotonic()
             try:
                 resp = self.http.post(f"{self.base_url}/chat/completions", json=body, headers=self._headers, timeout=req_timeout)
             except httpx.HTTPError as exc:
-                last_error = f"network error: {exc}"
+                last_error = _format_transport_error(exc)
+                last_status = None
+                last_code = None
+                last_exc = exc
                 self._log(purpose, model, started, error=last_error)
-                self._backoff(attempt)
+                if attempt < attempts - 1:
+                    self._backoff(attempt)
                 continue
             if resp.status_code == 429 or resp.status_code >= 500:
-                last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+                last_status = resp.status_code
+                last_code = _response_error_code(resp)
+                last_error = _format_http_error(resp.status_code, error_code=last_code)
+                last_exc = None
                 self._log(purpose, model, started, error=last_error)
-                self._backoff(attempt)
+                if attempt < attempts - 1:
+                    self._backoff(attempt)
                 continue
             try:
                 data = resp.json()
             except ValueError:
-                last_error = f"HTTP {resp.status_code}: not JSON"
+                last_error = _format_http_error(resp.status_code, not_json=True)
                 self._log(purpose, model, started, error=last_error)
-                raise LLMError(last_error)
+                raise LLMError(last_error, status_code=resp.status_code, retryable=False)
+            if not isinstance(data, dict):
+                last_error = _format_http_error(resp.status_code, invalid_json=True)
+                self._log(purpose, model, started, error=last_error)
+                raise LLMError(last_error, status_code=resp.status_code, retryable=False)
+            err_code = _extract_error_code(data)
             if resp.status_code != 200 or data.get("error"):
-                last_error = f"HTTP {resp.status_code}: {data.get('error')}"
+                last_error = _format_http_error(resp.status_code, error_code=err_code)
                 self._log(purpose, model, started, error=last_error)
-                raise LLMError(last_error)
+                raise LLMError(last_error, status_code=resp.status_code, error_code=err_code, retryable=False)
             self._log(purpose, model, started, usage=data.get("usage") or {})
             choice = (data.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content") or ""
@@ -149,7 +231,15 @@ class GLMClient:
             if not isinstance(parsed, dict):
                 raise LLMFormatError("输出不是 JSON 对象", content)
             return parsed
-        raise LLMError(f"重试 {attempts} 次仍失败：{last_error}")
+        err = LLMError(
+            f"重试 {attempts} 次仍失败：{last_error}",
+            status_code=last_status,
+            error_code=last_code,
+            retryable=True,
+        )
+        if last_exc is not None:
+            raise err from last_exc
+        raise err
 
     def ocr_image(self, *, purpose: str, image: bytes, mime: str, user_tag: str | None = None, attempts: int = 3) -> str:
         """GLM-OCR (layout_parsing) on one page image: its text as Markdown, image placeholders left in."""
@@ -159,34 +249,58 @@ class GLMClient:
         if user_tag:
             body["user_id"] = user_tag
         last_error = "unknown"
+        last_status: int | None = None
+        last_code: str | None = None
+        last_exc: BaseException | None = None
         for attempt in range(attempts):
             started = time.monotonic()
             try:
                 resp = self.http.post(f"{self.base_url}/layout_parsing", json=body, headers=self._headers,
                                       timeout=max(self.timeout, 120))
             except httpx.HTTPError as exc:
-                last_error = f"network error: {exc}"
+                last_error = _format_transport_error(exc)
+                last_status = None
+                last_code = None
+                last_exc = exc
                 self._log(purpose, OCR_MODEL, started, error=last_error)
-                self._backoff(attempt)
+                if attempt < attempts - 1:
+                    self._backoff(attempt)
                 continue
             if resp.status_code == 429 or resp.status_code >= 500:
-                last_error = f"HTTP {resp.status_code}: {resp.text[:300]}"
+                last_status = resp.status_code
+                last_code = _response_error_code(resp)
+                last_error = _format_http_error(resp.status_code, error_code=last_code)
+                last_exc = None
                 self._log(purpose, OCR_MODEL, started, error=last_error)
-                self._backoff(attempt)
+                if attempt < attempts - 1:
+                    self._backoff(attempt)
                 continue
             try:
                 data = resp.json()
             except ValueError:
-                last_error = f"HTTP {resp.status_code}: not JSON"
+                last_error = _format_http_error(resp.status_code, not_json=True)
                 self._log(purpose, OCR_MODEL, started, error=last_error)
-                raise LLMError(last_error)
+                raise LLMError(last_error, status_code=resp.status_code, retryable=False)
+            if not isinstance(data, dict):
+                last_error = _format_http_error(resp.status_code, invalid_json=True)
+                self._log(purpose, OCR_MODEL, started, error=last_error)
+                raise LLMError(last_error, status_code=resp.status_code, retryable=False)
+            err_code = _extract_error_code(data)
             if resp.status_code != 200 or data.get("error"):
-                last_error = f"HTTP {resp.status_code}: {data.get('error')}"
+                last_error = _format_http_error(resp.status_code, error_code=err_code)
                 self._log(purpose, OCR_MODEL, started, error=last_error)
-                raise LLMError(last_error)
+                raise LLMError(last_error, status_code=resp.status_code, error_code=err_code, retryable=False)
             self._log(purpose, OCR_MODEL, started, usage=data.get("usage") or {})
             return data.get("md_results") or ""
-        raise LLMError(f"重试 {attempts} 次仍失败：{last_error}")
+        err = LLMError(
+            f"重试 {attempts} 次仍失败：{last_error}",
+            status_code=last_status,
+            error_code=last_code,
+            retryable=True,
+        )
+        if last_exc is not None:
+            raise err from last_exc
+        raise err
 
     @staticmethod
     def _backoff(attempt: int) -> None:
