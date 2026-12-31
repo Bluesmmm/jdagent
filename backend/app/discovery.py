@@ -204,7 +204,7 @@ class Discovery:
                                  "site": "公司官网首页", "careers_url": "官方招聘页 URL（不确定就留空，不要编造）"}]}
         about = f"求职者：{field}\n" if field else ""
         return self._ask("discover-model", f"""{about}推荐在 {"、".join(regions)} 可能在招以下方向岗位的雇主：{"、".join(directions)}。
-大公司、中小公司都可以，优先近一两年活跃招人的。不要猎头、外包和招聘平台。{avoid}
+大公司、中小公司都可以，优先近一两年活跃招人的。推荐列表中约 70%–80% 可参考已确认或观察到的偏好，同时强制保留 20%–30% 探索名额严格按基础硬设置与个人履历召回（不受 [行为观察] 收窄）。不要猎头、外包和招聘平台。{avoid}
 不要已经在名单里的：{"、".join(known)}
 最多 8 家。regions 只能从这些里选：{"、".join(regions)}。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")
@@ -226,6 +226,7 @@ class Discovery:
 要求：
 - 推荐 {MAX_CANDIDATES - 4} 家，最像的在前。都要真实存在、还在运营，在上面这些地方有团队，会招这些方向的人。
 - 名气大的和不太有名但很合适的都要有，不要只列人人都知道的。
+- 推荐列表中约 70%–80% 可参考已确认与行为偏好，同时强制保留 20%–30% 探索名额严格按基础硬设置与求职者履历召回（不受 [行为观察] 收窄）。
 - 不要猎头、外包和招聘平台。{avoid}不要这些他已经看过的：{"、".join(known)}
 - regions 只能从上面「想去的地方」里选，只写确实有团队的。
 只输出 JSON：{json.dumps(schema, ensure_ascii=False)}""")

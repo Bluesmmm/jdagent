@@ -867,6 +867,7 @@ def chat_system(conn: sqlite3.Connection, user: dict, query: str = "") -> str:
 3. {CHANGE_GUIDE}
 4. {WISH_GUIDE}
 5. {FEEDBACK_GUIDE}
+6. 参考偏好记忆时：标有「行为印证」的偏好可视作较稳定倾向；标有「[行为观察]」或「近期行为偏离」的条目不得当作定论，仅在相关话题自然出现时用一句温和的话核实，始终以用户当前消息为准。
 
 ## 关于 {name}
 - 求职画像：{profile['summary'] or '还没有，可以建议对方做一次问询（「设置」里「重新定制」那一行点「开始」）'}

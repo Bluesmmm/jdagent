@@ -2167,6 +2167,9 @@ def _select_sections_text(
     user_id: int,
     allowed_sections: tuple[str, ...],
     max_chars: int,
+    *,
+    exclude_diverged: bool = False,
+    max_implicit: int | None = None,
 ) -> str:
     if not use_enabled(conn, user_id):
         return ""
@@ -2186,15 +2189,21 @@ def _select_sections_text(
     items = [
         it
         for it in prune_expired(parse_markdown(_read_raw_file(path)), ttl_days=cfg["memoryTtlDays"])
-        if it["section"] in allowed_sections
+        if it["section"] in allowed_sections and (not exclude_diverged or not it.get("diverged"))
     ]
     if not items:
         return ""
     items = _sort_items(items)
     lines: list[str] = []
     total = 0
+    implicit_count = 0
     for it in items:
-        line = f"- [{it['section']}] {normalize_content(it['content'])}"
+        is_implicit = bool(it.get("implicit"))
+        if is_implicit and max_implicit is not None and implicit_count >= max_implicit:
+            continue
+        prefix = OBSERVATION_PREFIX if is_implicit else ""
+        suffix = f"（{CORROBORATED_TAG}）" if it.get("corroborated") and not is_implicit else ""
+        line = f"- [{it['section']}] {prefix}{normalize_content(it['content'])}{suffix}"
         extra = len(line) + (1 if lines else 0)
         if total + extra > max_chars:
             if not lines:
@@ -2202,16 +2211,26 @@ def _select_sections_text(
             break
         lines.append(line)
         total += extra
+        if is_implicit:
+            implicit_count += 1
     return "\n".join(lines)
 
 
 def for_scoring(conn: sqlite3.Connection, settings: Settings | None = None, user_id: int = 1) -> str:
     """Relevant soft memory sections capped at `memoryScoringMaxChars` for `scoring.py` user prompts."""
     max_chars = memory_config(conn)["memoryScoringMaxChars"]
-    return _select_sections_text(conn, settings, user_id, SECTIONS, max_chars)
+    return _select_sections_text(conn, settings, user_id, SECTIONS, max_chars, exclude_diverged=True)
 
 
 def for_discovery(conn: sqlite3.Connection, settings: Settings | None = None, user_id: int = 1) -> str:
     """Company-related soft memory sections capped at `memoryDiscoveryMaxChars` for `discovery.py`."""
     max_chars = memory_config(conn)["memoryDiscoveryMaxChars"]
-    return _select_sections_text(conn, settings, user_id, ("长期偏好", "公司偏好", "短期状态"), max_chars)
+    return _select_sections_text(
+        conn,
+        settings,
+        user_id,
+        ("长期偏好", "公司偏好", "短期状态"),
+        max_chars,
+        exclude_diverged=True,
+        max_implicit=2,
+    )
